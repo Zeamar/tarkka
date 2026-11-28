@@ -1,0 +1,113 @@
+# Requirements
+
+This document collects what Tarkka should do and why. It is the reference for
+deciding what belongs in the program and in which order it is built. Decisions
+with a longer rationale are recorded in [`decisions/`](decisions/).
+
+## Purpose
+
+Tarkka is a video player meant as a **working tool**, not for evening movie
+watching. Two situations drive the design:
+
+1. **Finding a moment in a long video by what is said.** If you can roughly
+   guess what is being talked about, a text search over the subtitles should
+   take you there in seconds, and the surrounding dialogue should be visible
+   so you can confirm it is the right place.
+2. **Seeing what is actually in the picture.** When something important happens
+   in a dark scene or is shown small, you should be able to brighten it and zoom
+   into any part of the frame, while the video plays.
+
+Ordinary player features are still needed, because the tool is used for
+watching too: subtitle track selection, fullscreen, hiding panels and so on.
+
+## Scope and principles
+
+- **Linux first**, Windows and macOS later. No platform-specific shortcuts in
+  the core.
+- **Open source** (GPL-3.0-or-later, see
+  [ADR 0003](decisions/0003-license-gpl-3.0-or-later.md)). Code, comments,
+  documentation and UI text are in English.
+- **No own codecs.** Decoding is delegated to libmpv/FFmpeg
+  ([ADR 0001](decisions/0001-libmpv-as-playback-engine.md)). Supported formats
+  are therefore whatever FFmpeg supports; new formats arrive by updating the
+  library.
+- **Modular from the start.** Features beyond basic playback are built as
+  modules on the same interface that future plugins would use (see
+  [architecture](architecture.md)).
+- **Honest image processing.** Enhancements must not invent detail. Machine
+  learning upscalers, if ever added, are optional and clearly labelled.
+
+## Phases
+
+Requirement IDs are stable; status is updated as work progresses.
+
+### Phase 1 – Basic player
+
+| ID | Requirement | Status |
+|----|-------------|--------|
+| P1.1 | Play, pause and stop. **Stop** pauses and returns to the start but keeps the file loaded (subtitle index, zoom and adjustments stay available). | done |
+| P1.2 | Seek bar shows the position; clicking jumps directly to the clicked point (not page-wise); dragging scrubs with fast keyframe seeks and finishes with an exact seek on release. Hovering shows the time under the cursor. | done |
+| P1.3 | Current time and duration are shown. Hours are shown when the video is an hour or longer. | done |
+| P1.4 | Volume slider and mute. Volume and mute are remembered between sessions. | done |
+| P1.5 | Open a file by dragging it onto the window, from a file dialog, or from the command line. Dropping a subtitle file adds it to the current video. | done |
+| P1.6 | Fullscreen (double-click, `F`, `F11`; `Esc` leaves). In fullscreen the controls and cursor hide after a moment of inactivity and return on mouse movement. | done |
+| P1.7 | Keyboard shortcuts for the basic actions (see README). | done |
+| P1.8 | Window size and position are the user's: remembered between sessions and **not** changed when a video is opened. The video is scaled to fit its area, keeping the aspect ratio. | done |
+| P1.9 | Subtitle files next to the video with the same base name (`video.srt`, `video.fi.srt`, …) are shown automatically. | done (mpv `sub-auto`) |
+
+### Phase 2 – Subtitles as a searchable transcript
+
+| ID | Requirement | Status |
+|----|-------------|--------|
+| P2.1 | Text subtitle tracks embedded in the file are extracted in the background as soon as a video opens (FFmpeg, without decoding the video). The result is cached in the user cache directory, so reopening the same file is instant. No temporary files to clean up. | planned |
+| P2.2 | External subtitle files (same base name in the same folder, or dropped onto the window) are loaded into the same model. | planned |
+| P2.3 | Transcript panel shows the whole subtitle track as a scrollable list. The panel follows the video and keeps the current line vertically centred. | planned |
+| P2.4 | Clicking a line seeks the video there. When the user scrolls the panel by hand, following pauses; a button resumes it. | planned |
+| P2.5 | Optional "scrub" mode: scrolling the panel moves the video. Uses keyframe seeks while scrolling and an exact seek once scrolling stops (~0.2 s), to avoid lag. | planned |
+| P2.6 | Search: case-insensitive substring match by default (so "talo" also finds "talossa" – important for inflected languages such as Finnish); formatting tags are ignored. Results list shows the match with the lines before and after it. | planned |
+| P2.7 | Search hits are marked on the seek bar. `F3`/`Shift+F3` go to the next/previous hit. A jump lands slightly before the line starts (default 1.5 s, configurable) so the lead-in is heard. | planned |
+| P2.8 | The on-screen subtitle track and the transcript panel track are selected independently (for example Finnish on screen, English in the panel). Search covers the panel track by default, optionally all tracks, with the language shown in the results. | planned |
+| P2.9 | Image-based subtitles (PGS, VobSub, DVB) are displayed but marked as not searchable until OCR exists (phase 5). | planned |
+
+### Phase 3 – Picture: zoom and adjustments
+
+| ID | Requirement | Status |
+|----|-------------|--------|
+| P3.1 | Zoom into any point: mouse wheel zooms towards the cursor, dragging pans, double-click or a key resets. Zoom is done by mpv from the original video pixels. | planned |
+| P3.2 | Overview inset in a corner shows which part of the frame is visible while zoomed. | planned |
+| P3.3 | Scaling algorithm switch: "sharp pixels" (nearest neighbour) and "smooth" (high-quality interpolation). Possible default: smooth at low zoom, sharp above ~3×. | planned |
+| P3.4 | Image adjustment panel that is always visible (not behind a menu): brightness, contrast, gamma, saturation. Each slider has a value and a reset; "reset all". Works live during playback. | planned |
+| P3.5 | Quick buttons "Fit" and "1:1" (one video pixel per screen pixel). Optional setting "resize window to video when opening", off by default. | planned |
+
+### Phase 4 – Inspection tools
+
+| ID | Requirement | Status |
+|----|-------------|--------|
+| P4.1 | Frame step forward and back. | planned |
+| P4.2 | Playback speed (slow motion and fast). | planned |
+| P4.3 | A–B loop. | planned |
+| P4.4 | Screenshot, including of the zoomed and adjusted region. | planned |
+| P4.5 | Bookmarks / notes with timestamps. | planned |
+
+### Phase 5 – Extensions
+
+| ID | Requirement | Status |
+|----|-------------|--------|
+| P5.1 | Speech recognition (Whisper) to create a searchable transcript for videos without subtitles; can also be saved as SRT. | idea |
+| P5.2 | OCR for image-based subtitle tracks so they become searchable. | idea |
+| P5.3 | Own enhancement filters as GPU shaders (levels, local contrast / CLAHE, denoise), with a split view comparing original and processed. | idea |
+| P5.4 | Separate magnifier window: whole frame in the main view, a magnified detail in another. | idea |
+| P5.5 | Subtitle style: size, colour, font. | idea |
+| P5.6 | Fuzzy search for typos; possibly semantic search. | idea |
+
+### Packaging
+
+Once phase 2 works: an AppImage for Linux (single file, no installation),
+later a portable zip for Windows. macOS is possible but needs code signing.
+
+## Open questions
+
+- Default seek steps and shortcut set beyond phase 1 (frame step, zoom).
+- Whether the transcript panel should also show two tracks side by side
+  (useful for language learning).
+- Cache size limit and eviction policy for extracted subtitles.

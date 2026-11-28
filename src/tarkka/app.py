@@ -1,0 +1,100 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Application entry point."""
+
+from __future__ import annotations
+
+import argparse
+import locale
+import logging
+import signal
+import sys
+from pathlib import Path
+
+from PySide6.QtCore import QCoreApplication, Qt, QTimer
+from PySide6.QtWidgets import QApplication
+
+from tarkka import __version__
+from tarkka.backends import create_player
+from tarkka.diagnostics import setup_diagnostics
+from tarkka.ui.main_window import MainWindow
+
+log = logging.getLogger(__name__)
+
+#: How often Python gets control while Qt's event loop runs, so that signal
+#: handlers (Ctrl+C) are executed promptly.
+SIGNAL_POLL_MS = 200
+
+
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="tarkka",
+        description="A video player for close inspection.",
+    )
+    parser.add_argument("file", nargs="?", type=Path, help="video file to open")
+    parser.add_argument(
+        "--hwdec",
+        default="no",
+        metavar="MODE",
+        help="hardware decoding mode passed to mpv, e.g. 'auto-safe' (default: 'no', "
+        "software decoding, which gives the most reliable frames)",
+    )
+    parser.add_argument("--debug", action="store_true", help="enable debug logging")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    return parser.parse_args(argv)
+
+
+def install_interrupt_handler(app: QApplication, window: MainWindow) -> None:
+    """Make Ctrl+C in the terminal close the window cleanly; a second Ctrl+C kills."""
+
+    def on_interrupt(_signum: int, _frame: object) -> None:
+        signal.signal(signal.SIGINT, signal.SIG_DFL)
+        log.info("Interrupted: closing. Press Ctrl+C again to quit immediately.")
+        # Python runs this handler between any two bytecodes of the main
+        # thread, e.g. in the middle of painting a video frame. Closing right
+        # here would shut mpv down under the painter's feet, so only schedule
+        # the close for the next event loop iteration.
+        QTimer.singleShot(0, window.close)
+
+    signal.signal(signal.SIGINT, on_interrupt)
+    # Python runs signal handlers only when the interpreter has control; a
+    # periodic no-op timer gives it that chance while Qt's event loop runs.
+    timer = QTimer(app)
+    timer.timeout.connect(lambda: None)
+    timer.start(SIGNAL_POLL_MS)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(sys.argv[1:] if argv is None else argv)
+
+    QCoreApplication.setOrganizationName("tarkka")
+    QCoreApplication.setApplicationName("tarkka")
+    QCoreApplication.setApplicationVersion(__version__)
+    # Lets OpenGL widgets be re-parented (e.g. into dock widgets) without losing state.
+    QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
+    # Note: QGuiApplication.setDesktopFileName() is deliberately not called.
+    # Qt then registers the app with the desktop portal, which fails with a
+    # warning unless a tarkka.desktop file is installed. Set it (before the
+    # QApplication is created) once packaging installs a desktop file.
+    app = QApplication(sys.argv[:1])
+
+    diagnostics = setup_diagnostics(debug=args.debug)
+    log.info("Tarkka %s starting; log file: %s", __version__, diagnostics.log_path)
+
+    # libmpv requires the C numeric locale; QApplication has just reset it
+    # from the environment (e.g. a decimal comma on Finnish systems).
+    locale.setlocale(locale.LC_NUMERIC, "C")
+
+    window = MainWindow(create_player(hardware_decoding=args.hwdec))
+    install_interrupt_handler(app, window)
+    window.show()
+    if args.file is not None:
+        window.open_path(args.file.expanduser().resolve())
+    try:
+        return app.exec()
+    finally:
+        log.info("Tarkka exiting")
+        diagnostics.close()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

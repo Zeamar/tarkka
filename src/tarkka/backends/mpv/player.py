@@ -1,0 +1,311 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""libmpv implementation of the :class:`~tarkka.core.player.Player` interface.
+
+Threading: property observers and event callbacks run on python-mpv's event
+thread. They do nothing but forward the raw value through the internal
+``_backend_event`` signal, which is queued to the GUI thread. All state
+changes and all public signals happen in the GUI thread, so receivers (also
+plain Python callables, e.g. in future plugins) never run on an mpv thread.
+"""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import mpv
+from PySide6.QtCore import Qt, Signal, Slot
+
+from tarkka.core.player import Player
+
+if TYPE_CHECKING:
+    from PySide6.QtWidgets import QWidget
+
+    from tarkka.backends.mpv.video_widget import MpvVideoWidget
+
+log = logging.getLogger(__name__)
+
+# libmpv error codes (client.h) that can end a file load, in user-facing words.
+_LOAD_ERRORS: dict[int, str] = {
+    -13: "loading failed",
+    -14: "the audio output could not be initialised",
+    -15: "the video output could not be initialised",
+    -16: "the file contains no audio or video",
+    -17: "the file format is not recognised or the file is damaged",
+    -18: "system requirements are not met",
+}
+
+_LOG_LEVELS: dict[str, int] = {
+    "fatal": logging.CRITICAL,
+    "error": logging.ERROR,
+    "warn": logging.WARNING,
+    "info": logging.INFO,
+}
+
+MAX_VOLUME = 100.0
+
+# Names of forwarded mpv events (property changes use the property name).
+EVENT_FILE_LOADED = "event:file-loaded"
+EVENT_LOAD_ERROR = "event:load-error"
+
+
+class MpvPlayer(Player):
+    """Player backed by libmpv.
+
+    ``video_output`` and ``audio_output`` exist for tests, which run with
+    ``"null"`` outputs. The application uses the defaults: ``"libmpv"`` video
+    output (drawn by :class:`MpvVideoWidget`) and mpv's automatic audio output.
+
+    ``hardware_decoding`` is passed to mpv's ``hwdec`` option. It defaults to
+    software decoding because correct frames matter more than CPU load in an
+    inspection tool (see docs/decisions/0005).
+    """
+
+    #: Internal: (name, value) forwarded from mpv's threads to the GUI thread.
+    _backend_event = Signal(str, object)
+
+    def __init__(
+        self,
+        *,
+        video_output: str = "libmpv",
+        audio_output: str | None = None,
+        hardware_decoding: str = "no",
+        parent: Any = None,
+    ) -> None:
+        super().__init__(parent)
+        options: dict[str, Any] = {
+            "vo": video_output,
+            "hwdec": hardware_decoding,
+            # Keep the last frame at the end instead of unloading the file,
+            # so the user can still seek back and inspect.
+            "keep_open": "yes",
+            "idle": "yes",
+            "input_default_bindings": False,
+            "input_vo_keyboard": False,
+            "osc": False,
+            "ytdl": False,
+            # Show subtitle files next to the video with the same base name.
+            "sub_auto": "exact",
+        }
+        if audio_output is not None:
+            options["ao"] = audio_output
+
+        self._has_media = False
+        self._current_path: Path | None = None
+        self._duration = 0.0
+        self._position = 0.0
+        self._paused = False
+        self._eof = False
+        self._volume = MAX_VOLUME
+        self._muted = False
+        self._video_widget: MpvVideoWidget | None = None
+        self._shut_down = False
+        self._handlers: dict[str, Any] = {
+            "time-pos": self._on_time_pos,
+            "duration": self._on_duration,
+            "pause": self._on_pause,
+            "volume": self._on_volume,
+            "mute": self._on_mute,
+            "eof-reached": self._on_eof_reached,
+            EVENT_FILE_LOADED: self._on_file_loaded,
+            EVENT_LOAD_ERROR: self._on_load_error,
+        }
+        self._backend_event.connect(
+            self._dispatch_backend_event, Qt.ConnectionType.QueuedConnection
+        )
+
+        self._mpv = mpv.MPV(log_handler=self._on_log, loglevel="warn", **options)
+        for name in ("time-pos", "duration", "pause", "volume", "mute", "eof-reached"):
+            self._mpv.observe_property(name, self._forward_property)
+        self._mpv.register_event_callback(self._forward_event)
+
+    # -- Player interface: media -------------------------------------------
+
+    def load(self, path: Path) -> None:
+        self._current_path = path
+        self._has_media = False
+        self._eof = False
+        self._command("loadfile", str(path), "replace")
+
+    def add_subtitle_file(self, path: Path) -> None:
+        if not self._has_media:
+            log.debug("Ignoring subtitle file %s: no media loaded", path)
+            return
+        self._command("sub-add", str(path), "select")
+
+    @property
+    def has_media(self) -> bool:
+        return self._has_media
+
+    @property
+    def duration(self) -> float:
+        return self._duration
+
+    @property
+    def position(self) -> float:
+        return self._position
+
+    # -- Player interface: transport ---------------------------------------
+
+    def play(self) -> None:
+        if self._has_media and self._eof:
+            self.seek(0.0)
+        self._set_property("pause", False)
+
+    def pause(self) -> None:
+        self._set_property("pause", True)
+
+    def stop(self) -> None:
+        self._set_property("pause", True)
+        if self._has_media:
+            self.seek(0.0)
+
+    @property
+    def paused(self) -> bool:
+        return self._paused
+
+    def seek(self, seconds: float, *, precise: bool = True) -> None:
+        if not self._has_media:
+            return
+        self._command("seek", max(0.0, seconds), "absolute", "exact" if precise else "keyframes")
+
+    def seek_relative(self, seconds: float) -> None:
+        if not self._has_media:
+            return
+        self._command("seek", seconds, "relative", "exact")
+
+    # -- Player interface: audio -------------------------------------------
+
+    @property
+    def volume(self) -> float:
+        return self._volume
+
+    def set_volume(self, percent: float) -> None:
+        self._set_property("volume", max(0.0, min(MAX_VOLUME, float(percent))))
+
+    @property
+    def muted(self) -> bool:
+        return self._muted
+
+    def set_muted(self, muted: bool) -> None:
+        self._set_property("mute", bool(muted))
+
+    # -- Player interface: lifecycle ---------------------------------------
+
+    def create_video_widget(self, parent: QWidget | None = None) -> QWidget:
+        if self._video_widget is not None:
+            raise RuntimeError("The video widget has already been created")
+        from tarkka.backends.mpv.video_widget import MpvVideoWidget
+
+        self._video_widget = MpvVideoWidget(self._mpv, parent)
+        return self._video_widget
+
+    def shutdown(self) -> None:
+        if self._shut_down:
+            return
+        self._shut_down = True
+        # The render context must be freed before the core is terminated.
+        if self._video_widget is not None:
+            self._video_widget.release_render_context()
+        self._mpv.terminate()
+
+    # -- internals ---------------------------------------------------------
+
+    # After shutdown the mpv handle is gone; using it would crash the process,
+    # so every call into mpv goes through these two guarded helpers.
+
+    def _command(self, name: str, *args: Any) -> None:
+        if self._shut_down:
+            return
+        try:
+            self._mpv.command(name, *args)
+        except (SystemError, RuntimeError, ValueError) as exc:
+            # Commands can fail in harmless ways, e.g. seeking while a file
+            # is still opening. Log instead of crashing the UI.
+            log.debug("mpv command %s%r failed: %s", name, args, exc)
+
+    def _set_property(self, name: str, value: Any) -> None:
+        if self._shut_down:
+            return
+        try:
+            setattr(self._mpv, name, value)
+        except (SystemError, RuntimeError, ValueError, TypeError) as exc:
+            log.debug("Setting mpv property %s=%r failed: %s", name, value, exc)
+
+    # Runs on mpv's event thread: forward only, touch no state.
+
+    def _forward_property(self, name: str, value: Any) -> None:
+        self._backend_event.emit(name, value)
+
+    def _forward_event(self, event: mpv.MpvEvent) -> None:
+        event_id = event.event_id.value
+        if event_id == mpv.MpvEventID.FILE_LOADED:
+            self._backend_event.emit(EVENT_FILE_LOADED, None)
+        elif event_id == mpv.MpvEventID.END_FILE:
+            data = event.data
+            if data is not None and data.reason == mpv.MpvEventEndFile.ERROR:
+                self._backend_event.emit(EVENT_LOAD_ERROR, int(data.error))
+
+    # Runs on the GUI thread.
+
+    @Slot(str, object)
+    def _dispatch_backend_event(self, name: str, value: Any) -> None:
+        if self._shut_down:
+            return
+        handler = self._handlers.get(name)
+        if handler is not None:
+            handler(value)
+
+    def _on_time_pos(self, value: float | None) -> None:
+        if value is None:
+            return
+        self._position = float(value)
+        self.position_changed.emit(self._position)
+
+    def _on_duration(self, value: float | None) -> None:
+        self._duration = float(value) if value is not None else 0.0
+        self.duration_changed.emit(self._duration)
+
+    def _on_pause(self, value: bool | None) -> None:
+        self._paused = bool(value)
+        self.paused_changed.emit(self._paused)
+
+    def _on_volume(self, value: float | None) -> None:
+        if value is None:
+            return
+        self._volume = float(value)
+        self.volume_changed.emit(self._volume)
+
+    def _on_mute(self, value: bool | None) -> None:
+        self._muted = bool(value)
+        self.muted_changed.emit(self._muted)
+
+    def _on_eof_reached(self, value: bool | None) -> None:
+        reached = bool(value)
+        if reached and not self._eof:
+            self._eof = True
+            self.end_reached.emit()
+        else:
+            self._eof = reached
+
+    def _on_file_loaded(self, _value: None) -> None:
+        self._has_media = True
+        self._eof = False
+        self.file_loaded.emit(str(self._current_path or ""))
+
+    def _on_load_error(self, error_code: int) -> None:
+        self._has_media = False
+        reason = _LOAD_ERRORS.get(error_code, f"mpv error {error_code}")
+        name = self._current_path.name if self._current_path else "the file"
+        self.error_occurred.emit(f"Could not play {name}: {reason}.")
+
+    @staticmethod
+    def _on_log(level: str, component: str, message: str) -> None:
+        text = message.rstrip()
+        severity = _LOG_LEVELS.get(level, logging.DEBUG)
+        if component == "libmpv_render" and text.startswith("after creating texture"):
+            # mpv probes texture formats at start-up; on some OpenGL contexts
+            # the probe reports a harmless INVALID_ENUM. Only show with --debug.
+            severity = logging.DEBUG
+        log.log(severity, "mpv/%s: %s", component, text)

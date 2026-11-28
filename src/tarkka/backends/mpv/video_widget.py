@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Widget that draws mpv's video with the render API (see docs/decisions/0004)."""
+
+from __future__ import annotations
+
+import logging
+
+import mpv
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QOpenGLContext
+from PySide6.QtOpenGLWidgets import QOpenGLWidget
+from PySide6.QtWidgets import QWidget
+
+log = logging.getLogger(__name__)
+
+
+def _get_proc_address(_ctx: object, name: bytes) -> int:
+    """Resolve an OpenGL function for mpv. Called by mpv with our context current."""
+    context = QOpenGLContext.currentContext()
+    if context is None:
+        return 0
+    return int(context.getProcAddress(name))
+
+
+class MpvVideoWidget(QOpenGLWidget):
+    """Shows the video of one mpv instance.
+
+    mpv calls the update callback from its own thread; the callback only emits
+    :attr:`_frame_ready`, which Qt queues to the GUI thread where the actual
+    OpenGL rendering happens.
+    """
+
+    _frame_ready = Signal()
+
+    def __init__(self, mpv_handle: mpv.MPV, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._mpv = mpv_handle
+        self._render_context: mpv.MpvRenderContext | None = None
+        # Keep a reference: mpv holds only a raw pointer to this callback.
+        self._proc_address_fn = mpv.MpvGlGetProcAddressFn(_get_proc_address)
+        self._frame_ready.connect(self.update, Qt.ConnectionType.QueuedConnection)
+        self.setMinimumSize(160, 90)
+
+    def initializeGL(self) -> None:
+        self._render_context = mpv.MpvRenderContext(
+            self._mpv,
+            "opengl",
+            opengl_init_params={"get_proc_address": self._proc_address_fn},
+        )
+        self._render_context.update_cb = self._frame_ready.emit
+        context = self.context()
+        if context is not None:
+            context.aboutToBeDestroyed.connect(self.release_render_context)
+
+    def paintGL(self) -> None:
+        if self._render_context is None:
+            return
+        ratio = self.devicePixelRatioF()
+        self._render_context.render(
+            flip_y=True,
+            opengl_fbo={
+                "fbo": self.defaultFramebufferObject(),
+                "w": round(self.width() * ratio),
+                "h": round(self.height() * ratio),
+            },
+        )
+
+    def release_render_context(self) -> None:
+        """Free the mpv render context. Safe to call more than once."""
+        if self._render_context is None:
+            return
+        self.makeCurrent()
+        try:
+            self._render_context.free()
+        finally:
+            self._render_context = None
+            self.doneCurrent()

@@ -1,0 +1,149 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""End-to-end check that the window loads a file and actually draws video frames.
+
+Runs offscreen; the mpv render API draws into the OpenGL widget, whose
+framebuffer is grabbed and inspected.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from PySide6.QtCore import QMimeData, QPointF, Qt, QUrl
+from PySide6.QtGui import QDropEvent, QImage
+
+pytestmark = pytest.mark.integration
+
+pytest.importorskip("mpv")
+
+from PySide6.QtCore import QSettings  # noqa: E402
+
+from tarkka.backends.mpv import MpvPlayer  # noqa: E402
+from tarkka.ui.main_window import KEY_VOLUME, MainWindow  # noqa: E402
+
+TIMEOUT_MS = 8000
+
+
+@pytest.fixture
+def window(qtbot, c_numeric_locale, tmp_path: Path) -> Iterator[MainWindow]:
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    win = MainWindow(MpvPlayer(audio_output="null"), settings=settings)
+    qtbot.addWidget(win)
+    win.resize(640, 480)
+    win.show()
+    qtbot.waitExposed(win)
+    yield win
+    win.close()
+
+
+def colourful_pixels(image: QImage) -> int:
+    """Number of sampled pixels that are clearly not black."""
+    count = 0
+    for y in range(0, image.height(), 8):
+        for x in range(0, image.width(), 8):
+            colour = image.pixelColor(x, y)
+            if colour.red() + colour.green() + colour.blue() > 120:
+                count += 1
+    return count
+
+
+def test_open_file_renders_video(qtbot, window: MainWindow, video_clip: Path) -> None:
+    player = window._player
+    with qtbot.waitSignal(player.file_loaded, timeout=TIMEOUT_MS):
+        window.open_path(video_clip)
+    assert video_clip.name in window.windowTitle()
+
+    player.pause()
+    player.seek(1.0)
+    video_widget = window.video_area.video_widget
+
+    def frame_is_drawn() -> bool:
+        return colourful_pixels(video_widget.grabFramebuffer()) > 50
+
+    qtbot.waitUntil(frame_is_drawn, timeout=TIMEOUT_MS)
+
+
+def test_controls_follow_player(qtbot, window: MainWindow, video_clip: Path) -> None:
+    player = window._player
+    with qtbot.waitSignal(player.file_loaded, timeout=TIMEOUT_MS):
+        window.open_path(video_clip)
+    qtbot.waitUntil(lambda: window.controls._duration_label.text() == "00:03", timeout=TIMEOUT_MS)
+    assert window.controls._seek_slider.isEnabled()
+
+
+def test_drop_opens_file(qtbot, window: MainWindow, video_clip: Path) -> None:
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(video_clip))])
+    event = QDropEvent(
+        QPointF(100, 100),
+        Qt.DropAction.CopyAction,
+        mime,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    with qtbot.waitSignal(window._player.file_loaded, timeout=TIMEOUT_MS):
+        window.dropEvent(event)
+
+
+def test_volume_is_saved_on_close(qtbot, c_numeric_locale, tmp_path: Path) -> None:
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    win = MainWindow(MpvPlayer(video_output="null", audio_output="null"), settings=settings)
+    qtbot.addWidget(win)
+    win._player.set_volume(42)
+    qtbot.waitUntil(lambda: win._player.volume == 42, timeout=TIMEOUT_MS)
+    win.close()
+    assert settings.value(KEY_VOLUME, type=int) == 42
+
+
+def test_fullscreen_hides_and_restores_chrome(qtbot, c_numeric_locale, tmp_path: Path) -> None:
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    win = MainWindow(MpvPlayer(video_output="null", audio_output="null"), settings=settings)
+    qtbot.addWidget(win)
+    win._hide_timer.setInterval(50)
+    win.show()
+    qtbot.waitExposed(win)
+
+    win.enter_fullscreen()
+    qtbot.waitUntil(win.isFullScreen, timeout=TIMEOUT_MS)
+    assert not win.menuBar().isVisible()
+    qtbot.waitUntil(lambda: not win.controls.isVisible(), timeout=TIMEOUT_MS)
+
+    win.exit_fullscreen()
+    qtbot.waitUntil(lambda: not win.isFullScreen(), timeout=TIMEOUT_MS)
+    assert win.menuBar().isVisible()
+    assert win.controls.isVisible()
+    win.close()
+
+
+def test_open_dialog_is_qt_dialog(qtbot, c_numeric_locale, tmp_path: Path) -> None:
+    from PySide6.QtWidgets import QFileDialog
+
+    from tarkka.ui.main_window import KEY_LAST_DIR
+
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    settings.setValue(KEY_LAST_DIR, str(tmp_path))
+    win = MainWindow(MpvPlayer(video_output="null", audio_output="null"), settings=settings)
+    qtbot.addWidget(win)
+
+    dialog = win.create_open_dialog()
+    # The native (GTK) dialog could open hidden behind other windows; see ADR 0006.
+    assert dialog.testOption(QFileDialog.Option.DontUseNativeDialog)
+    assert dialog.fileMode() == QFileDialog.FileMode.ExistingFile
+    assert Path(dialog.directory().absolutePath()) == tmp_path
+    assert any(name.startswith("Video files") for name in dialog.nameFilters())
+    assert any(url.toLocalFile() == str(tmp_path) for url in dialog.sidebarUrls())
+    win.close()
+
+
+def test_player_calls_after_shutdown_are_ignored(c_numeric_locale) -> None:
+    player = MpvPlayer(video_output="null", audio_output="null")
+    player.shutdown()
+    # Each of these would touch a freed mpv handle without the guard.
+    player.set_volume(50)
+    player.set_muted(True)
+    player.play()
+    player.pause()
+    player.stop()
+    player.load(Path("nothing.mkv"))
