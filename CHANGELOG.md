@@ -23,6 +23,8 @@ All notable changes are documented here. The format follows
   uncaught exceptions are logged too; `kill -USR1` dumps stacks of a hung
   program.
 - Ctrl+C in the terminal closes the window cleanly.
+- `scripts/privacy_check.py`: pre-push check for secrets and personal data in
+  commits.
 
 ### Fixed
 

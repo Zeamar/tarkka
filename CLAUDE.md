@@ -23,6 +23,28 @@ Start with `docs/requirements.md` (phases and status) and
 
 The virtualenv is managed with `uv` (`uv pip install --python .venv/bin/python -e ".[dev]"`).
 
+## Privacy (everything that goes into Git)
+
+The repository is private now and may become public later. Write everything
+as if it were public already; Git history is permanent.
+
+- Never commit secrets: API keys, tokens, passwords, private keys, `.env`
+  files.
+- Never put personal data in the repository: the maintainer's name (the
+  first name included), e-mail addresses, home directory paths
+  (`/home/<user>/…`), host names, or personal files and media.
+- Do not name or quote the maintainer in documentation, code comments,
+  commit messages or the changelog. Describe the decision and its reasons
+  instead ("Software decoding is the default because …", not "<name>
+  prefers …"). If attribution is needed, say "the maintainer".
+- Commits use the GitHub no-reply identity configured in this repository
+  (`git config user.name` / `user.email`); do not change it.
+- Before every push run `python3 scripts/privacy_check.py`. It is also
+  installed as a `pre-push` hook (`python3 scripts/privacy_check.py
+  --install-hook`). Personal patterns (name, e-mail, …) are in the untracked
+  file `.privacy-patterns`; never commit it and never copy its contents into
+  tracked files.
+
 ## Rules
 
 - `core/` must not import `QtWidgets`/`QtGui`; `ui/` must not import `mpv`.

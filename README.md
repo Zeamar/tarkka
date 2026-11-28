@@ -107,7 +107,12 @@ or `.venv/bin/python -m tarkka`. Options:
 .venv/bin/ruff check src tests      # lint
 .venv/bin/ruff format src tests     # format
 .venv/bin/python scripts/make_sample_media.py   # sample videos into samples/
+python3 scripts/privacy_check.py --install-hook  # check for secrets/personal data before each push
 ```
+
+The privacy check scans the commits about to be pushed for secrets, e-mail
+addresses, home directory paths and any personal patterns listed in an
+untracked `.privacy-patterns` file (one regular expression per line).
 
 Sample media is synthetic (FFmpeg test patterns and subtitle text written for
 this project) and is not stored in the repository.

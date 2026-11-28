@@ -21,3 +21,6 @@ samples/
 
 # Local Claude Code settings
 .claude/settings.local.json
+
+# Personal patterns for scripts/privacy_check.py (never commit this file)
+.privacy-patterns
