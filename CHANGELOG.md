@@ -33,3 +33,7 @@ All notable changes are documented here. The format follows
 - No more "Failed to register with host portal" warning at start-up.
 - Calls into the player after shutdown are ignored instead of touching a
   freed mpv handle.
+- No "Audio device underrun detected" warning when the window is closed
+  during playback: playback is paused before mpv is shut down.
+- No more misleading "OpenGL error INVALID_ENUM" messages from mpv: errors
+  left in the OpenGL context by Qt are cleared before mpv renders.

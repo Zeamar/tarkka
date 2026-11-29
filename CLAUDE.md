@@ -71,4 +71,8 @@ as if it were public already; Git history is permanent.
   dialog (`DontUseNativeDialog`, ADR 0006).
 - Never tear things down directly in a Python signal handler; schedule it with
   `QTimer.singleShot(0, ...)`.
+- Qt leaves stale `GL_INVALID_ENUM` errors in the context; `MpvVideoWidget`
+  clears them before every mpv call, otherwise mpv reports them as its own.
+- Pause before shutting mpv down, or closing during playback logs an audio
+  underrun.
 - Logs: `~/.local/state/tarkka/tarkka.log` and `crash.log`.

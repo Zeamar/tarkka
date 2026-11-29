@@ -204,6 +204,10 @@ class MpvPlayer(Player):
     def shutdown(self) -> None:
         if self._shut_down:
             return
+        # Pause first: tearing down the renderer stalls the playback loop for
+        # a moment, and audio still playing then runs dry ("Audio device
+        # underrun detected"). Setting the property returns once mpv applied it.
+        self._set_property("pause", True)
         self._shut_down = True
         # The render context must be freed before the core is terminated.
         if self._video_widget is not None:
@@ -302,10 +306,5 @@ class MpvPlayer(Player):
 
     @staticmethod
     def _on_log(level: str, component: str, message: str) -> None:
-        text = message.rstrip()
         severity = _LOG_LEVELS.get(level, logging.DEBUG)
-        if component == "libmpv_render" and text.startswith("after creating texture"):
-            # mpv probes texture formats at start-up; on some OpenGL contexts
-            # the probe reports a harmless INVALID_ENUM. Only show with --debug.
-            severity = logging.DEBUG
-        log.log(severity, "mpv/%s: %s", component, text)
+        log.log(severity, "mpv/%s: %s", component, message.rstrip())

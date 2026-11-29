@@ -13,6 +13,10 @@ from PySide6.QtWidgets import QWidget
 
 log = logging.getLogger(__name__)
 
+GL_NO_ERROR = 0
+#: Upper bound for draining errors; a lost context can report errors forever.
+MAX_STALE_GL_ERRORS = 16
+
 
 def _get_proc_address(_ctx: object, name: bytes) -> int:
     """Resolve an OpenGL function for mpv. Called by mpv with our context current."""
@@ -39,9 +43,11 @@ class MpvVideoWidget(QOpenGLWidget):
         # Keep a reference: mpv holds only a raw pointer to this callback.
         self._proc_address_fn = mpv.MpvGlGetProcAddressFn(_get_proc_address)
         self._frame_ready.connect(self.update, Qt.ConnectionType.QueuedConnection)
+        self._stale_errors_reported = False
         self.setMinimumSize(160, 90)
 
     def initializeGL(self) -> None:
+        self._discard_stale_gl_errors()
         self._render_context = mpv.MpvRenderContext(
             self._mpv,
             "opengl",
@@ -55,6 +61,7 @@ class MpvVideoWidget(QOpenGLWidget):
     def paintGL(self) -> None:
         if self._render_context is None:
             return
+        self._discard_stale_gl_errors()
         ratio = self.devicePixelRatioF()
         self._render_context.render(
             flip_y=True,
@@ -64,6 +71,24 @@ class MpvVideoWidget(QOpenGLWidget):
                 "h": round(self.height() * ratio),
             },
         )
+
+    def _discard_stale_gl_errors(self) -> None:
+        """Clear OpenGL errors left in the context before mpv uses it.
+
+        Qt's widget compositing leaves GL_INVALID_ENUM behind on some drivers.
+        mpv checks ``glGetError()`` while rendering and would report those as
+        its own errors ("after creating texture", "before loading program").
+        """
+        context = self.context()
+        if context is None:
+            return
+        functions = context.functions()
+        stale = 0
+        while stale < MAX_STALE_GL_ERRORS and functions.glGetError() != GL_NO_ERROR:
+            stale += 1
+        if stale and not self._stale_errors_reported:
+            self._stale_errors_reported = True
+            log.debug("Discarded stale OpenGL errors left by Qt before mpv rendering")
 
     def release_render_context(self) -> None:
         """Free the mpv render context. Safe to call more than once."""
