@@ -1,0 +1,160 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Item models for the transcript list and the search results."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QAbstractListModel, QModelIndex, QPersistentModelIndex, Qt
+
+from tarkka.core.subtitles.model import Cue, SubtitleTrack
+from tarkka.core.subtitles.search import SearchHit
+from tarkka.core.timefmt import format_time, needs_hours
+
+CueRole = Qt.ItemDataRole.UserRole + 1
+HitRole = Qt.ItemDataRole.UserRole + 2
+TimeTextRole = Qt.ItemDataRole.UserRole + 3
+
+_Index = QModelIndex | QPersistentModelIndex
+
+
+class CueListModel(QAbstractListModel):
+    """The cues of one track. Knows which row is playing and which rows contain hits."""
+
+    def __init__(self, parent: object = None) -> None:
+        super().__init__(parent)
+        self._track: SubtitleTrack | None = None
+        self._cues: list[Cue] = []
+        self._current: int | None = None
+        self._hit_rows: frozenset[int] = frozenset()
+        self._show_hours = False
+
+    @property
+    def track(self) -> SubtitleTrack | None:
+        return self._track
+
+    @property
+    def current_row(self) -> int | None:
+        return self._current
+
+    def set_track(self, track: SubtitleTrack | None) -> None:
+        """Show this track's cues (call again after its cues changed)."""
+        self.beginResetModel()
+        self._track = track
+        self._cues = list(track.cues) if track is not None else []
+        self._current = None
+        self._hit_rows = frozenset()
+        self._show_hours = bool(self._cues) and needs_hours(self._cues[-1].end)
+        self.endResetModel()
+
+    def set_current_row(self, row: int | None) -> None:
+        if row == self._current:
+            return
+        previous, self._current = self._current, row
+        for changed in (previous, row):
+            if changed is not None and 0 <= changed < len(self._cues):
+                index = self.index(changed)
+                self.dataChanged.emit(index, index)
+
+    def is_hit_row(self, row: int) -> bool:
+        return row in self._hit_rows
+
+    def set_hit_rows(self, rows: set[int]) -> None:
+        if rows == self._hit_rows:
+            return
+        self._hit_rows = frozenset(rows)
+        if self._cues:
+            self.dataChanged.emit(self.index(0), self.index(len(self._cues) - 1))
+
+    def cue(self, row: int) -> Cue:
+        return self._cues[row]
+
+    # -- QAbstractListModel ----------------------------------------------------
+
+    def rowCount(self, parent: _Index = QModelIndex()) -> int:  # noqa: B008
+        return 0 if parent.isValid() else len(self._cues)
+
+    def data(self, index: _Index, role: int = Qt.ItemDataRole.DisplayRole) -> object:
+        if not index.isValid() or not 0 <= index.row() < len(self._cues):
+            return None
+        cue = self._cues[index.row()]
+        if role == Qt.ItemDataRole.DisplayRole:
+            return cue.plain
+        if role == Qt.ItemDataRole.ToolTipRole:
+            start = format_time(cue.start, show_hours=True)
+            return f"{start} to {format_time(cue.end, show_hours=True)}"
+        if role == CueRole:
+            return cue
+        if role == TimeTextRole:
+            return format_time(cue.start, show_hours=self._show_hours)
+        return None
+
+
+class HitListModel(QAbstractListModel):
+    """Search hits, each shown with the line before and after it.
+
+    When not all hits are listed, a last row says how many were left out
+    (:attr:`unlisted_count`). That row has no :data:`HitRole` and cannot be
+    selected.
+    """
+
+    def __init__(self, parent: object = None) -> None:
+        super().__init__(parent)
+        self._hits: list[SearchHit] = []
+        self._unlisted = 0
+        self._show_track = False
+        self._show_hours = False
+
+    @property
+    def show_track(self) -> bool:
+        """True when hits come from several tracks and each shows its track."""
+        return self._show_track
+
+    @property
+    def listed_count(self) -> int:
+        """Number of hit rows, not counting the "not listed" row."""
+        return len(self._hits)
+
+    @property
+    def unlisted_count(self) -> int:
+        return self._unlisted
+
+    def set_hits(self, hits: list[SearchHit], *, show_track: bool, unlisted: int = 0) -> None:
+        self.beginResetModel()
+        self._hits = list(hits)
+        self._unlisted = max(0, unlisted)
+        self._show_track = show_track
+        self._show_hours = any(needs_hours(hit.cue.end) for hit in hits[-1:])
+        self.endResetModel()
+
+    def hit(self, row: int) -> SearchHit:
+        return self._hits[row]
+
+    def rowCount(self, parent: _Index = QModelIndex()) -> int:  # noqa: B008
+        if parent.isValid():
+            return 0
+        return len(self._hits) + (1 if self._unlisted else 0)
+
+    def flags(self, index: _Index) -> Qt.ItemFlag:
+        if index.isValid() and index.row() >= len(self._hits):
+            return Qt.ItemFlag.NoItemFlags  # the "not listed" row
+        return super().flags(index)
+
+    def data(self, index: _Index, role: int = Qt.ItemDataRole.DisplayRole) -> object:
+        if not index.isValid() or not 0 <= index.row() < self.rowCount():
+            return None
+        if index.row() >= len(self._hits):
+            if role == Qt.ItemDataRole.DisplayRole:
+                more = self._unlisted
+                return (
+                    f"{more} more hit{'s are' if more != 1 else ' is'} not listed. "
+                    "Refine the search to see them; F3 and Shift+F3 still visit every hit, "
+                    "and all are marked on the seek bar."
+                )
+            return None
+        hit = self._hits[index.row()]
+        if role == Qt.ItemDataRole.DisplayRole:
+            return hit.cue.plain
+        if role == HitRole:
+            return hit
+        if role == TimeTextRole:
+            return format_time(hit.start, show_hours=self._show_hours)
+        return None

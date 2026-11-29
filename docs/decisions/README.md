@@ -12,6 +12,9 @@ supersedes the old one.
 | [0004](0004-mpv-render-api.md) | Draw video with the mpv render API | accepted |
 | [0005](0005-software-decoding-by-default.md) | Software decoding by default | accepted |
 | [0006](0006-qt-file-dialog.md) | Qt's own file dialog instead of the platform one | accepted |
+| [0007](0007-feature-module-interface.md) | Feature modules on a plugin-ready interface | accepted |
+| [0008](0008-subtitle-text-with-ffmpeg.md) | Subtitle text with FFmpeg, aligned to the engine's timeline, cached | accepted |
+| [0009](0009-transcript-panel-defaults.md) | Transcript panel layout, jump pre-roll and search results | accepted |
 
 Template for a new record:
 

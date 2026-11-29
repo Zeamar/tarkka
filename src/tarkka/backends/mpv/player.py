@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 import mpv
 from PySide6.QtCore import Qt, Signal, Slot
 
-from tarkka.core.player import Player
+from tarkka.core.player import Player, SubtitleTrackInfo
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QWidget
@@ -48,6 +48,45 @@ MAX_VOLUME = 100.0
 # Names of forwarded mpv events (property changes use the property name).
 EVENT_FILE_LOADED = "event:file-loaded"
 EVENT_LOAD_ERROR = "event:load-error"
+
+OBSERVED_PROPERTIES = (
+    "time-pos",
+    "duration",
+    "pause",
+    "volume",
+    "mute",
+    "eof-reached",
+    "track-list",
+    "sid",
+)
+
+
+def subtitle_tracks_from_track_list(track_list: Any) -> list[SubtitleTrackInfo]:
+    """Convert mpv's ``track-list`` property into engine-neutral subtitle track infos."""
+    tracks: list[SubtitleTrackInfo] = []
+    for entry in track_list or []:
+        if not isinstance(entry, dict) or entry.get("type") != "sub":
+            continue
+        external = bool(entry.get("external"))
+        filename = entry.get("external-filename")
+        ff_index = entry.get("ff-index")
+        tracks.append(
+            SubtitleTrackInfo(
+                id=int(entry["id"]),
+                title=str(entry.get("title") or ""),
+                language=str(entry.get("lang") or ""),
+                codec=str(entry.get("codec") or ""),
+                external=external,
+                path=Path(filename).absolute() if external and filename else None,
+                # mpv reports FFmpeg's stream numbering; external files have
+                # their own numbering, which means nothing for the media file.
+                stream_index=int(ff_index) if not external and ff_index is not None else None,
+                image_based=bool(entry.get("image")),
+                default=bool(entry.get("default")),
+                forced=bool(entry.get("forced")),
+            )
+        )
+    return tracks
 
 
 class MpvPlayer(Player):
@@ -95,6 +134,9 @@ class MpvPlayer(Player):
         self._current_path: Path | None = None
         self._duration = 0.0
         self._position = 0.0
+        self._start_time = 0.0
+        self._subtitle_tracks: list[SubtitleTrackInfo] = []
+        self._subtitle_track_id: int | None = None
         self._paused = False
         self._eof = False
         self._volume = MAX_VOLUME
@@ -108,6 +150,8 @@ class MpvPlayer(Player):
             "volume": self._on_volume,
             "mute": self._on_mute,
             "eof-reached": self._on_eof_reached,
+            "track-list": self._on_track_list,
+            "sid": self._on_sid,
             EVENT_FILE_LOADED: self._on_file_loaded,
             EVENT_LOAD_ERROR: self._on_load_error,
         }
@@ -116,7 +160,7 @@ class MpvPlayer(Player):
         )
 
         self._mpv = mpv.MPV(log_handler=self._on_log, loglevel="warn", **options)
-        for name in ("time-pos", "duration", "pause", "volume", "mute", "eof-reached"):
+        for name in OBSERVED_PROPERTIES:
             self._mpv.observe_property(name, self._forward_property)
         self._mpv.register_event_callback(self._forward_event)
 
@@ -126,6 +170,9 @@ class MpvPlayer(Player):
         self._current_path = path
         self._has_media = False
         self._eof = False
+        self._start_time = 0.0
+        # Tracks of the previous file must not be mistaken for the new file's.
+        self._subtitle_tracks = []
         self._command("loadfile", str(path), "replace")
 
     def add_subtitle_file(self, path: Path) -> None:
@@ -145,6 +192,23 @@ class MpvPlayer(Player):
     @property
     def position(self) -> float:
         return self._position
+
+    @property
+    def start_time(self) -> float:
+        return self._start_time
+
+    # -- Player interface: subtitles ---------------------------------------
+
+    @property
+    def subtitle_tracks(self) -> list[SubtitleTrackInfo]:
+        return list(self._subtitle_tracks)
+
+    @property
+    def subtitle_track_id(self) -> int | None:
+        return self._subtitle_track_id
+
+    def select_subtitle_track(self, track_id: int | None) -> None:
+        self._set_property("sid", "no" if track_id is None else int(track_id))
 
     # -- Player interface: transport ---------------------------------------
 
@@ -293,9 +357,23 @@ class MpvPlayer(Player):
         else:
             self._eof = reached
 
+    def _on_track_list(self, value: Any) -> None:
+        tracks = subtitle_tracks_from_track_list(value)
+        if tracks != self._subtitle_tracks:
+            self._subtitle_tracks = tracks
+            self.subtitle_tracks_changed.emit(list(tracks))
+
+    def _on_sid(self, value: Any) -> None:
+        # mpv reports False (or "no") when subtitles are off.
+        track_id = value if isinstance(value, int) and not isinstance(value, bool) else None
+        if track_id != self._subtitle_track_id:
+            self._subtitle_track_id = track_id
+            self.subtitle_track_changed.emit(track_id)
+
     def _on_file_loaded(self, _value: None) -> None:
         self._has_media = True
         self._eof = False
+        self._start_time = self._read_start_time()
         self.file_loaded.emit(str(self._current_path or ""))
 
     def _on_load_error(self, error_code: int) -> None:
@@ -303,6 +381,17 @@ class MpvPlayer(Player):
         reason = _LOAD_ERRORS.get(error_code, f"mpv error {error_code}")
         name = self._current_path.name if self._current_path else "the file"
         self.error_occurred.emit(f"Could not play {name}: {reason}.")
+
+    def _read_start_time(self) -> float:
+        """mpv's timeline starts at the demuxer's start time (``rebase-start-time``)."""
+        if self._shut_down:
+            return 0.0
+        try:
+            value = self._mpv.demuxer_start_time
+        except (AttributeError, SystemError, RuntimeError, ValueError) as exc:
+            log.debug("Could not read demuxer-start-time: %s", exc)
+            return 0.0
+        return float(value) if value is not None else 0.0
 
     @staticmethod
     def _on_log(level: str, component: str, message: str) -> None:

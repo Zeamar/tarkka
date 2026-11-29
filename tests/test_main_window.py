@@ -147,3 +147,33 @@ def test_player_calls_after_shutdown_are_ignored(c_numeric_locale) -> None:
     player.pause()
     player.stop()
     player.load(Path("nothing.mkv"))
+
+
+def test_transcript_end_to_end(qtbot, c_numeric_locale, tmp_path: Path, subtitled_clip: Path):
+    """Real engine, real FFmpeg: the panel lists the track, search jumps the video."""
+    from tarkka.core.subtitles.store import SubtitleStore
+    from tarkka.features.transcript import TranscriptFeature
+    from tests.conftest import CUE_START, CUE_STEP
+
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    player = MpvPlayer(video_output="null", audio_output="null")
+    feature = TranscriptFeature()
+    win = MainWindow(player, settings=settings, subtitles=SubtitleStore(player), features=[feature])
+    qtbot.addWidget(win)
+    win.show()
+    qtbot.waitExposed(win)
+    with qtbot.waitSignal(player.file_loaded, timeout=TIMEOUT_MS):
+        win.open_path(subtitled_clip)
+    panel = feature.panel
+    qtbot.waitUntil(lambda: panel._cue_model.rowCount() == 4, timeout=TIMEOUT_MS)
+    assert panel.track.language == "eng"  # the track mpv shows by default
+
+    player.pause()
+    panel.set_query("radio")
+    assert len(panel.hits) == 1
+    panel.set_pre_roll(0.5)
+    panel.next_hit()
+    target = CUE_START + 3 * CUE_STEP - 0.5
+    qtbot.waitUntil(lambda: abs(player.position - target) < 0.05, timeout=TIMEOUT_MS)
+    assert win.controls.seek_slider.markers() == [pytest.approx(CUE_START + 3 * CUE_STEP, abs=0.02)]
+    win.close()

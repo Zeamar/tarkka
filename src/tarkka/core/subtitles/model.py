@@ -1,0 +1,162 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Subtitle cues and tracks."""
+
+from __future__ import annotations
+
+import bisect
+import enum
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from tarkka.core.subtitles.text import NormalisedText, plain_text
+
+#: When finding the cue at a playback position, a cue counts as started this
+#: much early. An exact seek to a cue's start can land on a frame whose
+#: timestamp is a few milliseconds before it.
+START_TOLERANCE = 0.05
+
+
+@dataclass(frozen=True, slots=True)
+class Cue:
+    """One subtitle: a time span and its text."""
+
+    start: float
+    end: float
+    #: Text with the original formatting markup.
+    text: str
+    #: Text without formatting (see :func:`plain_text`); used for display and search.
+    plain: str
+
+    @classmethod
+    def from_markup(cls, start: float, end: float, text: str) -> Cue:
+        return cls(start, max(start, end), text, plain_text(text))
+
+    def shifted(self, offset: float) -> Cue:
+        return Cue(self.start + offset, self.end + offset, self.text, self.plain)
+
+
+class TrackKind(enum.Enum):
+    EMBEDDED = "embedded"
+    EXTERNAL = "external"
+    #: Created by a feature (for example speech recognition), not read from a file.
+    GENERATED = "generated"
+
+
+class TrackStatus(enum.Enum):
+    #: Text is being extracted or loaded.
+    LOADING = "loading"
+    READY = "ready"
+    FAILED = "failed"
+    #: Image-based subtitles (PGS, VobSub, DVB): shown by the player, no text.
+    IMAGE = "image"
+    #: A subtitle format whose text cannot be read.
+    UNSUPPORTED = "unsupported"
+
+
+@dataclass(eq=False)
+class SubtitleTrack:
+    """A subtitle track of the current media.
+
+    Tracks are owned by :class:`~tarkka.core.subtitles.store.SubtitleStore`
+    and changed only in the GUI thread. Cues are sorted by start time.
+    """
+
+    #: Stable identifier within the current media, e.g. ``"stream:2"`` or
+    #: ``"file:/path/to/video.fi.srt"``.
+    key: str
+    kind: TrackKind
+    title: str = ""
+    language: str = ""
+    codec: str = ""
+    stream_index: int | None = None
+    path: Path | None = None
+    default: bool = False
+    forced: bool = False
+    status: TrackStatus = TrackStatus.LOADING
+    #: Why the track failed or is unsupported, for the user.
+    message: str = ""
+    #: Extraction progress from 0 to 1 while loading, when known.
+    progress: float | None = None
+    #: Engine track id of the same track, for choosing what is shown on screen.
+    engine_id: int | None = None
+    cues: list[Cue] = field(default_factory=list)
+    _starts: list[float] = field(default_factory=list, repr=False)
+    _folded: list[NormalisedText] | None = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        if self.cues:
+            self.set_cues(self.cues)
+
+    # -- content -----------------------------------------------------------
+
+    def set_cues(self, cues: Iterable[Cue]) -> None:
+        """Replace the cues. Cues without visible text are dropped."""
+        kept = sorted((cue for cue in cues if cue.plain), key=lambda cue: (cue.start, cue.end))
+        self.cues = kept
+        self._starts = [cue.start for cue in kept]
+        self._folded = None
+
+    @property
+    def searchable(self) -> bool:
+        return self.status is TrackStatus.READY
+
+    @property
+    def is_text(self) -> bool:
+        """False for tracks that can never have text (image-based, unsupported)."""
+        return self.status not in (TrackStatus.IMAGE, TrackStatus.UNSUPPORTED)
+
+    def folded(self, index: int) -> NormalisedText:
+        """The cue's plain text prepared for searching (computed once per track)."""
+        if self._folded is None:
+            self._folded = [NormalisedText(cue.plain) for cue in self.cues]
+        return self._folded[index]
+
+    # -- lookups by time -----------------------------------------------------
+
+    def index_started_before(self, seconds: float) -> int:
+        """Index of the last cue that has started at ``seconds``, or -1."""
+        return bisect.bisect_right(self._starts, seconds + START_TOLERANCE) - 1
+
+    def active_index(self, seconds: float) -> int | None:
+        """Index of the cue shown at ``seconds``, or None between cues.
+
+        When cues overlap, the one that started last wins.
+        """
+        index = self.index_started_before(seconds)
+        if index >= 0 and self.cues[index].end > seconds:
+            return index
+        return None
+
+    def focus_index(self, seconds: float) -> int | None:
+        """The cue a transcript should centre on at ``seconds``.
+
+        That is the cue being shown, or between cues the next one, so that a
+        jump that lands just before a line (the pre-roll) already shows that
+        line. After the last cue it is the last cue. None when there are no cues.
+        """
+        if not self.cues:
+            return None
+        active = self.active_index(seconds)
+        if active is not None:
+            return active
+        return min(self.index_started_before(seconds) + 1, len(self.cues) - 1)
+
+    # -- display -------------------------------------------------------------
+
+    @property
+    def label(self) -> str:
+        """Short human-readable name: title and language."""
+        title = self.title.strip()
+        if not title and self.path is not None:
+            title = self.path.name
+        language = self.language.strip()
+        if title and language and language.lower() not in title.lower():
+            return f"{title} ({language})"
+        if title:
+            return title
+        if language:
+            return language
+        if self.stream_index is not None:
+            return f"Track {self.stream_index}"
+        return "Subtitles"

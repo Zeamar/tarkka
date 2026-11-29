@@ -10,8 +10,8 @@ Tarkka is meant as a working tool rather than for evening movie watching:
 - **See what is in the picture.** Zoom into any part of the frame and adjust
   brightness, contrast and gamma live, with the controls always visible.
 
-> **Status:** early development. Phase 1 (basic player) works; subtitle search,
-> transcript panel, zoom and image adjustments are next. See the
+> **Status:** early development. Phases 1 (basic player) and 2 (subtitles as a
+> searchable transcript) work; zoom and image adjustments are next. See the
 > [requirements](docs/requirements.md) for the roadmap.
 
 ## Features
@@ -26,11 +26,22 @@ Working now:
 - Subtitle files next to the video with the same name are shown automatically
 - Fullscreen with auto-hiding controls
 - Plays practically every format, thanks to [mpv](https://mpv.io) and FFmpeg
+- **Transcript panel**: the whole subtitle track as a list that follows the
+  video with the current line centred; click a line to jump there. Scrolling
+  by hand pauses following ("Resume following" brings it back); optional
+  scrub mode moves the video while you scroll.
+- **Subtitle search**: case-insensitive, matches inside words ("talo" finds
+  "talossa"), hits listed with the lines around them and marked on the seek
+  bar; `F3`/`Shift+F3` jump between hits, starting 1.5 s early (adjustable)
+  so you hear the lead-in. Search one track or all of them.
+- Separate subtitle tracks for the screen and the panel (for example Finnish
+  on screen, English in the panel). Image-based tracks (PGS, VobSub) are
+  shown on screen and marked as not searchable.
+- Subtitles inside the video are read in the background and cached, so
+  reopening a file is instant.
 
 Planned (see [docs/requirements.md](docs/requirements.md)):
 
-- Transcript panel synced with the video, text search with context and
-  seek-bar markers
 - Zoom and pan to any point, sharp-pixel or smooth scaling
 - Always-visible brightness, contrast, gamma and saturation controls
 - Frame stepping, speed control, A–B loop, screenshots, bookmarks
@@ -41,8 +52,9 @@ Planned (see [docs/requirements.md](docs/requirements.md)):
 - Linux (Windows and macOS are planned)
 - Python 3.11 or newer
 - libmpv (Debian/Ubuntu/Mint: `sudo apt install libmpv2`)
-- FFmpeg, for generating sample media and running the tests
-  (`sudo apt install ffmpeg`)
+- FFmpeg (`sudo apt install ffmpeg`), for reading subtitles inside videos,
+  generating sample media and running the tests. Without it, videos still
+  play, but only external `.srt` files appear in the transcript.
 
 ## Installation (from source)
 
@@ -80,11 +92,20 @@ or `.venv/bin/python -m tarkka`. Options:
 | `M` | Mute |
 | `F`, `F11`, double-click | Fullscreen |
 | `Esc` | Leave fullscreen |
+| `T` | Show / hide the transcript panel |
+| `Ctrl+F` | Search subtitles |
+| `F3` / `Shift+F3` | Next / previous search hit |
+
+In the search field, `Enter` (or `↓`) goes to the next hit, `Shift+Enter` (or
+`↑`) to the previous one, and `Esc` clears the search and returns the keys
+to the player.
 | `Ctrl+O` | Open file |
 | `Ctrl+Q` | Quit |
 
 ## Troubleshooting
 
+- **Subtitle cache.** Text extracted from videos is kept in
+  `~/.cache/tarkka/subtitles/` (at most 100 MB). It is safe to delete.
 - **Log files.** Everything printed to the terminal is also written to
   `~/.local/state/tarkka/tarkka.log` (the three previous logs are kept as
   `tarkka.log.1` … `.3`). Use `--debug` for more detail.

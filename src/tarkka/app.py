@@ -15,7 +15,10 @@ from PySide6.QtWidgets import QApplication
 
 from tarkka import __version__
 from tarkka.backends import create_player
+from tarkka.core.subtitles.cache import SubtitleCache
+from tarkka.core.subtitles.store import SubtitleStore
 from tarkka.diagnostics import setup_diagnostics
+from tarkka.features import builtin_features
 from tarkka.ui.main_window import MainWindow
 
 log = logging.getLogger(__name__)
@@ -84,7 +87,11 @@ def main(argv: list[str] | None = None) -> int:
     # from the environment (e.g. a decimal comma on Finnish systems).
     locale.setlocale(locale.LC_NUMERIC, "C")
 
-    window = MainWindow(create_player(hardware_decoding=args.hwdec))
+    player = create_player(hardware_decoding=args.hwdec)
+    subtitles = SubtitleStore(player, cache=SubtitleCache())
+    if not subtitles.ffmpeg_available:
+        log.warning("FFmpeg not found: subtitles inside videos cannot be listed or searched")
+    window = MainWindow(player, subtitles=subtitles, features=builtin_features())
     install_interrupt_handler(app, window)
     window.show()
     if args.file is not None:

@@ -1,0 +1,713 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The transcript panel: a subtitle track as a list that follows the video, plus search.
+
+Following: the line being shown (or, between lines, the next one) is kept in
+the middle of the list. Scrolling the list by hand pauses following, and a
+"Resume following" button brings it back. Any jump made from the panel
+(clicking a line, a search hit, next/previous hit) resumes following too.
+
+Scrub mode: scrolling the list moves the video instead. While the list is
+moving, fast keyframe seeks go to the line in the middle; when scrolling has
+stopped for a moment, an exact seek lands on that line's start.
+
+Search: case-insensitive substring search over the panel's track or all
+tracks. Hits are listed with the lines around them above the transcript, and
+reported through :attr:`TranscriptPanel.hits_changed` for the seek bar.
+"""
+
+from __future__ import annotations
+
+import time
+
+from PySide6.QtCore import QEvent, QModelIndex, QObject, QPoint, QSignalBlocker, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QActionGroup, QIcon, QKeyEvent, QResizeEvent
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QAbstractSlider,
+    QComboBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListView,
+    QMenu,
+    QPushButton,
+    QSizePolicy,
+    QSplitter,
+    QStackedWidget,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from tarkka.core.player import Player
+from tarkka.core.subtitles.model import SubtitleTrack, TrackStatus
+from tarkka.core.subtitles.search import SearchHit, jump_target, next_hit, previous_hit, search
+from tarkka.core.subtitles.store import SubtitleStore
+from tarkka.features.api import FeatureSettings
+from tarkka.features.transcript.delegates import CueDelegate, HitDelegate
+from tarkka.features.transcript.models import CueListModel, HitListModel
+
+DEFAULT_PRE_ROLL = 1.5
+PRE_ROLL_CHOICES = (0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 5.0)
+#: Scrub mode: how long scrolling must pause before the exact seek.
+SCRUB_SETTLE_MS = 200
+SEARCH_DELAY_MS = 150
+#: At most this many hits are listed (all are marked on the seek bar).
+MAX_LISTED_HITS = 500
+#: After a seek from the panel, position reports older than the seek are
+#: ignored until one arrives this close to the target, or the wait times out.
+SEEK_ARRIVAL_TOLERANCE = 0.6
+SEEK_ARRIVAL_TIMEOUT_S = 1.5
+#: Hit navigation counts from the last jump target while the player catches up.
+JUMP_MEMORY_S = 1.0
+
+KEY_PRE_ROLL = "pre_roll"
+KEY_SCRUB = "scrub"
+KEY_SEARCH_ALL = "search_all_tracks"
+KEY_LANGUAGE = "panel_language"
+KEY_SPLITTER = "splitter"
+
+
+class SearchField(QLineEdit):
+    """Search input. Enter/Down: next hit, Shift+Enter/Up: previous, Esc: clear and leave."""
+
+    next_requested = Signal()
+    previous_requested = Signal()
+
+    _HANDLED_KEYS = (Qt.Key.Key_Escape, Qt.Key.Key_Up, Qt.Key.Key_Down)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setClearButtonEnabled(True)
+        self.setPlaceholderText("Search subtitles (Ctrl+F)")
+        # Not reachable with Tab, so that the window starts with focus on the video.
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+
+    def event(self, event: QEvent) -> bool:
+        # Claim these keys before the window's shortcuts (Esc leaves
+        # fullscreen, Up/Down change the volume) get them.
+        if event.type() == QEvent.Type.ShortcutOverride:
+            assert isinstance(event, QKeyEvent)
+            if event.key() in self._HANDLED_KEYS:
+                event.accept()
+                return True
+        return super().event(event)
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        key = event.key()
+        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+                self.previous_requested.emit()
+            else:
+                self.next_requested.emit()
+        elif key == Qt.Key.Key_Down:
+            self.next_requested.emit()
+        elif key == Qt.Key.Key_Up:
+            self.previous_requested.emit()
+        elif key == Qt.Key.Key_Escape:
+            self.clear()
+            self.clearFocus()
+        else:
+            super().keyPressEvent(event)
+            return
+        event.accept()
+
+
+class _ListView(QListView):
+    """List of variable-height, word-wrapped rows that never takes keyboard focus."""
+
+    resized = Signal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setUniformItemSizes(False)
+        self.setWordWrap(True)
+        self.setResizeMode(QListView.ResizeMode.Adjust)
+        self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self.resized.emit()
+
+
+class TranscriptPanel(QWidget):
+    #: Start times of all current search hits (for seek bar markers).
+    hits_changed = Signal(list)
+
+    def __init__(
+        self,
+        player: Player,
+        store: SubtitleStore,
+        settings: FeatureSettings,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._player = player
+        self._store = store
+        self._settings = settings
+        self._track_key: str | None = None
+        self._user_chose_track = False
+        self._media_path: object = None
+        self._following = True
+        self._last_focus_row: int | None = None
+        self._programmatic_scroll = False
+        self._user_scroll_pending = False
+        self._scrub_moving = False
+        self._arrival_target: float | None = None
+        self._arrival_deadline = 0.0
+        self._last_jump: tuple[float, float] | None = None  # (target, monotonic time)
+        self._hits: list[SearchHit] = []
+        self._current_hit: int | None = None
+
+        self._pre_roll = float(settings.value(KEY_PRE_ROLL, DEFAULT_PRE_ROLL, float))
+        self._scrub = bool(settings.value(KEY_SCRUB, False, bool))
+        self._search_all = bool(settings.value(KEY_SEARCH_ALL, False, bool))
+
+        self._build_ui()
+        self._connect_signals()
+        self._rebuild_track_choices()
+
+    # -- public API (used by the feature) --------------------------------------
+
+    @property
+    def pre_roll(self) -> float:
+        return self._pre_roll
+
+    @property
+    def following(self) -> bool:
+        return self._following
+
+    @property
+    def hits(self) -> list[SearchHit]:
+        return list(self._hits)
+
+    @property
+    def track(self) -> SubtitleTrack | None:
+        return self._store.track(self._track_key) if self._track_key else None
+
+    def focus_search(self) -> None:
+        self._search.setFocus(Qt.FocusReason.ShortcutFocusReason)
+        self._search.selectAll()
+
+    def set_query(self, text: str) -> None:
+        """Set the search text and search at once (no typing delay)."""
+        self._search.setText(text)
+        self._run_search()
+
+    def select_track(self, key: str) -> None:
+        """Show this track in the panel, as if the user had picked it."""
+        index = self._tracks_combo.findData(key)
+        if index >= 0:
+            self._tracks_combo.setCurrentIndex(index)
+            self._on_track_picked(index)
+
+    def set_pre_roll(self, seconds: float) -> None:
+        self._pre_roll = max(0.0, float(seconds))
+        self._settings.set_value(KEY_PRE_ROLL, self._pre_roll)
+        for action in self._pre_roll_group.actions():
+            action.setChecked(abs(float(action.data()) - self._pre_roll) < 1e-6)
+
+    def set_scrub_mode(self, enabled: bool) -> None:
+        self._scrub = bool(enabled)
+        self._settings.set_value(KEY_SCRUB, self._scrub)
+        with QSignalBlocker(self._scrub_action):
+            self._scrub_action.setChecked(self._scrub)
+
+    def set_search_all_tracks(self, enabled: bool) -> None:
+        self._search_all = bool(enabled)
+        self._settings.set_value(KEY_SEARCH_ALL, self._search_all)
+        with QSignalBlocker(self._search_all_action):
+            self._search_all_action.setChecked(self._search_all)
+        self._run_search()
+
+    def resume_following(self) -> None:
+        self._set_following(True)
+        self._follow(self._player.position, force=True)
+
+    def next_hit(self) -> None:
+        self._navigate(forward=True)
+
+    def previous_hit(self) -> None:
+        self._navigate(forward=False)
+
+    def shutdown(self) -> None:
+        self._settings.set_value(KEY_SPLITTER, self._splitter.saveState())
+        for timer in (self._scrub_timer, self._search_timer):
+            timer.stop()
+
+    # -- construction ------------------------------------------------------------
+
+    def _build_ui(self) -> None:
+        self._tracks_combo = QComboBox()
+        self._tracks_combo.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._tracks_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._tracks_combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self._tracks_combo.setMinimumContentsLength(12)
+        self._tracks_combo.setToolTip("Subtitle track shown in this panel")
+
+        self._options_button = QToolButton()
+        self._options_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._options_button.setAutoRaise(True)
+        self._options_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self._options_button.setToolTip("Transcript options")
+        icon = QIcon.fromTheme("view-more-symbolic", QIcon.fromTheme("preferences-other"))
+        if icon.isNull():
+            self._options_button.setText("⋮")
+        else:
+            self._options_button.setIcon(icon)
+        self._options_button.setMenu(self._build_options_menu())
+
+        top = QHBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        top.addWidget(self._tracks_combo, 1)
+        top.addWidget(self._options_button)
+
+        self._search = SearchField()
+        self._hit_label = QLabel()
+        self._hit_label.setMinimumWidth(60)
+        self._hit_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        search_row = QHBoxLayout()
+        search_row.setContentsMargins(0, 0, 0, 0)
+        search_row.addWidget(self._search, 1)
+        search_row.addWidget(self._hit_label)
+
+        self._hit_model = HitListModel(self)
+        self._hit_view = _ListView()
+        self._hit_view.setModel(self._hit_model)
+        self._hit_view.setItemDelegate(HitDelegate(self._hit_view))
+
+        self._cue_model = CueListModel(self)
+        self._cue_view = _ListView()
+        self._cue_view.setModel(self._cue_model)
+        self._cue_view.setItemDelegate(CueDelegate(self._cue_view))
+        self._cue_view.viewport().installEventFilter(self)
+
+        self._message = QLabel()
+        self._message.setWordWrap(True)
+        self._message.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._message.setMargin(12)
+        self._message.setEnabled(False)  # greyed-out text
+        self._pages = QStackedWidget()
+        self._pages.addWidget(self._cue_view)
+        self._pages.addWidget(self._message)
+
+        self._resume_button = QPushButton("Resume following")
+        self._resume_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._resume_button.setToolTip(
+            "Scroll back to the current line and keep following the video"
+        )
+        self._resume_button.setVisible(False)
+
+        transcript = QWidget()
+        transcript_layout = QVBoxLayout(transcript)
+        transcript_layout.setContentsMargins(0, 0, 0, 0)
+        transcript_layout.setSpacing(2)
+        transcript_layout.addWidget(self._pages, 1)
+        transcript_layout.addWidget(self._resume_button)
+
+        self._splitter = QSplitter(Qt.Orientation.Vertical)
+        self._splitter.setChildrenCollapsible(False)
+        self._splitter.addWidget(self._hit_view)
+        self._splitter.addWidget(transcript)
+        self._splitter.setStretchFactor(0, 2)
+        self._splitter.setStretchFactor(1, 3)
+        state = self._settings.value(KEY_SPLITTER)
+        if state is not None:
+            self._splitter.restoreState(state)
+        self._hit_view.setVisible(False)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(4, 4, 4, 4)
+        layout.setSpacing(4)
+        layout.addLayout(top)
+        layout.addLayout(search_row)
+        layout.addWidget(self._splitter, 1)
+        self.setMinimumWidth(220)
+
+        self._scrub_timer = QTimer(self)
+        self._scrub_timer.setSingleShot(True)
+        self._scrub_timer.setInterval(SCRUB_SETTLE_MS)
+        self._search_timer = QTimer(self)
+        self._search_timer.setSingleShot(True)
+        self._search_timer.setInterval(SEARCH_DELAY_MS)
+
+    def _build_options_menu(self) -> QMenu:
+        menu = QMenu(self)
+        self._scrub_action = menu.addAction("Scrub mode: scrolling moves the video")
+        self._scrub_action.setCheckable(True)
+        self._scrub_action.setChecked(self._scrub)
+        self._scrub_action.toggled.connect(self.set_scrub_mode)
+        self._search_all_action = menu.addAction("Search all tracks")
+        self._search_all_action.setCheckable(True)
+        self._search_all_action.setChecked(self._search_all)
+        self._search_all_action.toggled.connect(self.set_search_all_tracks)
+        pre_roll_menu = menu.addMenu("Start jumps earlier by")
+        self._pre_roll_group = QActionGroup(self)
+        for seconds in PRE_ROLL_CHOICES:
+            label = "Exactly at the line" if seconds == 0 else f"{seconds:g} s"
+            action = QAction(label, self)
+            action.setCheckable(True)
+            action.setData(seconds)
+            action.setActionGroup(self._pre_roll_group)
+            action.setChecked(abs(seconds - self._pre_roll) < 1e-6)
+            action.triggered.connect(lambda _checked=False, s=seconds: self.set_pre_roll(s))
+            pre_roll_menu.addAction(action)
+        return menu
+
+    def _connect_signals(self) -> None:
+        self._store.tracks_changed.connect(self._rebuild_track_choices)
+        self._store.track_updated.connect(self._on_track_updated)
+        self._player.position_changed.connect(self._on_position)
+        self._player.subtitle_track_changed.connect(self._on_onscreen_track_changed)
+
+        self._tracks_combo.activated.connect(self._on_track_picked)
+        self._search.textChanged.connect(lambda _text: self._search_timer.start())
+        self._search.next_requested.connect(self.next_hit)
+        self._search.previous_requested.connect(self.previous_hit)
+        self._search_timer.timeout.connect(self._run_search)
+        self._hit_view.clicked.connect(self._on_hit_clicked)
+        self._cue_view.clicked.connect(self._on_cue_clicked)
+        self._cue_view.resized.connect(self._on_cue_view_resized)
+        scroll_bar = self._cue_view.verticalScrollBar()
+        scroll_bar.actionTriggered.connect(self._on_scroll_action)
+        scroll_bar.valueChanged.connect(self._on_scroll_value_changed)
+        self._resume_button.clicked.connect(self.resume_following)
+        self._scrub_timer.timeout.connect(self._on_scrub_settled)
+
+    # -- tracks --------------------------------------------------------------------
+
+    def _rebuild_track_choices(self) -> None:
+        if self._store.media_path != self._media_path:
+            self._media_path = self._store.media_path
+            self._user_chose_track = False
+            self._track_key = None
+            self._set_following(True)
+        tracks = self._store.tracks
+        keys = [track.key for track in tracks]
+        if self._track_key not in keys:
+            self._track_key = None
+        if not self._user_chose_track or self._track_key is None:
+            chosen = self._default_track(tracks)
+            self._track_key = chosen.key if chosen is not None else None
+        with QSignalBlocker(self._tracks_combo):
+            self._tracks_combo.clear()
+            for track in tracks:
+                self._tracks_combo.addItem(_combo_text(track), track.key)
+            self._tracks_combo.setCurrentIndex(
+                keys.index(self._track_key) if self._track_key in keys else -1
+            )
+        self._tracks_combo.setEnabled(bool(tracks))
+        self._show_track()
+        self._run_search()
+
+    def _default_track(self, tracks: list[SubtitleTrack]) -> SubtitleTrack | None:
+        """The last language picked in the panel, the on-screen track, or the first text track."""
+        text_tracks = [track for track in tracks if track.is_text]
+        language = str(self._settings.value(KEY_LANGUAGE, "", str) or "")
+        if language:
+            for track in text_tracks:
+                if track.language.casefold() == language.casefold():
+                    return track
+        onscreen = self._store.track_for_engine_id(self._player.subtitle_track_id)
+        if onscreen is not None and onscreen.is_text:
+            return onscreen
+        if text_tracks:
+            return text_tracks[0]
+        return tracks[0] if tracks else None
+
+    def _on_track_picked(self, index: int) -> None:
+        key = self._tracks_combo.itemData(index)
+        if key is None:
+            return
+        self._user_chose_track = True
+        self._track_key = key
+        track = self._store.track(key)
+        if track is not None and track.language:
+            self._settings.set_value(KEY_LANGUAGE, track.language)
+        self._show_track()
+        self._run_search()
+
+    def _on_onscreen_track_changed(self, _track_id: object) -> None:
+        if not self._user_chose_track:
+            self._rebuild_track_choices()
+
+    def _on_track_updated(self, key: str) -> None:
+        track = self._store.track(key)
+        index = self._tracks_combo.findData(key)
+        if track is not None and index >= 0:
+            self._tracks_combo.setItemText(index, _combo_text(track))
+        if key == self._track_key:
+            self._show_track()
+        if track is not None and track.status is TrackStatus.READY:
+            self._run_search()
+
+    def _show_track(self) -> None:
+        """Load the panel track into the list, or show why there is nothing to list."""
+        track = self.track
+        message = _status_message(track, self._store.problem)
+        if message:
+            self._message.setText(message)
+            self._pages.setCurrentWidget(self._message)
+        else:
+            self._pages.setCurrentWidget(self._cue_view)
+        if self._cue_model.track is not track or (
+            track is not None and len(track.cues) != self._cue_model.rowCount()
+        ):
+            self._cue_model.set_track(track if not message else None)
+            self._last_focus_row = None
+            self._update_hit_rows()
+            self._follow(self._player.position, force=True)
+
+    # -- following -----------------------------------------------------------------
+
+    def _on_position(self, seconds: float) -> None:
+        if self._arrival_target is not None:
+            arrived = abs(seconds - self._arrival_target) <= SEEK_ARRIVAL_TOLERANCE
+            if not arrived and time.monotonic() < self._arrival_deadline:
+                return  # an older position, from before our seek
+            self._arrival_target = None
+        self._follow(seconds)
+
+    def _follow(self, seconds: float, *, force: bool = False) -> None:
+        track = self._cue_model.track
+        if track is None or not track.cues:
+            self._cue_model.set_current_row(None)
+            return
+        self._cue_model.set_current_row(track.active_index(seconds))
+        if not self._following or self._scrub_moving:
+            return
+        row = track.focus_index(seconds)
+        if row is not None and (force or row != self._last_focus_row):
+            self._last_focus_row = row
+            self._centre_row(row)
+
+    def _centre_row(self, row: int) -> None:
+        self._programmatic_scroll = True
+        try:
+            self._cue_view.scrollTo(
+                self._cue_model.index(row), QAbstractItemView.ScrollHint.PositionAtCenter
+            )
+        finally:
+            self._programmatic_scroll = False
+
+    def _on_cue_view_resized(self) -> None:
+        # Rows re-wrap when the width changes; keep the current line centred.
+        if self._following and self._last_focus_row is not None:
+            QTimer.singleShot(0, lambda: self._follow(self._player.position, force=True))
+
+    def _set_following(self, following: bool) -> None:
+        self._following = following
+        self._resume_button.setVisible(not following)
+
+    def _await_arrival(self, target: float) -> None:
+        self._arrival_target = target
+        self._arrival_deadline = time.monotonic() + SEEK_ARRIVAL_TIMEOUT_S
+
+    # -- user scrolling and scrub mode -------------------------------------------------
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if watched is self._cue_view.viewport() and event.type() == QEvent.Type.Wheel:
+            self._mark_user_scroll()
+        return super().eventFilter(watched, event)
+
+    def _on_scroll_action(self, action: int) -> None:
+        if action != QAbstractSlider.SliderAction.SliderNoAction.value:
+            self._mark_user_scroll()
+
+    def _mark_user_scroll(self) -> None:
+        """The next scroll value change comes from the user (wheel, scroll bar)."""
+        self._user_scroll_pending = True
+        # If the value does not change (already at the end), forget it again,
+        # so that a later layout change is not mistaken for the user's scroll.
+        QTimer.singleShot(0, self._forget_user_scroll)
+
+    def _forget_user_scroll(self) -> None:
+        self._user_scroll_pending = False
+
+    def _on_scroll_value_changed(self, _value: int) -> None:
+        user = self._user_scroll_pending or self._cue_view.verticalScrollBar().isSliderDown()
+        self._user_scroll_pending = False
+        if self._programmatic_scroll or not user or self._cue_model.rowCount() == 0:
+            return
+        if self._scrub:
+            self._scrub_to_centre(precise=False)
+        else:
+            self._set_following(False)
+
+    def _row_at_centre(self) -> int | None:
+        viewport = self._cue_view.viewport()
+        index = self._cue_view.indexAt(QPoint(viewport.width() // 2, viewport.height() // 2))
+        if index.isValid():
+            return index.row()
+        rows = self._cue_model.rowCount()
+        return rows - 1 if rows else None
+
+    def _scrub_to_centre(self, *, precise: bool) -> None:
+        row = self._row_at_centre()
+        if row is None:
+            return
+        target = self._cue_model.cue(row).start
+        if precise:
+            self._scrub_moving = False
+            self._last_focus_row = row
+            self._await_arrival(target)
+            self._cue_model.set_current_row(row)
+            self._player.seek(target, precise=True)
+        else:
+            self._scrub_moving = True
+            self._set_following(True)
+            self._player.seek(target, precise=False)
+            self._scrub_timer.start()
+
+    def _on_scrub_settled(self) -> None:
+        self._scrub_to_centre(precise=True)
+
+    # -- jumps -----------------------------------------------------------------------
+
+    def _jump(self, start: float) -> None:
+        """Seek to a line's start minus the pre-roll, and follow from there."""
+        target = jump_target(start, self._pre_roll)
+        self._last_jump = (target, time.monotonic())
+        self._scrub_timer.stop()
+        self._scrub_moving = False
+        self._set_following(True)
+        self._await_arrival(target)
+        self._player.seek(target, precise=True)
+        self._follow(target, force=True)
+
+    def _on_cue_clicked(self, index: QModelIndex) -> None:
+        if not index.isValid():
+            return
+        self._search.clearFocus()  # let Space and the other shortcuts reach the player
+        self._jump(self._cue_model.cue(index.row()).start)
+
+    def _on_hit_clicked(self, index: QModelIndex) -> None:
+        if not index.isValid() or index.row() >= self._hit_model.listed_count:
+            return  # nothing, or the "more hits not listed" note
+        self._search.clearFocus()
+        self._go_to_hit(index.row())
+
+    def _go_to_hit(self, row: int) -> None:
+        hit = self._hits[row]
+        self._current_hit = row
+        self._update_hit_label()
+        if row < self._hit_model.listed_count:
+            self._hit_view.setCurrentIndex(self._hit_model.index(row))
+            self._hit_view.scrollTo(self._hit_model.index(row))
+        else:
+            self._hit_view.clearSelection()  # beyond the listed hits
+        track = self._cue_model.track
+        if track is not None and track.cues:
+            cue_row = hit.cue_index if hit.track is track else track.focus_index(hit.start)
+            if cue_row is not None:
+                self._cue_view.setCurrentIndex(self._cue_model.index(cue_row))
+        self._jump(hit.start)
+
+    def _navigate(self, *, forward: bool) -> None:
+        if not self._hits:
+            self.focus_search()
+            return
+        reference = self._player.position
+        if self._last_jump is not None and time.monotonic() - self._last_jump[1] < JUMP_MEMORY_S:
+            reference = self._last_jump[0]  # the player has not caught up with the jump yet
+        if forward:
+            row = next_hit(self._hits, reference, self._pre_roll)
+            if row is None:
+                row = 0  # wrap around
+        else:
+            row = previous_hit(self._hits, reference, self._pre_roll)
+            if row is None:
+                row = len(self._hits) - 1
+        self._go_to_hit(row)
+
+    # -- search ----------------------------------------------------------------------
+
+    def _search_tracks(self) -> list[SubtitleTrack]:
+        if self._search_all:
+            return self._store.tracks
+        track = self.track
+        return [track] if track is not None else []
+
+    def _run_search(self) -> None:
+        self._search_timer.stop()
+        query = self._search.text()
+        hits = search(self._search_tracks(), query) if query.strip() else []
+        self._hits = hits
+        self._current_hit = None
+        tracks_with_hits = {id(hit.track) for hit in hits}
+        self._hit_model.set_hits(
+            hits[:MAX_LISTED_HITS],
+            show_track=len(tracks_with_hits) > 1,
+            unlisted=len(hits) - MAX_LISTED_HITS,
+        )
+        self._hit_view.setVisible(bool(query.strip()))
+        self._update_hit_rows()
+        self._update_hit_label()
+        self.hits_changed.emit([hit.start for hit in hits])
+
+    def _update_hit_rows(self) -> None:
+        track = self._cue_model.track
+        rows = {hit.cue_index for hit in self._hits if hit.track is track}
+        self._cue_model.set_hit_rows(rows)
+
+    def _update_hit_label(self) -> None:
+        query = self._search.text().strip()
+        if not query:
+            self._hit_label.setText("")
+            self._hit_label.setToolTip("")
+            return
+        total = len(self._hits)
+        if total == 0:
+            searchable = [track for track in self._search_tracks() if track.searchable]
+            self._hit_label.setText("No hits" if searchable else "Not searchable")
+        elif self._current_hit is not None:
+            self._hit_label.setText(f"{self._current_hit + 1} / {total}")
+        else:
+            self._hit_label.setText(f"{total} hit{'s' if total != 1 else ''}")
+        listed = min(total, MAX_LISTED_HITS)
+        self._hit_label.setToolTip(
+            f"Showing the first {listed} of {total} hits" if total > listed else ""
+        )
+
+
+def _combo_text(track: SubtitleTrack) -> str:
+    notes = []
+    if track.kind.value == "external":
+        notes.append("file")
+    if track.forced:
+        notes.append("forced")
+    if track.status is TrackStatus.LOADING:
+        if track.progress is not None:
+            notes.append(f"reading… {round(track.progress * 100)} %")
+        else:
+            notes.append("reading…")
+    elif track.status is TrackStatus.IMAGE:
+        notes.append("image, not searchable")
+    elif track.status is TrackStatus.UNSUPPORTED:
+        notes.append("not searchable")
+    elif track.status is TrackStatus.FAILED:
+        notes.append("failed")
+    return f"{track.label} — {', '.join(notes)}" if notes else track.label
+
+
+def _status_message(track: SubtitleTrack | None, problem: str) -> str:
+    """Why the panel has no lines to show, or "" when it has."""
+    if track is None:
+        return problem or "No subtitles.\n\nDrop a subtitle file onto the window to add one."
+    if track.status is TrackStatus.LOADING:
+        if track.progress is not None:
+            return f"Reading subtitles… {round(track.progress * 100)} %"
+        return "Reading subtitles…"
+    if track.status is TrackStatus.FAILED:
+        return f"The subtitles could not be read.\n\n{track.message}"
+    if track.status in (TrackStatus.IMAGE, TrackStatus.UNSUPPORTED):
+        return track.message
+    if not track.cues:
+        return "This track contains no text."
+    return ""

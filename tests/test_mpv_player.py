@@ -98,3 +98,63 @@ def test_seek_without_media_is_ignored(player: MpvPlayer) -> None:
     player.seek(10.0)
     player.seek_relative(5.0)
     player.add_subtitle_file(Path("missing.srt"))
+
+
+def test_track_list_conversion() -> None:
+    from tarkka.backends.mpv.player import subtitle_tracks_from_track_list
+
+    tracks = subtitle_tracks_from_track_list(
+        [
+            {"id": 1, "type": "video", "ff-index": 0},
+            {"id": 1, "type": "sub", "ff-index": 2, "lang": "eng", "title": "English",
+             "codec": "subrip", "default": True},
+            {"id": 2, "type": "sub", "ff-index": 0, "external": True,
+             "external-filename": "/videos/film.fi.srt", "lang": "fi", "image": False},
+            {"id": 3, "type": "sub", "ff-index": 4, "codec": "hdmv_pgs_subtitle", "image": True},
+        ]
+    )  # fmt: skip
+    english, external, image = tracks
+    assert (english.id, english.stream_index, english.language, english.default) == (
+        1, 2, "eng", True,
+    )  # fmt: skip
+    assert external.external and external.path == Path("/videos/film.fi.srt")
+    assert external.stream_index is None  # an external file's numbering means nothing here
+    assert image.image_based
+
+
+def test_subtitle_tracks_and_selection(qtbot, player: MpvPlayer, subtitled_clip: Path) -> None:
+    load(qtbot, player, subtitled_clip)
+    qtbot.waitUntil(lambda: len(player.subtitle_tracks) == 2, timeout=TIMEOUT_MS)
+    english, finnish = player.subtitle_tracks
+    assert (english.language, english.stream_index, english.title) == ("eng", 2, "English")
+    assert (finnish.language, finnish.stream_index, finnish.codec) == ("fin", 3, "ass")
+    # mpv shows the track flagged as default by itself.
+    qtbot.waitUntil(lambda: player.subtitle_track_id == english.id, timeout=TIMEOUT_MS)
+    player.select_subtitle_track(finnish.id)
+    qtbot.waitUntil(lambda: player.subtitle_track_id == finnish.id, timeout=TIMEOUT_MS)
+    with qtbot.waitSignal(player.subtitle_track_changed, timeout=TIMEOUT_MS) as blocker:
+        player.select_subtitle_track(None)
+    assert blocker.args == [None]
+    assert player.subtitle_track_id is None
+
+
+def test_external_subtitle_file_appears_in_tracks(
+    qtbot, player: MpvPlayer, video_clip: Path, tmp_path: Path
+) -> None:
+    from tests.conftest import ENGLISH_LINES, srt_text
+
+    srt = tmp_path / "extra.srt"
+    srt.write_text(srt_text(ENGLISH_LINES), encoding="utf-8")
+    load(qtbot, player, video_clip)
+    player.add_subtitle_file(srt)
+    qtbot.waitUntil(lambda: any(t.external for t in player.subtitle_tracks), timeout=TIMEOUT_MS)
+    (track,) = player.subtitle_tracks
+    assert track.path == srt
+    qtbot.waitUntil(lambda: player.subtitle_track_id == track.id, timeout=TIMEOUT_MS)
+
+
+def test_start_time_of_offset_file(qtbot, player: MpvPlayer, offset_clip: Path) -> None:
+    load(qtbot, player, offset_clip)
+    assert player.start_time == pytest.approx(10.0, abs=0.05)
+    qtbot.waitUntil(lambda: player.duration > 0, timeout=TIMEOUT_MS)
+    assert player.position < 1.0  # the engine's timeline starts at zero

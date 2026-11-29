@@ -75,4 +75,15 @@ as if it were public already; Git history is permanent.
   clears them before every mpv call, otherwise mpv reports them as its own.
 - Pause before shutting mpv down, or closing during playback logs an audio
   underrun.
+- FFmpeg and mpv disagree on where a file's timeline starts. Extract
+  subtitles with `-copyts` and subtract `Player.start_time` (mpv's
+  `demuxer-start-time`); never rely on FFmpeg's default rebasing (ADR 0008).
+- FFmpeg and file reading run only in worker threads; workers post results
+  through a queued signal and never touch tracks or widgets.
+- Panel widgets must not take keyboard focus (`NoFocus`; the search field is
+  `ClickFocus`), or single-key shortcuts such as Space stop reaching the player.
+- Features use only their `FeatureContext`; built-ins are the test of the
+  plugin interface (ADR 0007).
+- `tarkka.core.subtitles` does not re-export `search`; import from
+  `tarkka.core.subtitles.search`, otherwise the function shadows the module.
 - Logs: `~/.local/state/tarkka/tarkka.log` and `crash.log`.

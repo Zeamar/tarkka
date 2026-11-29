@@ -59,15 +59,15 @@ Requirement IDs are stable; status is updated as work progresses.
 
 | ID | Requirement | Status |
 |----|-------------|--------|
-| P2.1 | Text subtitle tracks embedded in the file are extracted in the background as soon as a video opens (FFmpeg, without decoding the video). The result is cached in the user cache directory, so reopening the same file is instant. No temporary files to clean up. | planned |
-| P2.2 | External subtitle files (same base name in the same folder, or dropped onto the window) are loaded into the same model. | planned |
-| P2.3 | Transcript panel shows the whole subtitle track as a scrollable list. The panel follows the video and keeps the current line vertically centred. | planned |
-| P2.4 | Clicking a line seeks the video there. When the user scrolls the panel by hand, following pauses; a button resumes it. | planned |
-| P2.5 | Optional "scrub" mode: scrolling the panel moves the video. Uses keyframe seeks while scrolling and an exact seek once scrolling stops (~0.2 s), to avoid lag. | planned |
-| P2.6 | Search: case-insensitive substring match by default (so "talo" also finds "talossa" – important for inflected languages such as Finnish); formatting tags are ignored. Results list shows the match with the lines before and after it. | planned |
-| P2.7 | Search hits are marked on the seek bar. `F3`/`Shift+F3` go to the next/previous hit. A jump lands slightly before the line starts (default 1.5 s, configurable) so the lead-in is heard. | planned |
-| P2.8 | The on-screen subtitle track and the transcript panel track are selected independently (for example Finnish on screen, English in the panel). Search covers the panel track by default, optionally all tracks, with the language shown in the results. | planned |
-| P2.9 | Image-based subtitles (PGS, VobSub, DVB) are displayed but marked as not searchable until OCR exists (phase 5). | planned |
+| P2.1 | Text subtitle tracks embedded in the file are extracted in the background as soon as a video opens (FFmpeg, without decoding the video). The result is cached in the user cache directory, so reopening the same file is instant. No temporary files to clean up. | done ([ADR 0008](decisions/0008-subtitle-text-with-ffmpeg.md)) |
+| P2.2 | External subtitle files (same base name in the same folder, or dropped onto the window) are loaded into the same model. | done |
+| P2.3 | Transcript panel shows the whole subtitle track as a scrollable list. The panel follows the video and keeps the current line vertically centred. | done |
+| P2.4 | Clicking a line seeks the video there. When the user scrolls the panel by hand, following pauses; a button resumes it. | done |
+| P2.5 | Optional "scrub" mode: scrolling the panel moves the video. Uses keyframe seeks while scrolling and an exact seek once scrolling stops (~0.2 s), to avoid lag. | done (panel options menu) |
+| P2.6 | Search: case-insensitive substring match by default (so "talo" also finds "talossa" – important for inflected languages such as Finnish); formatting tags are ignored. Results list shows the match with the lines before and after it. | done |
+| P2.7 | Search hits are marked on the seek bar. `F3`/`Shift+F3` go to the next/previous hit. A jump lands slightly before the line starts (default 1.5 s, configurable) so the lead-in is heard. | done (pre-roll also on transcript clicks, see [ADR 0009](decisions/0009-transcript-panel-defaults.md)) |
+| P2.8 | The on-screen subtitle track and the transcript panel track are selected independently (for example Finnish on screen, English in the panel). Search covers the panel track by default, optionally all tracks, with the language shown in the results. | done |
+| P2.9 | Image-based subtitles (PGS, VobSub, DVB) are displayed but marked as not searchable until OCR exists (phase 5). | done |
 
 ### Phase 3 – Picture: zoom and adjustments
 
@@ -110,4 +110,6 @@ later a portable zip for Windows. macOS is possible but needs code signing.
 - Default seek steps and shortcut set beyond phase 1 (frame step, zoom).
 - Whether the transcript panel should also show two tracks side by side
   (useful for language learning).
-- Cache size limit and eviction policy for extracted subtitles.
+
+Settled: the subtitle cache is limited to 100 MB, least recently used entries
+are removed first ([ADR 0008](decisions/0008-subtitle-text-with-ffmpeg.md)).

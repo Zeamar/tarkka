@@ -8,6 +8,31 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- Subtitles as a searchable transcript (phase 2):
+  - Text subtitle tracks inside the video are extracted in the background
+    with FFmpeg in one pass (no video decoding, no temporary files) and
+    cached in `~/.cache/tarkka/subtitles/` (100 MB, least recently used
+    removed first).
+  - External subtitle files (same name as the video, or dropped onto the
+    window) join the same track list; legacy Windows-1252 `.srt` files are
+    decoded correctly.
+  - Transcript panel (right dock, `T`): follows the video with the current
+    line centred, click a line to jump, scrolling by hand pauses following
+    with a "Resume following" button, optional scrub mode.
+  - Search (`Ctrl+F`): case-insensitive substring match ignoring formatting,
+    hits listed with the surrounding lines and marked on the seek bar,
+    `F3`/`Shift+F3` for next/previous hit, configurable pre-roll (default
+    1.5 s), search in the panel's track or all tracks. At most 500 hits are
+    listed, and a note at the end of the list says how many more there are
+    (navigation and seek bar marks still cover every hit).
+  - On-screen subtitle track chosen independently of the panel's track, from
+    the new Subtitles menu or the subtitles button on the control bar;
+    "Add subtitle file…" in the Subtitles menu.
+  - Image-based subtitle tracks are listed and marked as not searchable.
+- Feature module interface (`tarkka.features.api`): features add menu
+  actions, dock panels and seek bar markers through a context object; the
+  transcript is the first feature built on it. Panel layout is remembered and
+  panels hide in fullscreen.
 - Basic player (phase 1): play, pause, stop, seek bar with click-to-jump,
   scrubbing and time tooltip, volume and mute, fullscreen with auto-hiding
   controls, keyboard shortcuts.

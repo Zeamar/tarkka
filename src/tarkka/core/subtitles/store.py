@@ -1,0 +1,446 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""All subtitle tracks of the current media, with their text.
+
+The store follows the player: when a file is loaded, the embedded tracks are
+read from the cache or extracted with FFmpeg in a worker thread; external
+subtitle files that the engine picks up (same base name, or dropped onto the
+window) are loaded as they appear in the engine's track list. Features can
+add tracks of their own (for example from speech recognition) with
+:meth:`SubtitleStore.add_track`.
+
+Threading: workers never touch the tracks. They post results through the
+internal ``_job_event`` signal, which is queued to the GUI thread, where the
+tracks are updated and the public signals emitted. Results that belong to a
+previously opened file are recognised by a generation number and dropped.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from collections.abc import Callable, Iterable
+from pathlib import Path
+from typing import Any, Literal
+
+from PySide6.QtCore import QObject, Qt, Signal, Slot
+
+from tarkka.core.player import Player, SubtitleTrackInfo
+from tarkka.core.subtitles.cache import CachedStream, SubtitleCache, cache_key
+from tarkka.core.subtitles.ffmpeg import (
+    Cancelled,
+    CancelToken,
+    ExtractionError,
+    FfmpegTools,
+    StreamInfo,
+)
+from tarkka.core.subtitles.model import Cue, SubtitleTrack, TrackKind, TrackStatus
+from tarkka.core.subtitles.srt import decode_subtitle_bytes, parse_srt
+
+log = logging.getLogger(__name__)
+
+FFMPEG_MISSING = "FFmpeg is not installed, so subtitles inside the video cannot be read."
+IMAGE_MESSAGE = "Image-based subtitles: shown on screen, but there is no text to list or search."
+UNSUPPORTED_MESSAGE = "This subtitle format cannot be read as text."
+#: Minimum time between progress reports from a worker.
+PROGRESS_INTERVAL_S = 0.2
+SHUTDOWN_WAIT_S = 2.0
+
+# Kinds of results posted by workers.
+_PROBED = "probed"
+_EXTRACTED = "extracted"
+_PROGRESS = "progress"
+_FAILED = "failed"
+_PROBLEM = "problem"
+_EXTERNAL = "external"
+
+
+class SubtitleStore(QObject):
+    """Subtitle tracks of the current media.
+
+    ``tools`` are the FFmpeg programs; ``"auto"`` looks for them on ``PATH``,
+    None means FFmpeg is not available. ``cache`` None disables caching.
+    """
+
+    #: Tracks were added or removed, or the media changed.
+    tracks_changed = Signal()
+    #: The status, progress or cues of one track changed. Argument: track key.
+    track_updated = Signal(str)
+
+    #: Internal: (generation, kind, payload) posted by worker threads.
+    _job_event = Signal(int, str, object)
+
+    def __init__(
+        self,
+        player: Player,
+        *,
+        cache: SubtitleCache | None = None,
+        tools: FfmpegTools | Literal["auto"] | None = "auto",
+        parent: QObject | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._player = player
+        self._cache = cache
+        self._tools = FfmpegTools.find() if tools == "auto" else tools
+        self._generation = 0
+        self._media_path: Path | None = None
+        self._time_offset = 0.0
+        self._tracks: dict[str, SubtitleTrack] = {}
+        self._engine_tracks: list[SubtitleTrackInfo] = []
+        self._problem = ""
+        self._tokens: list[CancelToken] = []
+        self._threads: list[threading.Thread] = []
+        self._shut_down = False
+
+        self._job_event.connect(self._on_job_event, Qt.ConnectionType.QueuedConnection)
+        player.file_loaded.connect(self._on_file_loaded)
+        player.subtitle_tracks_changed.connect(self._on_engine_tracks)
+
+    # -- public API ------------------------------------------------------------
+
+    @property
+    def media_path(self) -> Path | None:
+        return self._media_path
+
+    @property
+    def tracks(self) -> list[SubtitleTrack]:
+        """Embedded tracks in stream order, then external and generated ones."""
+        embedded = [t for t in self._tracks.values() if t.kind is TrackKind.EMBEDDED]
+        others = [t for t in self._tracks.values() if t.kind is not TrackKind.EMBEDDED]
+        embedded.sort(key=lambda track: track.stream_index or 0)
+        return embedded + others
+
+    def track(self, key: str) -> SubtitleTrack | None:
+        return self._tracks.get(key)
+
+    def track_for_engine_id(self, engine_id: int | None) -> SubtitleTrack | None:
+        if engine_id is None:
+            return None
+        for track in self._tracks.values():
+            if track.engine_id == engine_id:
+                return track
+        return None
+
+    @property
+    def problem(self) -> str:
+        """Why subtitles of the current media could not be read at all, or ""."""
+        return self._problem
+
+    @property
+    def ffmpeg_available(self) -> bool:
+        return self._tools is not None
+
+    def add_track(self, track: SubtitleTrack) -> None:
+        """Add a track to the current media (for features that create subtitles)."""
+        self._tracks[track.key] = track
+        self._link_engine_ids()
+        self.tracks_changed.emit()
+
+    def set_track_cues(
+        self, key: str, cues: Iterable[Cue], status: TrackStatus = TrackStatus.READY
+    ) -> None:
+        """Replace the cues of a track and report the change."""
+        track = self._tracks.get(key)
+        if track is None:
+            return
+        track.set_cues(cues)
+        track.status = status
+        track.progress = None
+        self.track_updated.emit(key)
+
+    def shutdown(self) -> None:
+        """Stop all workers. Called when the application closes."""
+        self._shut_down = True
+        self._cancel_jobs()
+        deadline = time.monotonic() + SHUTDOWN_WAIT_S
+        for thread in self._threads:
+            thread.join(max(0.0, deadline - time.monotonic()))
+        self._threads = []
+
+    # -- player events -----------------------------------------------------------
+
+    @Slot(str)
+    def _on_file_loaded(self, path: str) -> None:
+        if self._shut_down:
+            return
+        self._cancel_jobs()
+        self._generation += 1
+        self._media_path = Path(path)
+        self._time_offset = self._player.start_time
+        self._tracks = {}
+        self._problem = ""
+        self._engine_tracks = self._player.subtitle_tracks
+        self._start_embedded_job()
+        self._add_external_tracks(self._engine_tracks)
+        self._link_engine_ids()
+        self.tracks_changed.emit()
+
+    @Slot(list)
+    def _on_engine_tracks(self, infos: list[SubtitleTrackInfo]) -> None:
+        # Between load() and file_loaded the list may still describe the old
+        # file; the new file's list is read again when it has loaded.
+        if self._shut_down or self._media_path is None or not self._player.has_media:
+            return
+        self._engine_tracks = list(infos)
+        self._add_external_tracks(self._engine_tracks)
+        self._link_engine_ids()
+        self.tracks_changed.emit()
+
+    # -- jobs ----------------------------------------------------------------------
+
+    def _start_job(self, target: Callable[..., None], *args: Any) -> None:
+        token = CancelToken()
+        self._tokens.append(token)
+        self._threads = [thread for thread in self._threads if thread.is_alive()]
+        thread = threading.Thread(
+            target=target, args=(self._generation, token, *args), daemon=True,
+            name="tarkka-subtitles",
+        )  # fmt: skip
+        self._threads.append(thread)
+        thread.start()
+
+    def _cancel_jobs(self) -> None:
+        for token in self._tokens:
+            token.cancel()
+        self._tokens = []
+
+    def _post(self, generation: int, token: CancelToken, kind: str, payload: object) -> None:
+        """Hand a result to the GUI thread. Runs in a worker."""
+        if token.cancelled:
+            return
+        try:
+            self._job_event.emit(generation, kind, payload)
+        except RuntimeError:  # the store is being destroyed
+            token.cancel()
+
+    def _start_embedded_job(self) -> None:
+        assert self._media_path is not None
+        self._start_job(self._embedded_job, self._media_path)
+
+    def _embedded_job(self, generation: int, token: CancelToken, path: Path) -> None:
+        """Worker: cached or freshly extracted text of all embedded tracks."""
+        post = lambda kind, payload: self._post(generation, token, kind, payload)  # noqa: E731
+        try:
+            key = cache_key(path) if self._cache is not None else ""
+            if self._cache is not None:
+                cached = self._cache.load(key)
+                if cached is not None:
+                    post(_EXTRACTED, (cached, {}))
+                    return
+            if self._tools is None:
+                post(_PROBLEM, FFMPEG_MISSING)
+                return
+            probe = self._tools.probe(path, token)
+            post(_PROBED, probe.streams)
+            text_streams = [stream for stream in probe.streams if stream.is_text]
+            cues, errors = self._extract(path, text_streams, token, probe.duration, post)
+            result = [
+                CachedStream(stream, cues.get(stream.index) if stream.is_text else None)
+                for stream in probe.streams
+            ]
+            if self._cache is not None and text_streams and not errors:
+                self._cache.save(key, result)
+            post(_EXTRACTED, (result, errors))
+        except Cancelled:
+            return
+        except ExtractionError as exc:
+            post(_FAILED, str(exc))
+        except OSError as exc:
+            post(_FAILED, f"Cannot read the file: {exc.strerror or exc}")
+        except Exception:
+            log.exception("Subtitle extraction failed")
+            post(_FAILED, "Subtitle extraction failed unexpectedly; see the log file.")
+
+    def _extract(
+        self,
+        path: Path,
+        streams: list[StreamInfo],
+        token: CancelToken,
+        duration: float,
+        post: Callable[[str, object], None],
+    ) -> tuple[dict[int, list[Cue]], dict[int, str]]:
+        """All streams in one pass; if that fails, each stream on its own.
+
+        One bad stream makes FFmpeg fail the whole run, so the fallback keeps
+        the other streams usable and reports the bad one.
+        """
+        assert self._tools is not None
+        last_report = 0.0
+
+        def progress(fraction: float) -> None:
+            nonlocal last_report
+            now = time.monotonic()
+            if now - last_report >= PROGRESS_INTERVAL_S:
+                last_report = now
+                post(_PROGRESS, fraction)
+
+        try:
+            return self._tools.extract(
+                path, streams, token, duration=duration, progress=progress
+            ), {}
+        except ExtractionError as exc:
+            if len(streams) <= 1:
+                raise
+            log.info("Extracting all subtitle streams at once failed (%s); trying one by one", exc)
+        cues: dict[int, list[Cue]] = {}
+        errors: dict[int, str] = {}
+        for stream in streams:
+            try:
+                cues.update(self._tools.extract(path, [stream], token, duration=duration))
+            except ExtractionError as exc:
+                errors[stream.index] = str(exc)
+        return cues, errors
+
+    def _add_external_tracks(self, infos: list[SubtitleTrackInfo]) -> None:
+        for info in infos:
+            if not info.external or info.path is None:
+                continue
+            key = f"file:{info.path}"
+            if key in self._tracks:
+                continue
+            track = SubtitleTrack(
+                key=key,
+                kind=TrackKind.EXTERNAL,
+                title=info.title if info.title and info.title != info.path.name else "",
+                language=info.language,
+                codec=info.codec,
+                path=info.path,
+                default=info.default,
+                forced=info.forced,
+            )
+            self._tracks[key] = track
+            if info.image_based:
+                track.status = TrackStatus.IMAGE
+                track.message = IMAGE_MESSAGE
+            else:
+                self._start_job(self._external_job, key, info.path)
+
+    def _external_job(self, generation: int, token: CancelToken, key: str, path: Path) -> None:
+        """Worker: text of an external subtitle file."""
+        try:
+            if path.suffix.lower() == ".srt":
+                cues = parse_srt(decode_subtitle_bytes(path.read_bytes()))
+            elif self._tools is None:
+                raise ExtractionError("FFmpeg is needed to read this subtitle format.")
+            else:
+                cues = self._tools.convert_file(path, token)
+            self._post(generation, token, _EXTERNAL, (key, cues, ""))
+        except Cancelled:
+            return
+        except ExtractionError as exc:
+            self._post(generation, token, _EXTERNAL, (key, None, str(exc)))
+        except OSError as exc:
+            message = f"Cannot read {path.name}: {exc.strerror or exc}"
+            self._post(generation, token, _EXTERNAL, (key, None, message))
+        except Exception:
+            log.exception("Reading subtitle file %s failed", path)
+            message = "Reading the file failed unexpectedly; see the log file."
+            self._post(generation, token, _EXTERNAL, (key, None, message))
+
+    # -- results (GUI thread) ------------------------------------------------------
+
+    @Slot(int, str, object)
+    def _on_job_event(self, generation: int, kind: str, payload: Any) -> None:
+        if self._shut_down or generation != self._generation:
+            return
+        if kind == _PROBED:
+            self._on_probed(payload)
+        elif kind == _EXTRACTED:
+            self._on_extracted(*payload)
+        elif kind == _PROGRESS:
+            self._on_progress(payload)
+        elif kind == _FAILED:
+            self._on_failed(payload)
+        elif kind == _PROBLEM:
+            self._problem = payload
+            self.tracks_changed.emit()
+        elif kind == _EXTERNAL:
+            self._on_external(*payload)
+
+    def _embedded_track(self, info: StreamInfo) -> SubtitleTrack:
+        key = f"stream:{info.index}"
+        track = self._tracks.get(key)
+        if track is None:
+            track = SubtitleTrack(key=key, kind=TrackKind.EMBEDDED, stream_index=info.index)
+            self._tracks[key] = track
+        track.codec = info.codec
+        track.language = info.language
+        track.title = info.title
+        track.default = info.default
+        track.forced = info.forced
+        if info.is_image:
+            track.status = TrackStatus.IMAGE
+            track.message = IMAGE_MESSAGE
+        elif not info.is_text:
+            track.status = TrackStatus.UNSUPPORTED
+            track.message = f"{UNSUPPORTED_MESSAGE} ({info.codec})"
+        return track
+
+    def _on_probed(self, streams: list[StreamInfo]) -> None:
+        for info in streams:
+            self._embedded_track(info)
+        self._link_engine_ids()
+        self.tracks_changed.emit()
+
+    def _on_extracted(self, streams: list[CachedStream], errors: dict[int, str]) -> None:
+        for stream in streams:
+            track = self._embedded_track(stream.info)
+            if not stream.info.is_text:
+                continue
+            if stream.cues is None:
+                track.status = TrackStatus.FAILED
+                track.message = errors.get(stream.info.index, "No text could be read.")
+                track.set_cues([])
+            else:
+                offset = self._time_offset
+                track.set_cues(cue.shifted(-offset) for cue in stream.cues)
+                track.status = TrackStatus.READY
+                track.message = ""
+            track.progress = None
+        self._link_engine_ids()
+        self.tracks_changed.emit()
+
+    def _on_progress(self, fraction: float) -> None:
+        for track in self._tracks.values():
+            if track.kind is TrackKind.EMBEDDED and track.status is TrackStatus.LOADING:
+                track.progress = fraction
+                self.track_updated.emit(track.key)
+
+    def _on_failed(self, message: str) -> None:
+        failed = False
+        for track in self._tracks.values():
+            if track.kind is TrackKind.EMBEDDED and track.status is TrackStatus.LOADING:
+                track.status = TrackStatus.FAILED
+                track.message = message
+                track.progress = None
+                failed = True
+        if not failed:
+            self._problem = message
+        self.tracks_changed.emit()
+
+    def _on_external(self, key: str, cues: list[Cue] | None, message: str) -> None:
+        track = self._tracks.get(key)
+        if track is None:
+            return
+        if cues is None:
+            track.status = TrackStatus.FAILED
+            track.message = message
+        else:
+            track.set_cues(cues)
+            track.status = TrackStatus.READY
+            track.message = ""
+        self.track_updated.emit(key)
+
+    def _link_engine_ids(self) -> None:
+        for track in self._tracks.values():
+            track.engine_id = next(
+                (info.id for info in self._engine_tracks if _same_track(track, info)), None
+            )
+
+
+def _same_track(track: SubtitleTrack, info: SubtitleTrackInfo) -> bool:
+    if track.kind is TrackKind.EMBEDDED:
+        return not info.external and info.stream_index == track.stream_index
+    if track.kind is TrackKind.EXTERNAL:
+        return info.external and info.path == track.path
+    return False

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QFontDatabase, QIcon
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QSlider, QStyle, QToolButton, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenu, QSlider, QStyle, QToolButton, QWidget
 
 from tarkka.core.timefmt import UNKNOWN_TIME, format_time, needs_hours
 from tarkka.ui.seek_slider import SeekSlider
@@ -58,6 +58,16 @@ class ControlBar(QWidget):
         self._volume_slider.setToolTip("Volume (Up/Down)")
         self._volume_slider.valueChanged.connect(self.volume_changed.emit)
 
+        self._subtitles_button = self._tool_button(None)
+        self._subtitles_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self._subtitles_button.setToolTip("Subtitles on screen")
+        icon = QIcon.fromTheme("media-view-subtitles-symbolic")
+        if icon.isNull():
+            self._subtitles_button.setText("CC")
+        else:
+            self._subtitles_button.setIcon(icon)
+        self._subtitles_button.setVisible(False)
+
         self._fullscreen_button = self._tool_button(self.fullscreen_clicked.emit)
         self.set_fullscreen(False)
 
@@ -72,12 +82,26 @@ class ControlBar(QWidget):
         layout.addSpacing(8)
         layout.addWidget(self._mute_button)
         layout.addWidget(self._volume_slider)
+        layout.addWidget(self._subtitles_button)
         layout.addWidget(self._fullscreen_button)
 
         self.set_paused(True)
         self.set_media_loaded(False)
 
+    @property
+    def seek_slider(self) -> SeekSlider:
+        return self._seek_slider
+
     # -- setters called by the window --------------------------------------
+
+    def set_subtitle_menu(self, menu: QMenu) -> None:
+        """Menu of the subtitles button (choosing the on-screen track)."""
+        self._subtitles_button.setMenu(menu)
+        self._subtitles_button.setVisible(True)
+
+    def set_markers(self, source: str, times: list[float]) -> None:
+        """Mark times on the seek bar (see :meth:`SeekSlider.set_markers`)."""
+        self._seek_slider.set_markers(source, times)
 
     def set_media_loaded(self, loaded: bool) -> None:
         for widget in (self._play_button, self._stop_button, self._seek_slider):

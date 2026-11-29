@@ -24,6 +24,9 @@ class VideoArea(QWidget):
         super().__init__(parent)
         self._video = video_widget
         self._video.setMouseTracking(True)
+        # Clicking the video takes keyboard focus away from input fields in
+        # panels, so that single-key shortcuts (Space, S, M, ...) work again.
+        self._video.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self._video.installEventFilter(self)
 
         self._hint = QLabel(HINT_TEXT)

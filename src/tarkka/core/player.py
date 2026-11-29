@@ -13,6 +13,7 @@ including plain Python callables, never run on an engine thread.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -20,6 +21,29 @@ from PySide6.QtCore import QObject, Signal
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QWidget
+
+
+@dataclass(frozen=True)
+class SubtitleTrackInfo:
+    """A subtitle track as the engine knows it (for choosing what is shown on screen)."""
+
+    #: Engine-specific track id, passed back to :meth:`Player.select_subtitle_track`.
+    id: int
+    title: str = ""
+    #: Language code as found in the file or file name ("eng", "fi", ...), or "".
+    language: str = ""
+    codec: str = ""
+    #: True for a separate subtitle file, False for a track inside the media file.
+    external: bool = False
+    #: Path of an external subtitle file.
+    path: Path | None = None
+    #: Stream index inside the media file, numbered as FFmpeg numbers streams.
+    stream_index: int | None = None
+    #: Image-based subtitles (PGS, VobSub, DVB): the engine shows them, but
+    #: they contain no text.
+    image_based: bool = False
+    default: bool = False
+    forced: bool = False
 
 
 class Player(QObject):
@@ -41,6 +65,11 @@ class Player(QObject):
     end_reached = Signal()
     #: Something went wrong. Argument: human-readable message.
     error_occurred = Signal(str)
+    #: The subtitle tracks of the current media changed. Argument: list of
+    #: :class:`SubtitleTrackInfo`.
+    subtitle_tracks_changed = Signal(list)
+    #: The subtitle track shown on screen changed. Argument: track id or None.
+    subtitle_track_changed = Signal(object)
 
     # -- media -----------------------------------------------------------
 
@@ -65,6 +94,33 @@ class Player(QObject):
     @property
     def position(self) -> float:
         """Current position in seconds."""
+        raise NotImplementedError
+
+    @property
+    def start_time(self) -> float:
+        """Media timestamp that the engine shows as position 0.0.
+
+        Engines start their timeline at zero even when the timestamps in the
+        file do not (MPEG-TS files, for example, often start at 1.4 s). Times
+        read from the file directly must have this subtracted to match
+        :attr:`position`. Valid after :attr:`file_loaded`.
+        """
+        return 0.0
+
+    # -- subtitles -------------------------------------------------------
+
+    @property
+    def subtitle_tracks(self) -> list[SubtitleTrackInfo]:
+        """Subtitle tracks of the current media, embedded and external."""
+        raise NotImplementedError
+
+    @property
+    def subtitle_track_id(self) -> int | None:
+        """Id of the track shown on screen, or None when subtitles are off."""
+        raise NotImplementedError
+
+    def select_subtitle_track(self, track_id: int | None) -> None:
+        """Show this track on screen; None turns subtitles off."""
         raise NotImplementedError
 
     # -- transport -------------------------------------------------------

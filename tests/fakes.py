@@ -1,0 +1,154 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""A stand-in for the playback engine, for testing UI and features without libmpv."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtWidgets import QWidget
+
+from tarkka.core.player import Player, SubtitleTrackInfo
+
+
+class FakePlayer(Player):
+    """Records requests and reports state changes at once (synchronously).
+
+    ``load()`` only starts loading; call :meth:`finish_loading` to complete it,
+    the way an engine reports ``file_loaded`` a moment later.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._path: Path | None = None
+        self._has_media = False
+        self._duration = 0.0
+        self._position = 0.0
+        self._start_time = 0.0
+        self._paused = True
+        self._volume = 100.0
+        self._muted = False
+        self._tracks: list[SubtitleTrackInfo] = []
+        self._sid: int | None = None
+        self.seeks: list[tuple[float, bool]] = []
+        self.shut_down = False
+
+    # -- test helpers ------------------------------------------------------------
+
+    def finish_loading(
+        self,
+        path: Path | None = None,
+        *,
+        duration: float = 600.0,
+        tracks: list[SubtitleTrackInfo] | None = None,
+        start_time: float = 0.0,
+    ) -> None:
+        if path is not None:
+            self._path = path
+        self._has_media = True
+        self._start_time = start_time
+        self._tracks = list(tracks or [])
+        self.subtitle_tracks_changed.emit(list(self._tracks))
+        self.file_loaded.emit(str(self._path))
+        self._duration = duration
+        self.duration_changed.emit(duration)
+
+    def set_tracks(self, tracks: list[SubtitleTrackInfo]) -> None:
+        self._tracks = list(tracks)
+        self.subtitle_tracks_changed.emit(list(self._tracks))
+
+    def report_position(self, seconds: float) -> None:
+        """As if playback had reached this position."""
+        self._position = seconds
+        self.position_changed.emit(seconds)
+
+    # -- Player interface ----------------------------------------------------------
+
+    def load(self, path: Path) -> None:
+        self._path = path
+        self._has_media = False
+        self._tracks = []
+
+    def add_subtitle_file(self, path: Path) -> None:
+        if not self._has_media:
+            return
+        track_id = max((track.id for track in self._tracks), default=0) + 1
+        info = SubtitleTrackInfo(
+            id=track_id, title=path.name, codec="subrip", external=True, path=path
+        )
+        self.set_tracks([*self._tracks, info])
+        self.select_subtitle_track(track_id)
+
+    @property
+    def has_media(self) -> bool:
+        return self._has_media
+
+    @property
+    def duration(self) -> float:
+        return self._duration
+
+    @property
+    def position(self) -> float:
+        return self._position
+
+    @property
+    def start_time(self) -> float:
+        return self._start_time
+
+    @property
+    def subtitle_tracks(self) -> list[SubtitleTrackInfo]:
+        return list(self._tracks)
+
+    @property
+    def subtitle_track_id(self) -> int | None:
+        return self._sid
+
+    def select_subtitle_track(self, track_id: int | None) -> None:
+        self._sid = track_id
+        self.subtitle_track_changed.emit(track_id)
+
+    def play(self) -> None:
+        self._paused = False
+        self.paused_changed.emit(False)
+
+    def pause(self) -> None:
+        self._paused = True
+        self.paused_changed.emit(True)
+
+    def stop(self) -> None:
+        self.pause()
+        self.seek(0.0)
+
+    @property
+    def paused(self) -> bool:
+        return self._paused
+
+    def seek(self, seconds: float, *, precise: bool = True) -> None:
+        self.seeks.append((seconds, precise))
+        self.report_position(max(0.0, seconds))
+
+    def seek_relative(self, seconds: float) -> None:
+        self.seek(self._position + seconds)
+
+    @property
+    def volume(self) -> float:
+        return self._volume
+
+    def set_volume(self, percent: float) -> None:
+        self._volume = max(0.0, min(100.0, float(percent)))
+        self.volume_changed.emit(self._volume)
+
+    @property
+    def muted(self) -> bool:
+        return self._muted
+
+    def set_muted(self, muted: bool) -> None:
+        self._muted = bool(muted)
+        self.muted_changed.emit(self._muted)
+
+    def create_video_widget(self, parent: QWidget | None = None) -> QWidget:
+        widget = QWidget(parent)
+        widget.setMinimumSize(160, 90)
+        return widget
+
+    def shutdown(self) -> None:
+        self.shut_down = True

@@ -1,8 +1,8 @@
 # Architecture
 
 This document describes how Tarkka is put together and the rules that keep it
-modular. It covers what exists now (phase 1) and the planned shape of the next
-phases, so that early code does not paint later features into a corner.
+modular. It covers what exists now (phases 1 and 2) and points out where later
+phases plug in.
 
 ## Overview
 
@@ -11,11 +11,15 @@ phases, so that early code does not paint later features into a corner.
 │  MainWindow ── ControlBar (play/stop, SeekSlider, volume)    │
 │      │                                                       │
 │      ├── VideoArea (hint overlay + backend's video widget)   │
-│      └── [phase 2+] feature panels as dock widgets           │
-└──────────────┬───────────────────────────────────────────────┘
-               │ uses only the Player interface
-┌──────────────▼──────────── core ────────────────────────────┐
-│  Player (abstract)   timefmt   media   [subtitles, search]   │
+│      └── WindowFeatureContext ──► feature panels (docks)     │
+└──────────────┬──────────────────────────────┬────────────────┘
+               │ Player interface             │ FeatureContext
+               │                ┌─────────────▼──── features ──┐
+               │                │  transcript (panel, search)  │
+               │                └─────────────┬────────────────┘
+┌──────────────▼──────────── core ────────────▼────────────────┐
+│  Player (abstract)   timefmt   media                          │
+│  subtitles: model, srt, ffmpeg, cache, SubtitleStore, search  │
 └──────────────▲───────────────────────────────────────────────┘
                │ implements
 ┌──────────────┴──────────── backends ────────────────────────┐
@@ -28,9 +32,10 @@ Source layout (`src/tarkka/`):
 
 | Package | Responsibility | May import |
 |---------|----------------|------------|
-| `core/` | UI-independent logic: the `Player` interface, time formatting, media file classification. Later: subtitle model, search, settings. | Python stdlib, `PySide6.QtCore` only |
+| `core/` | UI-independent logic: the `Player` interface, time formatting, media file classification, subtitles (model, FFmpeg extraction, cache, store, search). | Python stdlib, `PySide6.QtCore` only |
 | `backends/` | Implementations of `Player`. Currently only mpv. A backend also provides the widget that shows its video. | `core`, any Qt module, its engine library |
-| `ui/` | Windows, controls and panels. Talks to the engine only through `Player`. | `core`, Qt widgets, `backends` only through `backends.create_player()` |
+| `features/` | Feature modules and their interface (`features/api.py`). Built-in: `transcript`. | `core`, Qt widgets, `features.api`; not `ui` or `backends` |
+| `ui/` | Windows and controls; hosts the features (`ui/feature_host.py`). Talks to the engine only through `Player`. | `core`, `features`, Qt widgets, `backends` only through `backends.create_player()` |
 | `app.py` | Command line parsing, application setup. | everything |
 
 ### Dependency rules
@@ -44,6 +49,8 @@ Source layout (`src/tarkka/`):
 - Engine-specific widgets are created by the backend
   (`Player.create_video_widget()`), so the UI does not know how the picture is
   drawn.
+- Features reach the program only through their `FeatureContext` (see
+  below), never through the main window or other features directly.
 
 ## Playback engine
 
@@ -73,8 +80,8 @@ No OpenGL calls happen outside the GUI thread.
 ### Threading and events
 
 python-mpv runs an event thread. Property changes (`time-pos`, `duration`,
-`pause`, `volume`, `mute`, `eof-reached`) and events (`file-loaded`,
-`end-file`) arrive there. `MpvPlayer` does nothing on that thread except
+`pause`, `volume`, `mute`, `eof-reached`, `track-list`, `sid`) and events
+(`file-loaded`, `end-file`) arrive there. `MpvPlayer` does nothing on that thread except
 forward the raw value through an internal signal with a queued connection.
 In the GUI thread it then updates its state and emits the public `Player`
 signals.
@@ -98,11 +105,24 @@ The render context must be freed (with the OpenGL context current) before the
 mpv core is terminated. `MpvPlayer.shutdown()` does this in the right order and
 is called from `MainWindow.closeEvent()`.
 
-## User interface (phase 1)
+### Subtitle tracks and the timeline
+
+`Player.subtitle_tracks` lists the engine's subtitle tracks as
+`SubtitleTrackInfo` (id, language, title, codec, external file path, FFmpeg
+stream index, image-based flag); `select_subtitle_track()` chooses what is
+shown on screen. `Player.start_time` is the file timestamp the engine shows
+as position 0.0 (mpv: `demuxer-start-time`). Text read from the file directly
+must have it subtracted to line up with `position`.
+
+## User interface
 
 - `MainWindow` owns the player, the `VideoArea` and the `ControlBar`, the
   actions with their keyboard shortcuts, drag and drop, fullscreen handling and
-  persistent settings (`QSettings`: window geometry, volume, mute, last folder).
+  persistent settings (`QSettings`: window geometry and dock layout, volume,
+  mute, last folder). It activates the features and implements their context.
+- The Subtitles menu, and the control bar's subtitles button (the menu bar is
+  hidden in fullscreen), choose the on-screen track. The transcript panel
+  chooses its own track independently.
 - `ControlBar` is engine-agnostic: it emits requests (`seek_requested`,
   `volume_changed`, …) and is updated through setters. It never calls the
   player itself.
@@ -110,50 +130,84 @@ is called from `MainWindow.closeEvent()`.
   cursor. During dragging it requests fast (keyframe) seeks; on release an
   exact seek.
 - Controls do not take keyboard focus, so window-level shortcuts such as
-  `Space` and the arrow keys always reach the player.
+  `Space` and the arrow keys always reach the player. The only exception is
+  the transcript's search field; clicking the video or a list takes focus
+  away from it again, and the window starts with focus on the video.
+- Fullscreen hides all panels and restores them afterwards.
 
-## Planned: feature modules (phase 2 onwards)
+## Feature modules
 
 Everything beyond basic playback is a **feature module**, and built-in
-features use the same interface that third-party plugins would. Roughly:
+features use the same interface that third-party plugins would
+([ADR 0007](decisions/0007-feature-module-interface.md)):
 
 ```python
-class Feature:
-    id: str
-    def activate(self, ctx: FeatureContext) -> None: ...
+class Feature(ABC):                       # tarkka/features/api.py
+    id: ClassVar[str]
+    title: ClassVar[str]
+    def activate(self, context: FeatureContext) -> None: ...
     def deactivate(self) -> None: ...
 
-class FeatureContext:
+class FeatureContext(ABC):
     player: Player                 # playback control and events
     subtitles: SubtitleStore       # all tracks of the current media
-    settings: Settings             # namespaced per feature
-    commands: CommandRegistry      # actions and keyboard shortcuts
-    def add_panel(self, widget, area, title) -> None: ...
-    def add_seekbar_markers(self, source_id, times) -> None: ...
+    settings: FeatureSettings      # namespaced under features/<id>/
+    parent_widget: QWidget         # for dialogs
+    def add_action(self, text, callback, *, menu, shortcuts=(), checkable=False) -> QAction
+    def add_panel(self, panel_id, widget, title, area=PanelArea.RIGHT, *, shortcut="") -> QDockWidget
+    def set_seekbar_markers(self, times, *, group="") -> None
 ```
 
-Panels are Qt dock widgets: they can be moved, hidden or detached into
-separate windows, fullscreen hides them, and the layout is remembered.
+`MainWindow` implements the context in `ui/feature_host.py`. Panels are Qt
+dock widgets: they can be moved, hidden or detached into separate windows,
+fullscreen hides them, and the layout is remembered (`window/state`). New
+menus are inserted before Help. A feature that fails to activate is logged
+and skipped.
 
-## Planned: subtitle subsystem (phase 2)
+The built-in **transcript** feature (`features/transcript/`) consists of the
+`TranscriptPanel` widget (track choice, search field, results list, transcript
+list, options menu), list models and painting delegates. It adds the
+Transcript panel (`T`), Find in subtitles (`Ctrl+F`) and Next/Previous hit
+(`F3`/`Shift+F3`), and marks hits on the seek bar.
+
+## Subtitle subsystem
 
 ```
-sources                         model                       consumers
-───────                         ─────                       ─────────
-EmbeddedTrackSource (FFmpeg) ┐
-ExternalFileSource (pysubs2) ├─► SubtitleTrack[Cue] ─► SubtitleStore ─► transcript panel
-[OcrSource]                  │   (id, language,          │              search
-[SpeechToTextSource]         ┘    title, cues)           └─► cache      seek bar markers
+sources                                model                 consumers
+───────                                ─────                 ─────────
+embedded: ffprobe + ffmpeg (one pass) ┐
+external: .srt parser / ffmpeg        ├─► SubtitleTrack[Cue] ─► SubtitleStore ─► transcript panel
+features: SubtitleStore.add_track()   ┘                          │              search, seek bar marks
+                                                                 └─► cache (JSON)
 ```
 
-- `Cue`: start, end, original text, plain text (formatting tags removed).
-- Embedded text tracks are extracted with FFmpeg in a background worker: the
-  file is read through, but video is not decoded.
-- Extracted tracks are cached as JSON in the user cache directory
-  (`~/.cache/tarkka/` on Linux), keyed by file size, modification time and a
-  hash of the first and last megabyte, with a size limit.
-- Lookups by time use binary search over cue start times, so following the
-  video is cheap regardless of track length.
+- `Cue` (`core/subtitles/model.py`): start, end, original text, plain text
+  (formatting removed by `text.plain_text`).
+- `SubtitleTrack`: key (`stream:<index>`, `file:<path>`, or chosen by a
+  feature), kind, language, title, codec, status (loading, ready, failed,
+  image, unsupported), progress, the engine's track id, and the cues sorted
+  by start. Lookups by time use binary search over the start times, so
+  following the video is cheap regardless of track length. `focus_index()`
+  gives the line a transcript centres on: the one shown, or between lines
+  the next one.
+- `SubtitleStore` (`core/subtitles/store.py`) follows the player. On
+  `file_loaded` it looks up the cache, or runs `ffprobe` and one `ffmpeg`
+  pass in a worker thread ([ADR 0008](decisions/0008-subtitle-text-with-ffmpeg.md)).
+  Every text stream is written as SRT into its own pipe, video is not
+  decoded, and nothing is written to disk. Timestamps are kept as in the
+  file (`-copyts`) and shifted by `Player.start_time`. External subtitle
+  files are taken from the engine's track list. Workers post results through
+  a queued signal; a generation number discards results for a file that is
+  no longer open, and opening another file kills the running FFmpeg.
+- The cache (`core/subtitles/cache.py`) keeps one JSON file per media file in
+  `~/.cache/tarkka/subtitles/`, keyed by the file's size, modification time
+  and a hash of its first and last megabyte, limited to 100 MB with least
+  recently used entries removed first.
+- Search (`core/subtitles/search.py`) is a case-insensitive substring match
+  over plain text, with whitespace and line breaks collapsed and case folded
+  (`text.NormalisedText` maps matches back for highlighting). `next_hit()` and
+  `previous_hit()` compare jump targets (line start minus pre-roll) with the
+  position, so repeated presses move on even though a jump lands early.
 
 ## Diagnostics
 
@@ -183,15 +237,18 @@ one, and then the name is set before the `QApplication` is created.
 |------|---------------|
 | Settings | `~/.config/tarkka/tarkka.conf` (`QSettings`) |
 | Log and crash files | `~/.local/state/tarkka/tarkka.log`, `crash.log` |
-| Cache (phase 2) | `~/.cache/tarkka/` |
+| Extracted subtitles | `~/.cache/tarkka/subtitles/` (JSON, at most 100 MB) |
 
 ## Testing
 
 - `tests/` uses pytest and pytest-qt with the Qt `offscreen` platform, so tests
   need no visible display.
-- Unit tests cover `core`. Integration tests (marker `integration`) drive the
-  real mpv backend against short clips that FFmpeg generates on the fly; no
-  media files are stored in the repository.
+- Unit tests cover `core`. UI and feature tests use `tests/fakes.py`'s
+  `FakePlayer`, which implements `Player` without libmpv. Integration tests
+  (marker `integration`) drive the real mpv backend and FFmpeg against short
+  clips that FFmpeg generates on the fly, including clips with embedded
+  subtitle tracks and shifted timestamps; no media files are stored in the
+  repository.
 - The `offscreen` platform cannot composite a `QOpenGLWidget` into its window,
   so tests check rendering with `QOpenGLWidget.grabFramebuffer()`. Checking the
   composited window needs a real display (`QT_QPA_PLATFORM=xcb`).

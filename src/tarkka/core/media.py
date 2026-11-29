@@ -42,6 +42,12 @@ def split_media_and_subtitles(paths: list[Path]) -> tuple[Path | None, list[Path
     return media, subtitles
 
 
+def subtitle_dialog_filter() -> str:
+    """Name filter string for a Qt file dialog that adds subtitle files."""
+    subs = " ".join(f"*{ext}" for ext in sorted(SUBTITLE_EXTENSIONS))
+    return f"Subtitle files ({subs});;All files (*)"
+
+
 def file_dialog_filter() -> str:
     """Name filter string for a Qt file dialog."""
     video = " ".join(f"*{ext}" for ext in sorted(VIDEO_EXTENSIONS))

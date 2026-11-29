@@ -3,7 +3,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import logging
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from PySide6.QtCore import (
@@ -13,20 +14,24 @@ from PySide6.QtCore import (
     QPoint,
     QSettings,
     QStandardPaths,
+    Qt,
     QTimer,
     QUrl,
 )
 from PySide6.QtGui import (
     QAction,
+    QActionGroup,
     QCloseEvent,
     QCursor,
     QDragEnterEvent,
     QDropEvent,
     QKeySequence,
     QShortcut,
+    QShowEvent,
 )
 from PySide6.QtWidgets import (
     QDialog,
+    QDockWidget,
     QFileDialog,
     QMainWindow,
     QMenu,
@@ -36,10 +41,20 @@ from PySide6.QtWidgets import (
 )
 
 from tarkka import __version__
-from tarkka.core.media import file_dialog_filter, is_subtitle_file, split_media_and_subtitles
-from tarkka.core.player import Player
+from tarkka.core.media import (
+    file_dialog_filter,
+    is_subtitle_file,
+    split_media_and_subtitles,
+    subtitle_dialog_filter,
+)
+from tarkka.core.player import Player, SubtitleTrackInfo
+from tarkka.core.subtitles.store import SubtitleStore
+from tarkka.features.api import Feature, PanelArea
 from tarkka.ui.control_bar import ControlBar
+from tarkka.ui.feature_host import WindowFeatureContext
 from tarkka.ui.video_area import VideoArea
+
+log = logging.getLogger(__name__)
 
 APP_NAME = "Tarkka"
 
@@ -50,8 +65,11 @@ VOLUME_STEP = 5.0
 DEFAULT_VOLUME = 80
 CONTROLS_HIDE_DELAY_MS = 2500
 DEFAULT_SIZE = (1280, 760)
+DEFAULT_PANEL_WIDTH = 380
+DEFAULT_PANEL_HEIGHT = 240
 
 KEY_GEOMETRY = "window/geometry"
+KEY_WINDOW_STATE = "window/state"
 KEY_VOLUME = "audio/volume"
 KEY_MUTED = "audio/muted"
 KEY_LAST_DIR = "files/last_directory"
@@ -64,6 +82,17 @@ def local_paths(mime: QMimeData) -> list[Path]:
     if not mime.hasUrls():
         return []
     return [Path(url.toLocalFile()) for url in mime.urls() if url.isLocalFile()]
+
+
+def onscreen_track_label(info: SubtitleTrackInfo) -> str:
+    """Menu text for a subtitle track the engine can show."""
+    name = info.title or (info.path.name if info.path is not None else "") or f"Track {info.id}"
+    if info.language and info.language.lower() not in name.lower():
+        name = f"{name} ({info.language})"
+    notes = [note for flag, note in ((info.forced, "forced"), (info.image_based, "image")) if flag]
+    if notes:
+        name = f"{name} [{', '.join(notes)}]"
+    return name.replace("&", "&&")  # a single & would mark a mnemonic
 
 
 def sidebar_urls(extra_dir: str) -> list[QUrl]:
@@ -86,14 +115,38 @@ def sidebar_urls(extra_dir: str) -> list[QUrl]:
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, player: Player, settings: QSettings | None = None) -> None:
+    """The main window.
+
+    ``subtitles`` is the subtitle store shared with the features; without one
+    the window creates a store that does not cache. ``features`` are activated
+    once the window is built.
+    """
+
+    def __init__(
+        self,
+        player: Player,
+        settings: QSettings | None = None,
+        *,
+        subtitles: SubtitleStore | None = None,
+        features: Iterable[Feature] = (),
+    ) -> None:
         super().__init__()
         self._player = player
         self._settings = settings if settings is not None else QSettings()
+        self._subtitles = subtitles if subtitles is not None else SubtitleStore(player, parent=self)
         self._pending_subtitles: list[Path] = []
         self._was_maximized = False
         self._normal_geometry: QByteArray | None = None
         self._last_cursor_pos = QPoint()
+        self._menus: dict[str, QMenu] = {}
+        self._menu_sections: dict[str, str] = {}
+        self._docks: list[QDockWidget] = []
+        self._docks_hidden_for_fullscreen: list[QDockWidget] | None = None
+        self._state_before_fullscreen: QByteArray | None = None
+        self._layout_restored = False
+        self._default_layout_applied = False
+        self._subtitle_track_actions: list[QAction] = []
+        self._features: list[Feature] = []
 
         self.setWindowTitle(APP_NAME)
         self.setAcceptDrops(True)
@@ -116,6 +169,7 @@ class MainWindow(QMainWindow):
 
         self._create_actions()
         self._connect_signals()
+        self._activate_features(features)
         self._restore_settings()
 
     # -- public API ----------------------------------------------------------
@@ -123,6 +177,26 @@ class MainWindow(QMainWindow):
     @property
     def controls(self) -> ControlBar:
         return self._controls
+
+    @property
+    def player(self) -> Player:
+        return self._player
+
+    @property
+    def settings(self) -> QSettings:
+        return self._settings
+
+    @property
+    def subtitles(self) -> SubtitleStore:
+        return self._subtitles
+
+    @property
+    def features(self) -> list[Feature]:
+        return list(self._features)
+
+    @property
+    def panels(self) -> list[QDockWidget]:
+        return list(self._docks)
 
     @property
     def video_area(self) -> VideoArea:
@@ -176,17 +250,88 @@ class MainWindow(QMainWindow):
         else:
             self.showNormal()
 
+    # -- extension points used by features (see feature_host.py) -------------
+
+    def menu(self, title: str) -> QMenu:
+        """The top-level menu with this title (without ``&``), created before Help if needed."""
+        key = title.replace("&", "").casefold()
+        existing = self._menus.get(key)
+        if existing is not None:
+            return existing
+        menu = QMenu(title, self)
+        help_menu = self._menus.get("help")
+        if help_menu is not None:
+            self.menuBar().insertMenu(help_menu.menuAction(), menu)
+        else:
+            self.menuBar().addMenu(menu)
+        self._menus[key] = menu
+        return menu
+
+    def add_menu_action(
+        self,
+        menu_title: str,
+        text: str,
+        shortcuts: list[str],
+        callback: Callable[[], object],
+        *,
+        checkable: bool = False,
+        section: str = "",
+    ) -> QAction:
+        """Add an action to a menu; actions of different sections are separated."""
+        menu = self.menu(menu_title)
+        key = menu_title.replace("&", "").casefold()
+        if menu.actions() and self._menu_sections.get(key) != section:
+            menu.addSeparator()
+        self._menu_sections[key] = section
+        action = self._add_action(menu, text, shortcuts, callback)
+        action.setCheckable(checkable)
+        return action
+
+    def add_panel(
+        self,
+        name: str,
+        widget: QWidget,
+        title: str,
+        area: PanelArea = PanelArea.RIGHT,
+        *,
+        shortcut: str = "",
+    ) -> QDockWidget:
+        """Add a dock widget. ``name`` identifies it in the saved layout."""
+        dock = QDockWidget(title, self)
+        dock.setObjectName(f"panel:{name}")
+        dock.setWidget(widget)
+        dock_area = {
+            PanelArea.RIGHT: Qt.DockWidgetArea.RightDockWidgetArea,
+            PanelArea.BOTTOM: Qt.DockWidgetArea.BottomDockWidgetArea,
+            PanelArea.LEFT: Qt.DockWidgetArea.LeftDockWidgetArea,
+        }[area]
+        self.addDockWidget(dock_area, dock)
+        toggle = dock.toggleViewAction()
+        toggle.setText(f"{title} panel")
+        if shortcut:
+            toggle.setShortcut(QKeySequence(shortcut))
+        view = self.menu("View")
+        if self._menu_sections.get("view") != "panels":
+            view.addSeparator()
+            self._menu_sections["view"] = "panels"
+        view.addAction(toggle)
+        self.addAction(toggle)  # shortcut also works while the menu bar is hidden
+        self._docks.append(dock)
+        return dock
+
     # -- setup ---------------------------------------------------------------
 
     def _create_actions(self) -> None:
         menu_bar = self.menuBar()
 
         file_menu = menu_bar.addMenu("&File")
+        self._menus["file"] = file_menu
         self._add_action(file_menu, "&Open…", [QKeySequence.StandardKey.Open], self._open_dialog)
         file_menu.addSeparator()
         self._add_action(file_menu, "&Quit", [QKeySequence.StandardKey.Quit], self.close)
 
         playback = menu_bar.addMenu("&Playback")
+        self._menus["playback"] = playback
         self._add_action(playback, "&Play / Pause", ["Space"], self._player.toggle_pause)
         self._add_action(playback, "&Stop", ["S"], self._player.stop)
         playback.addSeparator()
@@ -201,19 +346,44 @@ class MainWindow(QMainWindow):
             self._add_action(playback, label, keys, lambda s=step: self._player.seek_relative(s))
 
         audio = menu_bar.addMenu("&Audio")
+        self._menus["audio"] = audio
         self._add_action(audio, "Volume &up", ["Up"], lambda: self._change_volume(VOLUME_STEP))
         self._add_action(audio, "Volume &down", ["Down"], lambda: self._change_volume(-VOLUME_STEP))
         self._add_action(
             audio, "&Mute", ["M"], lambda: self._player.set_muted(not self._player.muted)
         )
 
+        subtitles = menu_bar.addMenu("&Subtitles")
+        self._menus["subtitles"] = subtitles
+        self._subtitle_tracks_group = QActionGroup(self)
+        self._subtitle_tracks_group.setExclusive(True)
+        self._subtitles_off_action = self._track_action("Off", None)
+        self._subtitles_end = QAction(self)
+        self._subtitles_end.setSeparator(True)
+        self._add_subtitle_file_action = QAction("Add subtitle &file…", self)
+        self._add_subtitle_file_action.triggered.connect(
+            lambda _checked=False: self._open_dialog(subtitles_only=True)
+        )
+        # The same track actions appear in the menu bar and behind the
+        # control bar's subtitles button (the menu bar is hidden in fullscreen).
+        self._onscreen_menu = QMenu("Subtitles on screen", self)
+        for menu in (subtitles, self._onscreen_menu):
+            menu.addAction(self._subtitles_off_action)
+            menu.addAction(self._subtitles_end)
+            menu.addAction(self._add_subtitle_file_action)
+        self._menu_sections["subtitles"] = "tracks"
+        self._controls.set_subtitle_menu(self._onscreen_menu)
+        self._update_subtitle_menu([])
+
         view = menu_bar.addMenu("&View")
+        self._menus["view"] = view
         self._fullscreen_action = self._add_action(
             view, "&Fullscreen", ["F", "F11"], self.toggle_fullscreen
         )
         self._fullscreen_action.setCheckable(True)
 
         help_menu = menu_bar.addMenu("&Help")
+        self._menus["help"] = help_menu
         self._add_action(help_menu, "&About Tarkka", [], self._show_about)
 
         QShortcut(QKeySequence("Esc"), self, self.exit_fullscreen)
@@ -238,6 +408,8 @@ class MainWindow(QMainWindow):
         player.muted_changed.connect(controls.set_muted)
         player.file_loaded.connect(self._on_file_loaded)
         player.error_occurred.connect(self._on_player_error)
+        player.subtitle_tracks_changed.connect(self._update_subtitle_menu)
+        player.subtitle_track_changed.connect(self._check_subtitle_track)
 
         controls.play_pause_clicked.connect(player.toggle_pause)
         controls.stop_clicked.connect(player.stop)
@@ -249,10 +421,31 @@ class MainWindow(QMainWindow):
         self._video_area.double_clicked.connect(self.toggle_fullscreen)
         self._video_area.mouse_moved.connect(self._on_user_activity)
 
+    def _activate_features(self, features: Iterable[Feature]) -> None:
+        for feature in features:
+            try:
+                feature.activate(WindowFeatureContext(self, feature))
+            except Exception:
+                # A broken feature (or later, plugin) must not take the player down.
+                log.exception("Feature %r failed to start and is disabled", feature.id)
+                continue
+            self._features.append(feature)
+
+    def _deactivate_features(self) -> None:
+        for feature in reversed(self._features):
+            try:
+                feature.deactivate()
+            except Exception:
+                log.exception("Feature %r failed to stop cleanly", feature.id)
+        self._features = []
+
     def _restore_settings(self) -> None:
         geometry = self._settings.value(KEY_GEOMETRY)
         if isinstance(geometry, QByteArray) and not geometry.isEmpty():
             self.restoreGeometry(geometry)
+        state = self._settings.value(KEY_WINDOW_STATE)
+        if isinstance(state, QByteArray) and not state.isEmpty():
+            self._layout_restored = self.restoreState(state)
         volume = self._settings.value(KEY_VOLUME, DEFAULT_VOLUME, type=int)
         muted = self._settings.value(KEY_MUTED, False, type=bool)
         self._player.set_volume(volume)
@@ -264,18 +457,24 @@ class MainWindow(QMainWindow):
         geometry = self._normal_geometry if self.isFullScreen() else self.saveGeometry()
         if geometry is not None:
             self._settings.setValue(KEY_GEOMETRY, geometry)
+        state = self._state_before_fullscreen if self.isFullScreen() else self.saveState()
+        if state is not None:
+            self._settings.setValue(KEY_WINDOW_STATE, state)
         self._settings.setValue(KEY_VOLUME, round(self._player.volume))
         self._settings.setValue(KEY_MUTED, self._player.muted)
         self._settings.sync()
 
     # -- slots ---------------------------------------------------------------
 
-    def create_open_dialog(self) -> QFileDialog:
-        """The dialog behind File → Open, configured but not shown."""
+    def create_open_dialog(self, *, subtitles_only: bool = False) -> QFileDialog:
+        """The dialog behind File → Open (or Add subtitle file), configured but not shown."""
         start = self._settings.value(KEY_LAST_DIR, str(Path.home()), type=str)
         if not Path(start).is_dir():
             start = str(Path.home())
-        dialog = QFileDialog(self, "Open file", start, file_dialog_filter())
+        if subtitles_only:
+            dialog = QFileDialog(self, "Add subtitle file", start, subtitle_dialog_filter())
+        else:
+            dialog = QFileDialog(self, "Open file", start, file_dialog_filter())
         dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptOpen)
         dialog.setFileMode(QFileDialog.FileMode.ExistingFile)
         # Qt's own dialog rather than the platform one: on Cinnamon the
@@ -293,8 +492,13 @@ class MainWindow(QMainWindow):
         dialog.setDirectory(start)
         return dialog
 
-    def _open_dialog(self) -> None:
-        dialog = self.create_open_dialog()
+    def _open_dialog(self, *, subtitles_only: bool = False) -> None:
+        if subtitles_only and not self._player.has_media:
+            QMessageBox.information(
+                self, APP_NAME, "Open a video first, then add subtitle files to it."
+            )
+            return
+        dialog = self.create_open_dialog(subtitles_only=subtitles_only)
         accepted = dialog.exec() == QDialog.DialogCode.Accepted
         self._settings.setValue(KEY_DIALOG_STATE, dialog.saveState())
         self._settings.setValue(KEY_DIALOG_GEOMETRY, dialog.saveGeometry())
@@ -318,6 +522,49 @@ class MainWindow(QMainWindow):
             self._video_area.set_hint_visible(True)
             self._controls.set_media_loaded(False)
         QMessageBox.warning(self, APP_NAME, message)
+
+    def _track_action(self, text: str, track_id: int | None) -> QAction:
+        action = QAction(text, self)
+        action.setCheckable(True)
+        action.setActionGroup(self._subtitle_tracks_group)
+        action.setData(track_id)
+        action.triggered.connect(
+            lambda _checked=False, tid=track_id: self._player.select_subtitle_track(tid)
+        )
+        return action
+
+    def _update_subtitle_menu(self, tracks: list[SubtitleTrackInfo]) -> None:
+        """Rebuild the on-screen track choices from the engine's track list."""
+        for action in self._subtitle_track_actions:
+            for menu in (self.menu("Subtitles"), self._onscreen_menu):
+                menu.removeAction(action)
+            self._subtitle_tracks_group.removeAction(action)
+            action.deleteLater()
+        self._subtitle_track_actions = [
+            self._track_action(onscreen_track_label(info), info.id) for info in tracks
+        ]
+        for menu in (self.menu("Subtitles"), self._onscreen_menu):
+            menu.insertActions(self._subtitles_end, self._subtitle_track_actions)
+        self._subtitles_off_action.setEnabled(bool(tracks))
+        self._check_subtitle_track(self._player.subtitle_track_id if tracks else None)
+
+    def _check_subtitle_track(self, track_id: object) -> None:
+        for action in (self._subtitles_off_action, *self._subtitle_track_actions):
+            action.setChecked(action.data() == track_id)
+
+    def _hide_panels_for_fullscreen(self) -> None:
+        if self._docks_hidden_for_fullscreen is not None:
+            return
+        self._state_before_fullscreen = self.saveState()
+        self._docks_hidden_for_fullscreen = [d for d in self._docks if not d.isHidden()]
+        for dock in self._docks_hidden_for_fullscreen:
+            dock.hide()
+
+    def _restore_panels_after_fullscreen(self) -> None:
+        docks, self._docks_hidden_for_fullscreen = self._docks_hidden_for_fullscreen, None
+        self._state_before_fullscreen = None
+        for dock in docks or []:
+            dock.show()
 
     def _change_volume(self, delta: float) -> None:
         self._player.set_volume(self._player.volume + delta)
@@ -366,12 +613,43 @@ class MainWindow(QMainWindow):
             self._fullscreen_action.setChecked(fullscreen)
             self._controls.set_fullscreen(fullscreen)
             if fullscreen:
+                self._hide_panels_for_fullscreen()
                 self._last_cursor_pos = QCursor.pos()
                 self._hide_timer.start()
             else:
+                self._restore_panels_after_fullscreen()
                 self._hide_timer.stop()
                 self._set_controls_hidden(False)
         super().changeEvent(event)
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        if not self._layout_restored and not self._default_layout_applied:
+            self._default_layout_applied = True
+            self._apply_default_panel_sizes()
+        # Keyboard focus on the video, not on a panel's input field, so that
+        # single-key shortcuts such as Space work from the start.
+        if self.focusWidget() is None or self.focusWidget() is not self.video_area.video_widget:
+            self.video_area.video_widget.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def _apply_default_panel_sizes(self) -> None:
+        horizontal_areas = (
+            Qt.DockWidgetArea.TopDockWidgetArea,
+            Qt.DockWidgetArea.BottomDockWidgetArea,
+        )
+        by_orientation: dict[Qt.Orientation, list[QDockWidget]] = {}
+        for dock in self._docks:
+            if self.dockWidgetArea(dock) in horizontal_areas:
+                by_orientation.setdefault(Qt.Orientation.Vertical, []).append(dock)
+            else:
+                by_orientation.setdefault(Qt.Orientation.Horizontal, []).append(dock)
+        for orientation, docks in by_orientation.items():
+            size = (
+                DEFAULT_PANEL_WIDTH
+                if orientation is Qt.Orientation.Horizontal
+                else DEFAULT_PANEL_HEIGHT
+            )
+            self.resizeDocks(docks, [size] * len(docks), orientation)
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         if local_paths(event.mimeData()):
@@ -392,5 +670,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event: QCloseEvent) -> None:
         self._save_settings()
         self._hide_timer.stop()
+        self._deactivate_features()
+        self._subtitles.shutdown()
         self._player.shutdown()
         super().closeEvent(event)
