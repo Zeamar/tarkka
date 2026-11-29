@@ -17,6 +17,9 @@ be appended as a dated follow-up section.
 | [0008](0008-subtitle-text-with-ffmpeg.md) | Subtitle text with FFmpeg, aligned to the engine's timeline, cached | accepted |
 | [0009](0009-transcript-panel-defaults.md) | Transcript panel layout, jump pre-roll and search results | accepted |
 | [0010](0010-bilinear-chroma-with-hardware-decoding.md) | Bilinear chroma scaling with hardware decoding | accepted |
+| [0011](0011-zoom-and-pan-through-the-player.md) | Zoom and pan through the Player interface | accepted |
+| [0012](0012-video-surface-for-features.md) | Video surface in the feature context | accepted |
+| [0013](0013-picture-feature-defaults.md) | Picture feature: controls and defaults | accepted |
 
 Template for a new record:
 

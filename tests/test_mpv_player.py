@@ -172,3 +172,89 @@ def test_start_time_of_offset_file(qtbot, player: MpvPlayer, offset_clip: Path) 
     assert player.start_time == pytest.approx(10.0, abs=0.05)
     qtbot.waitUntil(lambda: player.duration > 0, timeout=TIMEOUT_MS)
     assert player.position < 1.0  # the engine's timeline starts at zero
+
+
+# -- picture: video size, zoom and pan, scaling, adjustments ----------------------
+
+
+def test_display_size_from_video_params() -> None:
+    from tarkka.backends.mpv.player import display_size_from_video_params
+
+    assert display_size_from_video_params(None) is None
+    assert display_size_from_video_params({"dw": 640, "dh": 240, "rotate": 0}) == (640, 240)
+    # The render API rotates by itself and reports the rotation separately.
+    assert display_size_from_video_params({"dw": 320, "dh": 240, "rotate": 270}) == (240, 320)
+    assert display_size_from_video_params({"dw": 0, "dh": 0}) is None
+
+
+def test_video_size_is_reported(qtbot, player: MpvPlayer, video_clip: Path) -> None:
+    with qtbot.waitSignal(player.video_size_changed, timeout=TIMEOUT_MS) as blocker:
+        player.load(video_clip)
+    assert blocker.args == [(320, 240)]
+    assert player.video_size == (320, 240)
+
+
+def test_video_view_maps_to_mpv_properties(c_numeric_locale, player: MpvPlayer) -> None:
+    import math
+
+    from tarkka.backends.mpv.player import ZOOM_EPSILON
+    from tarkka.core.view import FIT, VideoView
+
+    player.set_video_view(VideoView(4.0, 0.25, 0.75))
+    assert player.video_view == VideoView(4.0, 0.25, 0.75)
+    assert player._mpv.video_unscaled is True
+    assert player._mpv.video_zoom == pytest.approx(math.log2(4.0) + ZOOM_EPSILON)
+    assert player._mpv.video_pan_x == pytest.approx(0.25)
+    assert player._mpv.video_pan_y == pytest.approx(-0.25)
+
+    player.set_video_view(FIT)
+    assert player._mpv.video_unscaled is False
+    assert (player._mpv.video_zoom, player._mpv.video_pan_x, player._mpv.video_pan_y) == (0, 0, 0)
+
+
+@pytest.mark.parametrize(("hwdec", "chroma"), [("no", ""), ("auto-safe", "bilinear")])
+def test_scaling_mode_changes_only_the_upscaler(c_numeric_locale, hwdec: str, chroma: str) -> None:
+    from tarkka.core.picture import ScalingMode
+
+    instance = MpvPlayer(video_output="null", audio_output="null", hardware_decoding=hwdec)
+    try:
+        default_scaler = instance._mpv.scale
+        instance.set_scaling_mode(ScalingMode.SHARP)
+        assert instance.scaling_mode is ScalingMode.SHARP
+        assert instance._mpv.scale == "nearest"
+        # Chroma follows the upscaler with software decoding and must stay
+        # bilinear with hardware decoding (ADR 0010).
+        assert instance._mpv.cscale == chroma
+        instance.set_scaling_mode(ScalingMode.SMOOTH)
+        assert instance._mpv.scale == default_scaler
+        assert instance._mpv.cscale == chroma
+    finally:
+        instance.shutdown()
+
+
+def test_adjustments(qtbot, player: MpvPlayer) -> None:
+    from tarkka.core.picture import Adjustment
+
+    with qtbot.waitSignal(player.adjustment_changed, timeout=TIMEOUT_MS) as blocker:
+        player.set_adjustment(Adjustment.GAMMA, 35)
+    assert blocker.args == [Adjustment.GAMMA, 35.0]
+    assert player.adjustment(Adjustment.GAMMA) == 35.0
+    assert player._mpv.gamma == 35.0
+    player.set_adjustment(Adjustment.BRIGHTNESS, -250)  # clamped
+    qtbot.waitUntil(lambda: player.adjustment(Adjustment.BRIGHTNESS) == -100, timeout=TIMEOUT_MS)
+    assert player.adjustment(Adjustment.CONTRAST) == 0.0
+
+
+def test_subtitles_keep_their_size_when_zoomed(player: MpvPlayer) -> None:
+    # With mpv's default they shrink to a few pixels while zoomed (ADR 0011).
+    assert player._mpv.sub_scale_with_window is False
+
+
+def test_reopening_reports_the_video_size_again(qtbot, player: MpvPlayer, video_clip: Path) -> None:
+    load(qtbot, player, video_clip)
+    qtbot.waitUntil(lambda: player.video_size == (320, 240), timeout=TIMEOUT_MS)
+    with qtbot.waitSignal(
+        player.video_size_changed, timeout=TIMEOUT_MS, check_params_cb=lambda s: s is not None
+    ) as blocker:
+        player.load(video_clip)
+    assert blocker.args == [(320, 240)]

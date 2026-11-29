@@ -112,6 +112,24 @@ def offset_clip(media_dir: Path) -> Path:
     return _make_subtitled(media_dir, "offset", "-output_ts_offset", "10")
 
 
+#: Size of :func:`checker_clip`.
+CHECKER_SIZE = (320, 240)
+
+
+@pytest.fixture(scope="session")
+def checker_clip(media_dir: Path) -> Path:
+    """A one-pixel black and white checkerboard, losslessly encoded (pixel-exact tests)."""
+    path = media_dir / "checker.mkv"
+    width, height = CHECKER_SIZE
+    _run_ffmpeg(
+        "-f", "lavfi", "-i", f"color=black:size={width}x{height}:rate=25:duration=1",
+        "-vf", "format=yuv420p,geq=lum='if(mod(X+Y,2),235,16)':cb=128:cr=128",
+        "-c:v", "ffv1",
+        str(path),
+    )  # fmt: skip
+    return path
+
+
 @pytest.fixture(scope="session")
 def not_media_file(media_dir: Path) -> Path:
     """A file that no engine can play."""

@@ -6,14 +6,15 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QSettings, Qt
-from PySide6.QtWidgets import QLabel
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QSettings, Qt
+from PySide6.QtGui import QWheelEvent
+from PySide6.QtWidgets import QApplication, QLabel
 
 from tarkka.core.player import SubtitleTrackInfo
 from tarkka.core.subtitles.model import Cue, SubtitleTrack, TrackKind, TrackStatus
 from tarkka.core.subtitles.store import SubtitleStore
 from tarkka.features import builtin_features
-from tarkka.features.api import Feature, FeatureContext, PanelArea
+from tarkka.features.api import Corner, Feature, FeatureContext, PanelArea
 from tarkka.features.transcript import TranscriptFeature
 from tarkka.ui.main_window import MainWindow, onscreen_track_label
 from tests.fakes import FakePlayer
@@ -42,6 +43,36 @@ class ExampleFeature(Feature):
 
     def deactivate(self) -> None:
         self.deactivated = True
+
+
+class EventRecorder(QObject):
+    """Event filter that records and consumes wheel events and double-clicks."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.events: list[QEvent.Type] = []
+
+    def eventFilter(self, _watched: QObject, event: QEvent) -> bool:
+        if event.type() in (QEvent.Type.Wheel, QEvent.Type.MouseButtonDblClick):
+            self.events.append(event.type())
+            return True  # consumed: the window does not see it
+        return False
+
+
+class VideoExampleFeature(Feature):
+    """A plugin working on the picture: an overlay, mouse input and a cursor."""
+
+    id = "video-example"
+    title = "Video example"
+
+    def activate(self, context: FeatureContext) -> None:
+        self.context = context
+        self.badge = QLabel("badge")
+        self.badge.setFixedSize(60, 20)
+        context.video.add_overlay(self.badge, Corner.TOP_RIGHT, margin=10)
+        self.recorder = EventRecorder()
+        context.video.install_event_filter(self.recorder)
+        context.video.set_cursor(Qt.CursorShape.OpenHandCursor)
 
 
 class BrokenFeature(Feature):
@@ -96,12 +127,17 @@ def test_broken_feature_does_not_stop_the_window(qtbot, settings) -> None:
     window.close()
 
 
-def test_builtin_transcript_feature(qtbot, settings) -> None:
+def test_builtin_features(qtbot, settings) -> None:
     window, _player = make_window(qtbot, settings, builtin_features())
-    (dock,) = window.panels
-    assert dock.windowTitle() == "Transcript"
-    assert window.dockWidgetArea(dock) == Qt.DockWidgetArea.RightDockWidgetArea
-    assert dock.toggleViewAction().shortcut().toString() == "T"
+    transcript, picture = window.panels
+    assert transcript.windowTitle() == "Transcript"
+    assert picture.windowTitle() == "Picture"
+    for dock in (transcript, picture):
+        assert window.dockWidgetArea(dock) == Qt.DockWidgetArea.RightDockWidgetArea
+    # The Picture panel sits under the transcript.
+    assert picture.y() > transcript.y()
+    assert transcript.toggleViewAction().shortcut().toString() == "T"
+    assert picture.toggleViewAction().shortcut().toString() == "P"
     subtitles_menu = window.menu("Subtitles")
     texts = [action.text() for action in subtitles_menu.actions()]
     assert "&Find in subtitles…" in texts and "&Next hit" in texts
@@ -171,3 +207,81 @@ def test_fullscreen_hides_panels_and_layout_is_remembered(qtbot, settings) -> No
     (dock_again,) = again.panels
     assert not dock_again.isVisible()  # the hidden panel stays hidden
     again.close()
+
+
+def test_feature_works_on_the_video_surface(qtbot, settings) -> None:
+    feature = VideoExampleFeature()
+    window, _player = make_window(qtbot, settings, [feature])
+    area = window.video_area
+    video = area.video_widget
+    surface = feature.context.video
+    assert surface.size() == video.size()
+    assert surface.device_pixel_ratio() > 0
+
+    # The overlay sits in its corner and follows resizes.
+    assert feature.badge.parent() is area
+    assert feature.badge.geometry().topRight() == QPoint(area.width() - 11, 10)
+    window.resize(1000, 700)
+    qtbot.waitUntil(lambda: feature.badge.x() == area.width() - 70, timeout=TIMEOUT_MS)
+    feature.badge.setFixedSize(80, 20)
+    assert feature.badge.x() == area.width() - 90
+
+    # Mouse input arrives in the feature; consumed events stop there.
+    centre = QPointF(video.width() / 2, video.height() / 2)
+    wheel = QWheelEvent(
+        centre, video.mapToGlobal(centre), QPoint(), QPoint(0, 120), Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False,
+    )  # fmt: skip
+    QApplication.sendEvent(video, wheel)
+    qtbot.mouseDClick(video, Qt.MouseButton.LeftButton)
+    assert feature.recorder.events == [QEvent.Type.Wheel, QEvent.Type.MouseButtonDblClick]
+    assert not window.isFullScreen()  # the double-click never reached the window
+
+    # The feature's cursor gives way to fullscreen hiding and comes back.
+    assert video.cursor().shape() == Qt.CursorShape.OpenHandCursor
+    area.set_cursor_hidden(True)
+    assert video.cursor().shape() == Qt.CursorShape.BlankCursor
+    area.set_cursor_hidden(False)
+    assert video.cursor().shape() == Qt.CursorShape.OpenHandCursor
+    surface.set_cursor(None)
+    assert video.cursor().shape() == Qt.CursorShape.ArrowCursor
+    window.close()
+
+
+# -- resize window to video (P3.5) ------------------------------------------------------
+
+
+def test_window_keeps_its_size_by_default(qtbot, settings, tmp_path) -> None:
+    window, player = make_window(qtbot, settings, [])
+    film = tmp_path / "film.mkv"
+    film.write_bytes(b"x")
+    size_before = window.size()
+    window.open_path(film)
+    player.finish_loading(film, video_size=(400, 300))
+    assert window.size() == size_before
+    window.close()
+
+
+def test_resize_window_to_video_when_opening(qtbot, settings, tmp_path) -> None:
+    from tarkka.ui.main_window import KEY_RESIZE_TO_VIDEO
+
+    window, player = make_window(qtbot, settings, [])
+    label = "&Resize window to video when opening"
+    action = next(a for a in window.menu("View").actions() if a.text() == label)
+    action.trigger()
+    film = tmp_path / "film.mkv"
+    film.write_bytes(b"x")
+    window.open_path(film)
+    player.finish_loading(film, video_size=(400, 300))
+    area = window.video_area
+    qtbot.waitUntil(lambda: (area.width(), area.height()) == (400, 300), timeout=TIMEOUT_MS)
+
+    # A video larger than the screen: the window stays on the screen.
+    window.open_path(film)
+    player.finish_loading(film, video_size=(8000, 6000))
+    available = window.screen().availableGeometry()
+    qtbot.waitUntil(lambda: window.width() != 400, timeout=TIMEOUT_MS)
+    assert window.width() <= available.width()
+    assert window.height() <= available.height()
+    window.close()
+    assert settings.value(KEY_RESIZE_TO_VIDEO, type=bool) is True

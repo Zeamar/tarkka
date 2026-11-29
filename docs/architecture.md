@@ -1,7 +1,7 @@
 # Architecture
 
 This document describes how Tarkka is put together and the rules that keep it
-modular. It covers what exists now (phases 1 and 2) and points out where later
+modular. It covers what exists now (phases 1 to 3) and points out where later
 phases plug in.
 
 ## Overview
@@ -10,15 +10,16 @@ phases plug in.
 ┌──────────────────────────── ui ─────────────────────────────┐
 │  MainWindow ── ControlBar (play/stop, SeekSlider, volume)    │
 │      │                                                       │
-│      ├── VideoArea (hint overlay + backend's video widget)   │
+│      ├── VideoArea (hint, overlays + backend's video widget) │
 │      └── WindowFeatureContext ──► feature panels (docks)     │
 └──────────────┬──────────────────────────────┬────────────────┘
                │ Player interface             │ FeatureContext
                │                ┌─────────────▼──── features ──┐
                │                │  transcript (panel, search)  │
+               │                │  picture (zoom, adjustments) │
                │                └─────────────┬────────────────┘
 ┌──────────────▼──────────── core ────────────▼────────────────┐
-│  Player (abstract)   timefmt   media                          │
+│  Player (abstract)   timefmt   media   view   picture         │
 │  subtitles: model, srt, ffmpeg, cache, SubtitleStore, search  │
 └──────────────▲───────────────────────────────────────────────┘
                │ implements
@@ -32,9 +33,9 @@ Source layout (`src/tarkka/`):
 
 | Package | Responsibility | May import |
 |---------|----------------|------------|
-| `core/` | UI-independent logic: the `Player` interface, time formatting, media file classification, subtitles (model, FFmpeg extraction, cache, store, search). | Python stdlib, `PySide6.QtCore` only |
+| `core/` | UI-independent logic: the `Player` interface, time formatting, media file classification, zoom and pan arithmetic (`view`), scaling and adjustment types (`picture`), subtitles (model, FFmpeg extraction, cache, store, search). | Python stdlib, `PySide6.QtCore` only |
 | `backends/` | Implementations of `Player`. Currently only mpv. A backend also provides the widget that shows its video. | `core`, any Qt module, its engine library |
-| `features/` | Feature modules and their interface (`features/api.py`). Built-in: `transcript`. | `core`, Qt widgets, `features.api`; not `ui` or `backends` |
+| `features/` | Feature modules and their interface (`features/api.py`). Built-in: `transcript`, `picture`. | `core`, Qt widgets, `features.api`; not `ui` or `backends` |
 | `ui/` | Windows and controls; hosts the features (`ui/feature_host.py`). Talks to the engine only through `Player`. | `core`, `features`, Qt widgets, `backends` only through `backends.create_player()` |
 | `app.py` | Command line parsing, application setup. | everything |
 
@@ -80,8 +81,9 @@ No OpenGL calls happen outside the GUI thread.
 ### Threading and events
 
 python-mpv runs an event thread. Property changes (`time-pos`, `duration`,
-`pause`, `volume`, `mute`, `eof-reached`, `track-list`, `sid`) and events
-(`file-loaded`, `end-file`) arrive there. `MpvPlayer` does nothing on that thread except
+`pause`, `volume`, `mute`, `eof-reached`, `track-list`, `sid`,
+`video-out-params`, the four image adjustments) and events (`file-loaded`,
+`end-file`, `playback-restart`) arrive there. `MpvPlayer` does nothing on that thread except
 forward the raw value through an internal signal with a queued connection.
 In the GUI thread it then updates its state and emits the public `Player`
 signals.
@@ -114,6 +116,24 @@ shown on screen. `Player.start_time` is the file timestamp the engine shows
 as position 0.0 (mpv: `demuxer-start-time`). Text read from the file directly
 must have it subtracted to line up with `position`.
 
+### Zoom, scaling and adjustments
+
+`Player.set_video_view()` takes a `VideoView` (`core/view.py`): the whole
+frame fitted into the view, or an exact scale in output pixels per video
+pixel around a chosen frame point. `ViewGeometry` does the arithmetic
+(zoom towards a point, pan, clamping, visible region) without Qt or mpv.
+The mpv backend maps a fitted view to mpv's own fit and an explicit scale
+to `video-unscaled=yes` plus `video-zoom`, so 1:1 is exact, and the centre
+to `video-pan-x/y` ([ADR 0011](decisions/0011-zoom-and-pan-through-the-player.md)).
+`Player.video_size` is the size at 1:1 (aspect ratio and rotation applied).
+`set_scaling_mode()` switches mpv's `scale` between `nearest` and its
+default; `cscale` is left alone (bilinear with hardware decoding,
+[ADR 0010](decisions/0010-bilinear-chroma-with-hardware-decoding.md)).
+`set_adjustment()` sets brightness, contrast, gamma or saturation (−100 to
+100); `adjustment_changed` reports changes. Text subtitles are sized
+relative to the fitted picture (`sub-scale-with-window=no`), so they keep
+their size while zoomed.
+
 ## User interface
 
 - `MainWindow` owns the player, the `VideoArea` and the `ControlBar`, the
@@ -134,6 +154,9 @@ must have it subtracted to line up with `position`.
   the transcript's search field; clicking the video or a list takes focus
   away from it again, and the window starts with focus on the video.
 - Fullscreen hides all panels and restores them afterwards.
+- View → "Resize window to video when opening" (off by default) sizes the
+  window so that a newly opened video shows at 1:1, within the screen's
+  available area (`MainWindow.resize_to_video()`).
 
 ## Feature modules
 
@@ -156,6 +179,14 @@ class FeatureContext(ABC):
     def add_action(self, text, callback, *, menu, shortcuts=(), checkable=False) -> QAction
     def add_panel(self, panel_id, widget, title, area=PanelArea.RIGHT, *, shortcut="") -> QDockWidget
     def set_seekbar_markers(self, times, *, group="") -> None
+    video: VideoSurface            # the video area (below)
+
+class VideoSurface(ABC):          # logical pixels; device_pixel_ratio() to output pixels
+    def size(self) -> QSize
+    def device_pixel_ratio(self) -> float
+    def install_event_filter(self, obj: QObject) -> None   # mouse, wheel, resize events
+    def add_overlay(self, widget, corner: Corner, *, margin=12) -> None
+    def set_cursor(self, shape: Qt.CursorShape | None) -> None
 ```
 
 `MainWindow` implements the context in `ui/feature_host.py`. Panels are Qt
@@ -169,6 +200,23 @@ The built-in **transcript** feature (`features/transcript/`) consists of the
 list, options menu), list models and painting delegates. It adds the
 Transcript panel (`T`), Find in subtitles (`Ctrl+F`) and Next/Previous hit
 (`F3`/`Shift+F3`), and marks hits on the seek bar.
+
+The built-in **picture** feature (`features/picture/`) uses the video
+surface ([ADR 0012](decisions/0012-video-surface-for-features.md)):
+
+- `ZoomController` is an event filter on the video area. It keeps the
+  current `VideoView`, zooms towards the cursor on the wheel, pans while the
+  left button drags, fits on the middle button, keeps the visible part of
+  the frame (or 1:1) when the area is resized, returns to fit when a file
+  opens, and chooses the scaling mode (Auto: sharp from 3:1 on).
+- `OverviewInset` is an overlay in the top right corner, shown while part
+  of the frame is hidden; clicking it centres the view there.
+- `PicturePanel` (`P`, docked under the transcript) has the zoom readout,
+  Fit and 1:1, the scaling choice and the four adjustment sliders. Values
+  the player reports late are ignored while a newer value is on its way,
+  so a dragged slider does not jump back.
+- The Picture menu repeats the commands with their shortcuts (`+`/`=`, `-`,
+  `0`, `1`). Defaults are in [ADR 0013](decisions/0013-picture-feature-defaults.md).
 
 ## Subtitle subsystem
 

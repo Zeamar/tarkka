@@ -25,6 +25,7 @@ from PySide6.QtGui import (
     QCursor,
     QDragEnterEvent,
     QDropEvent,
+    QGuiApplication,
     QKeySequence,
     QShortcut,
     QShowEvent,
@@ -75,6 +76,7 @@ KEY_MUTED = "audio/muted"
 KEY_LAST_DIR = "files/last_directory"
 KEY_DIALOG_STATE = "files/dialog_state"
 KEY_DIALOG_GEOMETRY = "files/dialog_geometry"
+KEY_RESIZE_TO_VIDEO = "window/resize_to_video"
 
 
 def local_paths(mime: QMimeData) -> list[Path]:
@@ -147,6 +149,7 @@ class MainWindow(QMainWindow):
         self._default_layout_applied = False
         self._subtitle_track_actions: list[QAction] = []
         self._features: list[Feature] = []
+        self._resize_to_video_pending = False
 
         self.setWindowTitle(APP_NAME)
         self.setAcceptDrops(True)
@@ -216,6 +219,7 @@ class MainWindow(QMainWindow):
                 )
             return
         self._settings.setValue(KEY_LAST_DIR, str(path.parent))
+        self._resize_to_video_pending = self._resize_to_video_action.isChecked()
         self._player.load(path)
 
     def open_paths(self, paths: list[Path]) -> None:
@@ -381,6 +385,14 @@ class MainWindow(QMainWindow):
             view, "&Fullscreen", ["F", "F11"], self.toggle_fullscreen
         )
         self._fullscreen_action.setCheckable(True)
+        self._resize_to_video_action = self._add_action(
+            view, "&Resize window to video when opening", [], lambda: None
+        )
+        self._resize_to_video_action.setCheckable(True)
+        self._resize_to_video_action.setToolTip(
+            "Size the window so that a newly opened video is shown at 1:1, as far as the "
+            "screen allows. Off: the window keeps the size you gave it."
+        )
 
         help_menu = menu_bar.addMenu("&Help")
         self._menus["help"] = help_menu
@@ -410,6 +422,7 @@ class MainWindow(QMainWindow):
         player.error_occurred.connect(self._on_player_error)
         player.subtitle_tracks_changed.connect(self._update_subtitle_menu)
         player.subtitle_track_changed.connect(self._check_subtitle_track)
+        player.video_size_changed.connect(self._on_video_size_changed)
 
         controls.play_pause_clicked.connect(player.toggle_pause)
         controls.stop_clicked.connect(player.stop)
@@ -446,6 +459,9 @@ class MainWindow(QMainWindow):
         state = self._settings.value(KEY_WINDOW_STATE)
         if isinstance(state, QByteArray) and not state.isEmpty():
             self._layout_restored = self.restoreState(state)
+        self._resize_to_video_action.setChecked(
+            self._settings.value(KEY_RESIZE_TO_VIDEO, False, type=bool)
+        )
         volume = self._settings.value(KEY_VOLUME, DEFAULT_VOLUME, type=int)
         muted = self._settings.value(KEY_MUTED, False, type=bool)
         self._player.set_volume(volume)
@@ -462,6 +478,7 @@ class MainWindow(QMainWindow):
             self._settings.setValue(KEY_WINDOW_STATE, state)
         self._settings.setValue(KEY_VOLUME, round(self._player.volume))
         self._settings.setValue(KEY_MUTED, self._player.muted)
+        self._settings.setValue(KEY_RESIZE_TO_VIDEO, self._resize_to_video_action.isChecked())
         self._settings.sync()
 
     # -- slots ---------------------------------------------------------------
@@ -515,7 +532,43 @@ class MainWindow(QMainWindow):
         for subtitle in pending:
             self._player.add_subtitle_file(subtitle)
 
+    def _on_video_size_changed(self, size: object) -> None:
+        if size is None or not self._resize_to_video_pending:
+            return
+        self._resize_to_video_pending = False
+        assert isinstance(size, tuple)
+        self.resize_to_video(size)
+
+    def resize_to_video(self, size: tuple[int, int]) -> None:
+        """Resize the window so the video area shows ``size`` video pixels at 1:1.
+
+        The window stays within the screen's available area (the picture is
+        then fitted, smaller than 1:1) and is moved back onto the screen if
+        it would stick out. A maximized or fullscreen window is left alone.
+        """
+        if self.isFullScreen() or self.isMaximized():
+            return
+        ratio = self._video_area.video_widget.devicePixelRatioF()
+        area = self._video_area.size()
+        width = self.width() + round(size[0] / ratio) - area.width()
+        height = self.height() + round(size[1] / ratio) - area.height()
+        screen = self.screen() or QGuiApplication.primaryScreen()
+        if screen is None:
+            self.resize(width, height)
+            return
+        available = screen.availableGeometry()
+        frame = self.frameGeometry()
+        extra_w, extra_h = frame.width() - self.width(), frame.height() - self.height()
+        width = min(width, available.width() - extra_w)
+        height = min(height, available.height() - extra_h)
+        self.resize(width, height)
+        x = min(max(frame.x(), available.left()), available.right() + 1 - width - extra_w)
+        y = min(max(frame.y(), available.top()), available.bottom() + 1 - height - extra_h)
+        if (x, y) != (frame.x(), frame.y()):
+            self.move(x, y)
+
     def _on_player_error(self, message: str) -> None:
+        self._resize_to_video_pending = False
         self._pending_subtitles = []
         if not self._player.has_media:
             self.setWindowTitle(APP_NAME)

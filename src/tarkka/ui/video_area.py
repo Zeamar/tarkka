@@ -1,20 +1,34 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Container for the backend's video widget, with a hint shown when nothing is loaded."""
+"""Container for the backend's video widget: hint text, overlays, cursor and mouse events."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from PySide6.QtCore import QEvent, QObject, Qt, Signal
-from PySide6.QtGui import QMouseEvent
+from PySide6.QtGui import QMouseEvent, QResizeEvent
 from PySide6.QtWidgets import QLabel, QStackedLayout, QWidget
 
+from tarkka.features.api import Corner
+
 HINT_TEXT = "Drop a video file here\nor press Ctrl+O to open one"
+
+
+@dataclass
+class _Overlay:
+    widget: QWidget
+    corner: Corner
+    margin: int
 
 
 class VideoArea(QWidget):
     """Holds the video widget and reports mouse activity on it.
 
     The video widget comes from the backend, so this class only relies on it
-    being a ``QWidget``.
+    being a ``QWidget``. Features reach this class through the
+    :class:`~tarkka.features.api.VideoSurface` the window gives them: they
+    receive the video widget's events, place overlay widgets in its corners
+    and set its cursor.
     """
 
     double_clicked = Signal()
@@ -28,6 +42,9 @@ class VideoArea(QWidget):
         # panels, so that single-key shortcuts (Space, S, M, ...) work again.
         self._video.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self._video.installEventFilter(self)
+        self._overlays: list[_Overlay] = []
+        self._cursor_hidden = False
+        self._cursor_shape: Qt.CursorShape | None = None
 
         self._hint = QLabel(HINT_TEXT)
         self._hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -47,11 +64,50 @@ class VideoArea(QWidget):
     def set_hint_visible(self, visible: bool) -> None:
         self._hint.setVisible(visible)
 
+    # -- cursor ------------------------------------------------------------------
+
     def set_cursor_hidden(self, hidden: bool) -> None:
-        if hidden:
+        """Hide the cursor (fullscreen inactivity) or show it again."""
+        self._cursor_hidden = hidden
+        self._apply_cursor()
+
+    def set_cursor_shape(self, shape: Qt.CursorShape | None) -> None:
+        """The cursor shown over the video while it is not hidden; None is the default."""
+        self._cursor_shape = shape
+        self._apply_cursor()
+
+    def _apply_cursor(self) -> None:
+        if self._cursor_hidden:
             self._video.setCursor(Qt.CursorShape.BlankCursor)
+        elif self._cursor_shape is not None:
+            self._video.setCursor(self._cursor_shape)
         else:
             self._video.unsetCursor()
+
+    # -- overlays ----------------------------------------------------------------
+
+    def add_overlay(self, widget: QWidget, corner: Corner, margin: int = 12) -> None:
+        """Show ``widget`` above the video in a corner; it keeps its own size."""
+        widget.setParent(self)
+        self._overlays.append(_Overlay(widget, corner, margin))
+        widget.installEventFilter(self)
+        widget.raise_()
+        self._place(self._overlays[-1])
+
+    def _place(self, overlay: _Overlay) -> None:
+        widget, margin = overlay.widget, overlay.margin
+        left = overlay.corner in (Corner.TOP_LEFT, Corner.BOTTOM_LEFT)
+        top = overlay.corner in (Corner.TOP_LEFT, Corner.TOP_RIGHT)
+        x = margin if left else self.width() - widget.width() - margin
+        y = margin if top else self.height() - widget.height() - margin
+        widget.move(x, y)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        for overlay in self._overlays:
+            self._place(overlay)
+
+    # -- events --------------------------------------------------------------------
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if watched is self._video:
@@ -62,4 +118,8 @@ class VideoArea(QWidget):
                     return True
             elif event.type() == QEvent.Type.MouseMove:
                 self.mouse_moved.emit()
+        elif event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
+            for overlay in self._overlays:
+                if overlay.widget is watched:
+                    self._place(overlay)
         return super().eventFilter(watched, event)

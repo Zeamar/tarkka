@@ -177,3 +177,54 @@ def test_transcript_end_to_end(qtbot, c_numeric_locale, tmp_path: Path, subtitle
     qtbot.waitUntil(lambda: abs(player.position - target) < 0.05, timeout=TIMEOUT_MS)
     assert win.controls.seek_slider.markers() == [pytest.approx(CUE_START + 3 * CUE_STEP, abs=0.02)]
     win.close()
+
+
+def _bright(image: QImage, x: int, y: int) -> bool:
+    return image.pixelColor(x, y).value() > 128
+
+
+def _grey_pixels(image: QImage, size: int) -> int:
+    """Pixels in the centre square that are neither black nor white (interpolated)."""
+    x0, y0 = image.width() // 2 - size // 2, image.height() // 2 - size // 2
+    count = 0
+    for y in range(y0, y0 + size):
+        for x in range(x0, x0 + size):
+            if 40 < image.pixelColor(x, y).value() < 215:
+                count += 1
+    return count
+
+
+def test_zoom_renders_exact_pixels(qtbot, window: MainWindow, checker_clip: Path) -> None:
+    """1:1 shows every video pixel once; sharp 4:1 shows clean 4x4 blocks, smooth does not."""
+    from tarkka.core.picture import ScalingMode
+    from tarkka.core.view import VideoView
+
+    player = window._player
+    with qtbot.waitSignal(player.file_loaded, timeout=TIMEOUT_MS):
+        window.open_path(checker_clip)
+    player.pause()
+    qtbot.waitUntil(lambda: player.video_size == (320, 240), timeout=TIMEOUT_MS)
+    widget = window.video_area.video_widget
+
+    def grab(view: VideoView, mode: ScalingMode) -> QImage:
+        player.set_scaling_mode(mode)
+        player.set_video_view(view)
+        widget.update()
+        qtbot.wait(300)
+        return widget.grabFramebuffer()
+
+    image = grab(VideoView(1.0), ScalingMode.SHARP)
+    cx, cy = image.width() // 2, image.height() // 2
+    phase = _bright(image, cx, cy)
+    for dy in range(-30, 30):
+        for dx in range(-30, 30):
+            expected = phase if (dx + dy) % 2 == 0 else not phase
+            assert _bright(image, cx + dx, cy + dy) == expected, (dx, dy)
+    # Exactly 320 video pixels across: over two rows, white pixels reach both edges.
+    lit = [x for x in range(image.width()) if _bright(image, x, cy) or _bright(image, x, cy + 1)]
+    assert lit[-1] - lit[0] + 1 == 320
+
+    image = grab(VideoView(4.0), ScalingMode.SHARP)
+    assert _grey_pixels(image, 64) == 0
+    image = grab(VideoView(4.0), ScalingMode.SMOOTH)
+    assert _grey_pixels(image, 64) > 100

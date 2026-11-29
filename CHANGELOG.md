@@ -8,6 +8,23 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- Picture: zoom, pan and image adjustments (phase 3):
+  - Mouse wheel zooms towards the cursor, dragging pans, middle-click or `0`
+    fits the whole frame again; `+`/`-` zoom, `1` shows 1:1 (one video pixel
+    per screen pixel, exact). Double-click still toggles fullscreen, which
+    keeps the zoom.
+  - Overview inset in the top right corner while zoomed: the visible part of
+    the frame and the magnification; click or drag in it to move the view.
+  - Scaling: Auto (smooth, sharp pixels from 3:1 on), Smooth or Sharp
+    pixels, remembered between sessions.
+  - Picture panel (`P`, under the transcript): zoom readout, Fit and 1:1,
+    scaling, and brightness, contrast, gamma and saturation sliders with a
+    value and reset each, plus Reset all; they work live during playback
+    and last for the session.
+  - Picture menu with all of these commands.
+  - View → "Resize window to video when opening" (off by default).
+  - Feature interface: `FeatureContext.video` gives features the video
+    area's mouse events, overlays in its corners and its cursor.
 - Subtitles as a searchable transcript (phase 2):
   - Text subtitle tracks inside the video are extracted in the background
     with FFmpeg in one pass (no video decoding, no temporary files) and
@@ -53,6 +70,8 @@ All notable changes are documented here. The format follows
 
 ### Fixed
 
+- Text subtitles keep their size while the picture is zoomed in (mpv's
+  default shrank them to a few pixels).
 - Hardware decoding (`--hwdec`) no longer shows corrupted horizontal bands
   after seeks: when it is on, colour (chroma) is scaled bilinearly, which
   avoids a rendering fault with mpv's default scaler in Qt's OpenGL context.

@@ -10,8 +10,9 @@ Tarkka is meant as a working tool rather than for evening movie watching:
 - **See what is in the picture.** Zoom into any part of the frame and adjust
   brightness, contrast and gamma live, with the controls always visible.
 
-> **Status:** early development. Phases 1 (basic player) and 2 (subtitles as a
-> searchable transcript) work; zoom and image adjustments are next. See the
+> **Status:** early development. Phases 1 (basic player), 2 (subtitles as a
+> searchable transcript) and 3 (zoom and image adjustments) work; inspection
+> tools such as frame stepping are next. See the
 > [requirements](docs/requirements.md) for the roadmap.
 
 ## Features
@@ -39,11 +40,19 @@ Working now:
   shown on screen and marked as not searchable.
 - Subtitles inside the video are read in the background and cached, so
   reopening a file is instant.
+- **Zoom and pan**: the mouse wheel zooms towards the cursor, dragging moves
+  the picture, middle-click fits the whole frame again. "1:1" shows one
+  video pixel per screen pixel. An overview in the corner shows which part
+  of the frame you are looking at; click it to move there. Text subtitles
+  stay readable while zoomed.
+- **Sharp or smooth scaling**: automatic by default (sharp pixels from 3:1
+  on), or chosen by hand.
+- **Picture panel**: brightness, contrast, gamma and saturation, always
+  visible next to the video, working live during playback.
+- Optional: resize the window to the video when opening a file (View menu).
 
 Planned (see [docs/requirements.md](docs/requirements.md)):
 
-- Zoom and pan to any point, sharp-pixel or smooth scaling
-- Always-visible brightness, contrast, gamma and saturation controls
 - Frame stepping, speed control, A–B loop, screenshots, bookmarks
 - Speech recognition for videos without subtitles, OCR for image subtitles
 
@@ -95,12 +104,20 @@ or `.venv/bin/python -m tarkka`. Options:
 | `T` | Show / hide the transcript panel |
 | `Ctrl+F` | Search subtitles |
 | `F3` / `Shift+F3` | Next / previous search hit |
+| `+` / `-` | Zoom in / out |
+| `0` | Fit the whole frame (reset zoom) |
+| `1` | Actual size, 1:1 |
+| `P` | Show / hide the Picture panel |
+| `Ctrl+O` | Open file |
+| `Ctrl+Q` | Quit |
 
 In the search field, `Enter` (or `↓`) goes to the next hit, `Shift+Enter` (or
 `↑`) to the previous one, and `Esc` clears the search and returns the keys
 to the player.
-| `Ctrl+O` | Open file |
-| `Ctrl+Q` | Quit |
+
+Mouse on the video: the wheel zooms towards the cursor, dragging with the
+left button pans while zoomed, the middle button fits the whole frame again,
+and a double-click toggles fullscreen.
 
 ## Troubleshooting
 

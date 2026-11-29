@@ -7,7 +7,12 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QWidget
 
+from tarkka.core.picture import ADJUSTMENT_NEUTRAL, Adjustment, ScalingMode, clamp_adjustment
 from tarkka.core.player import Player, SubtitleTrackInfo
+from tarkka.core.view import FIT, VideoView
+
+#: Video size reported by :meth:`FakePlayer.finish_loading` unless told otherwise.
+DEFAULT_VIDEO_SIZE = (1280, 720)
 
 
 class FakePlayer(Player):
@@ -29,7 +34,13 @@ class FakePlayer(Player):
         self._muted = False
         self._tracks: list[SubtitleTrackInfo] = []
         self._sid: int | None = None
+        self._video_size: tuple[int, int] | None = None
+        self._video_view = FIT
+        self._scaling_mode = ScalingMode.SMOOTH
+        self._adjustments = dict.fromkeys(Adjustment, ADJUSTMENT_NEUTRAL)
         self.seeks: list[tuple[float, bool]] = []
+        self.views: list[VideoView] = []
+        self.scaling_modes: list[ScalingMode] = []
         self.shut_down = False
 
     # -- test helpers ------------------------------------------------------------
@@ -41,10 +52,12 @@ class FakePlayer(Player):
         duration: float = 600.0,
         tracks: list[SubtitleTrackInfo] | None = None,
         start_time: float = 0.0,
+        video_size: tuple[int, int] | None = DEFAULT_VIDEO_SIZE,
     ) -> None:
         if path is not None:
             self._path = path
         self._has_media = True
+        self.report_video_size(video_size)
         self._start_time = start_time
         self._tracks = list(tracks or [])
         self.subtitle_tracks_changed.emit(list(self._tracks))
@@ -55,6 +68,11 @@ class FakePlayer(Player):
     def set_tracks(self, tracks: list[SubtitleTrackInfo]) -> None:
         self._tracks = list(tracks)
         self.subtitle_tracks_changed.emit(list(self._tracks))
+
+    def report_video_size(self, size: tuple[int, int] | None) -> None:
+        if size != self._video_size:
+            self._video_size = size
+            self.video_size_changed.emit(size)
 
     def report_position(self, seconds: float) -> None:
         """As if playback had reached this position."""
@@ -67,6 +85,7 @@ class FakePlayer(Player):
         self._path = path
         self._has_media = False
         self._tracks = []
+        self.report_video_size(None)
 
     def add_subtitle_file(self, path: Path) -> None:
         if not self._has_media:
@@ -93,6 +112,35 @@ class FakePlayer(Player):
     @property
     def start_time(self) -> float:
         return self._start_time
+
+    @property
+    def video_size(self) -> tuple[int, int] | None:
+        return self._video_size
+
+    @property
+    def video_view(self) -> VideoView:
+        return self._video_view
+
+    def set_video_view(self, view: VideoView) -> None:
+        self._video_view = view
+        self.views.append(view)
+
+    @property
+    def scaling_mode(self) -> ScalingMode:
+        return self._scaling_mode
+
+    def set_scaling_mode(self, mode: ScalingMode) -> None:
+        self._scaling_mode = mode
+        self.scaling_modes.append(mode)
+
+    def adjustment(self, kind: Adjustment) -> float:
+        return self._adjustments[kind]
+
+    def set_adjustment(self, kind: Adjustment, value: float) -> None:
+        value = clamp_adjustment(value)
+        if value != self._adjustments[kind]:
+            self._adjustments[kind] = value
+            self.adjustment_changed.emit(kind, value)
 
     @property
     def subtitle_tracks(self) -> list[SubtitleTrackInfo]:

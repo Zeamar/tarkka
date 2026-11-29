@@ -7,9 +7,10 @@ interface is exercised by real features from the start.
 
 A feature gets a :class:`FeatureContext` when it is activated. Through it the
 feature controls playback, reads subtitles, stores settings, adds menu
-actions with keyboard shortcuts, adds panels (dock widgets) and marks times on
-the seek bar. A feature should not reach into the main window or other
-features by any other route.
+actions with keyboard shortcuts, adds panels (dock widgets), marks times on
+the seek bar, and works on the video area (mouse input, overlays, cursor;
+see :class:`VideoSurface`). A feature should not reach into the main window
+or other features by any other route.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable, Sequence
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QObject, QSettings, QSize, Qt
 
 if TYPE_CHECKING:
     from PySide6.QtGui import QAction
@@ -35,6 +36,59 @@ class PanelArea(enum.Enum):
     RIGHT = "right"
     BOTTOM = "bottom"
     LEFT = "left"
+
+
+class Corner(enum.Enum):
+    """A corner of the video area, for overlays."""
+
+    TOP_LEFT = "top-left"
+    TOP_RIGHT = "top-right"
+    BOTTOM_LEFT = "bottom-left"
+    BOTTOM_RIGHT = "bottom-right"
+
+
+class VideoSurface(ABC):
+    """The area the video is drawn in, for features that work on the picture.
+
+    Positions and sizes are Qt logical pixels with (0, 0) at the top-left
+    corner. Multiply by :meth:`device_pixel_ratio` to get output pixels, the
+    unit of :mod:`tarkka.core.view` and :meth:`Player.set_video_view`.
+    """
+
+    @abstractmethod
+    def size(self) -> QSize:
+        """Current size of the video area."""
+
+    @abstractmethod
+    def device_pixel_ratio(self) -> float:
+        """Output (physical) pixels per logical pixel."""
+
+    @abstractmethod
+    def install_event_filter(self, event_filter: QObject) -> None:
+        """Receive the video area's events through ``event_filter.eventFilter()``.
+
+        These include mouse presses, moves and releases, double-clicks, wheel
+        events and resizes; positions are relative to the video area. Return
+        True from ``eventFilter`` to consume an event. Filters installed later
+        see events first.
+        """
+
+    @abstractmethod
+    def add_overlay(self, widget: QWidget, corner: Corner, *, margin: int = 12) -> None:
+        """Show ``widget`` on top of the video, ``margin`` pixels from a corner.
+
+        The widget keeps its own size and visibility and is moved back into
+        its corner whenever it or the video area is resized. Mouse events on
+        the widget go to the widget, not to the video.
+        """
+
+    @abstractmethod
+    def set_cursor(self, shape: Qt.CursorShape | None) -> None:
+        """Mouse cursor over the video; None restores the default.
+
+        While the controls are hidden in fullscreen, the cursor stays hidden
+        and this shape is used again once it reappears.
+        """
 
 
 class FeatureSettings:
@@ -82,6 +136,11 @@ class FeatureContext(ABC):
     @abstractmethod
     def parent_widget(self) -> QWidget:
         """Parent for dialogs and message boxes."""
+
+    @property
+    @abstractmethod
+    def video(self) -> VideoSurface:
+        """The video area: mouse input, overlays and cursor."""
 
     @abstractmethod
     def add_action(

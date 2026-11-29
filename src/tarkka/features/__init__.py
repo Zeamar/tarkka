@@ -3,14 +3,30 @@
 
 from __future__ import annotations
 
-from tarkka.features.api import Feature, FeatureContext, FeatureSettings, PanelArea
+from tarkka.features.api import (
+    Corner,
+    Feature,
+    FeatureContext,
+    FeatureSettings,
+    PanelArea,
+    VideoSurface,
+)
 
 
 def builtin_features() -> list[Feature]:
     """New instances of all built-in features, in activation order."""
+    from tarkka.features.picture import PictureFeature
     from tarkka.features.transcript import TranscriptFeature
 
-    return [TranscriptFeature()]
+    return [TranscriptFeature(), PictureFeature()]
 
 
-__all__ = ["Feature", "FeatureContext", "FeatureSettings", "PanelArea", "builtin_features"]
+__all__ = [
+    "Corner",
+    "Feature",
+    "FeatureContext",
+    "FeatureSettings",
+    "PanelArea",
+    "VideoSurface",
+    "builtin_features",
+]

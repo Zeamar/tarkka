@@ -19,6 +19,9 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, Signal
 
+from tarkka.core.picture import Adjustment, ScalingMode
+from tarkka.core.view import FIT, VideoView
+
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QWidget
 
@@ -70,6 +73,11 @@ class Player(QObject):
     subtitle_tracks_changed = Signal(list)
     #: The subtitle track shown on screen changed. Argument: track id or None.
     subtitle_track_changed = Signal(object)
+    #: The video's display size changed. Argument: (width, height) or None
+    #: when there is no video (nothing loaded, or an audio file).
+    video_size_changed = Signal(object)
+    #: An image adjustment changed. Arguments: :class:`Adjustment`, new value.
+    adjustment_changed = Signal(object, float)
 
     # -- media -----------------------------------------------------------
 
@@ -106,6 +114,47 @@ class Player(QObject):
         :attr:`position`. Valid after :attr:`file_loaded`.
         """
         return 0.0
+
+    @property
+    def video_size(self) -> tuple[int, int] | None:
+        """Display size of the video in pixels, or None when there is no video.
+
+        This is the size the frame is shown at 1:1: after aspect ratio
+        correction (non-square pixels) and rotation.
+        """
+        return None
+
+    # -- picture ---------------------------------------------------------
+
+    @property
+    def video_view(self) -> VideoView:
+        """The zoom and pan last set with :meth:`set_video_view`."""
+        return FIT
+
+    def set_video_view(self, view: VideoView) -> None:
+        """Show the frame fitted into the view, or magnified around a point.
+
+        The caller keeps the view valid (see :class:`~tarkka.core.view.ViewGeometry`);
+        the engine draws it as given. A scale is in output pixels, so
+        ``VideoView(scale=1.0)`` shows one video pixel per screen pixel.
+        """
+        raise NotImplementedError
+
+    @property
+    def scaling_mode(self) -> ScalingMode:
+        return ScalingMode.SMOOTH
+
+    def set_scaling_mode(self, mode: ScalingMode) -> None:
+        """Choose the scaling algorithm used when the picture is magnified."""
+        raise NotImplementedError
+
+    def adjustment(self, kind: Adjustment) -> float:
+        """Current value of an image adjustment (0 leaves the picture unchanged)."""
+        raise NotImplementedError
+
+    def set_adjustment(self, kind: Adjustment, value: float) -> None:
+        """Set an image adjustment; the value is clamped to its range. Applies live."""
+        raise NotImplementedError
 
     # -- subtitles -------------------------------------------------------
 

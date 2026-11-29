@@ -6,15 +6,46 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Sequence
 from typing import TYPE_CHECKING
 
+from PySide6.QtCore import QObject, QSize, Qt
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QDockWidget, QWidget
 
 from tarkka.core.player import Player
 from tarkka.core.subtitles.store import SubtitleStore
-from tarkka.features.api import Feature, FeatureContext, FeatureSettings, PanelArea
+from tarkka.features.api import (
+    Corner,
+    Feature,
+    FeatureContext,
+    FeatureSettings,
+    PanelArea,
+    VideoSurface,
+)
 
 if TYPE_CHECKING:
     from tarkka.ui.main_window import MainWindow
+    from tarkka.ui.video_area import VideoArea
+
+
+class WindowVideoSurface(VideoSurface):
+    """The window's video area as features see it."""
+
+    def __init__(self, area: VideoArea) -> None:
+        self._area = area
+
+    def size(self) -> QSize:
+        return self._area.video_widget.size()
+
+    def device_pixel_ratio(self) -> float:
+        return self._area.video_widget.devicePixelRatioF()
+
+    def install_event_filter(self, event_filter: QObject) -> None:
+        self._area.video_widget.installEventFilter(event_filter)
+
+    def add_overlay(self, widget: QWidget, corner: Corner, *, margin: int = 12) -> None:
+        self._area.add_overlay(widget, corner, margin)
+
+    def set_cursor(self, shape: Qt.CursorShape | None) -> None:
+        self._area.set_cursor_shape(shape)
 
 
 class WindowFeatureContext(FeatureContext):
@@ -24,6 +55,7 @@ class WindowFeatureContext(FeatureContext):
         self._window = window
         self._feature_id = feature.id
         self._settings = FeatureSettings(window.settings, feature.id)
+        self._video = WindowVideoSurface(window.video_area)
 
     @property
     def player(self) -> Player:
@@ -40,6 +72,10 @@ class WindowFeatureContext(FeatureContext):
     @property
     def parent_widget(self) -> QWidget:
         return self._window
+
+    @property
+    def video(self) -> VideoSurface:
+        return self._video
 
     def add_action(
         self,

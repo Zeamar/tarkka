@@ -11,13 +11,16 @@ plain Python callables, e.g. in future plugins) never run on an mpv thread.
 from __future__ import annotations
 
 import logging
+import math
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import mpv
 from PySide6.QtCore import Qt, Signal, Slot
 
+from tarkka.core.picture import ADJUSTMENT_NEUTRAL, Adjustment, ScalingMode, clamp_adjustment
 from tarkka.core.player import Player, SubtitleTrackInfo
+from tarkka.core.view import FIT, VideoView
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QWidget
@@ -48,9 +51,21 @@ MAX_VOLUME = 100.0
 #: Chroma scaler used whenever hardware decoding is enabled (ADR 0010).
 HARDWARE_DECODING_CHROMA_SCALER = "bilinear"
 
+#: Upscaler for ScalingMode.SHARP. Only ``scale`` changes between the modes:
+#: ``cscale`` follows it with software decoding and stays bilinear with
+#: hardware decoding (ADR 0010).
+SHARP_SCALER = "nearest"
+
+#: Added to ``video-zoom`` (a power of two). mpv multiplies the video size by
+#: 2**zoom in single precision and truncates to whole pixels, so a scale such
+#: as 3:1 could come out one pixel short. Widths measured at 1.1 to 3 times
+#: were exact without it; it is a safeguard, far below one pixel even for 8K.
+ZOOM_EPSILON = 1e-5
+
 # Names of forwarded mpv events (property changes use the property name).
 EVENT_FILE_LOADED = "event:file-loaded"
 EVENT_LOAD_ERROR = "event:load-error"
+EVENT_PLAYBACK_RESTART = "event:playback-restart"
 
 OBSERVED_PROPERTIES = (
     "time-pos",
@@ -61,6 +76,8 @@ OBSERVED_PROPERTIES = (
     "eof-reached",
     "track-list",
     "sid",
+    "video-out-params",
+    *(kind.value for kind in Adjustment),
 )
 
 
@@ -92,6 +109,23 @@ def subtitle_tracks_from_track_list(track_list: Any) -> list[SubtitleTrackInfo]:
     return tracks
 
 
+def display_size_from_video_params(params: Any) -> tuple[int, int] | None:
+    """The size a frame is shown at 1:1, from mpv's ``video-out-params``.
+
+    ``dw``/``dh`` include aspect ratio correction. A rotation by 90 or 270
+    degrees is reported separately when the video output rotates the picture
+    itself (as the render API does), so width and height are swapped here.
+    """
+    if not isinstance(params, dict):
+        return None
+    width, height = params.get("dw"), params.get("dh")
+    if not width or not height:
+        return None
+    if int(params.get("rotate") or 0) % 180 == 90:
+        width, height = height, width
+    return int(width), int(height)
+
+
 class MpvPlayer(Player):
     """Player backed by libmpv.
 
@@ -103,6 +137,9 @@ class MpvPlayer(Player):
     software decoding because correct frames matter more than CPU load in an
     inspection tool (see docs/decisions/0005). With hardware decoding on,
     chroma is scaled bilinearly (docs/decisions/0010).
+
+    Zoom and pan map to ``video-unscaled``, ``video-zoom`` and
+    ``video-pan-x/y`` (docs/decisions/0011).
     """
 
     #: Internal: (name, value) forwarded from mpv's threads to the GUI thread.
@@ -130,6 +167,10 @@ class MpvPlayer(Player):
             "ytdl": False,
             # Show subtitle files next to the video with the same base name.
             "sub_auto": "exact",
+            # Size text subtitles relative to the fitted picture. mpv's default
+            # (relative to the window) shrinks them to a few pixels while the
+            # picture is zoomed in (ADR 0011).
+            "sub_scale_with_window": False,
         }
         if audio_output is not None:
             options["ao"] = audio_output
@@ -146,6 +187,10 @@ class MpvPlayer(Player):
         self._start_time = 0.0
         self._subtitle_tracks: list[SubtitleTrackInfo] = []
         self._subtitle_track_id: int | None = None
+        self._video_size: tuple[int, int] | None = None
+        self._video_view = FIT
+        self._scaling_mode = ScalingMode.SMOOTH
+        self._adjustments = dict.fromkeys(Adjustment, ADJUSTMENT_NEUTRAL)
         self._paused = False
         self._eof = False
         self._volume = MAX_VOLUME
@@ -161,14 +206,20 @@ class MpvPlayer(Player):
             "eof-reached": self._on_eof_reached,
             "track-list": self._on_track_list,
             "sid": self._on_sid,
+            "video-out-params": self._on_video_out_params,
             EVENT_FILE_LOADED: self._on_file_loaded,
             EVENT_LOAD_ERROR: self._on_load_error,
+            EVENT_PLAYBACK_RESTART: self._on_playback_restart,
         }
+        for kind in Adjustment:
+            self._handlers[kind.value] = lambda value, kind=kind: self._on_adjustment(kind, value)
         self._backend_event.connect(
             self._dispatch_backend_event, Qt.ConnectionType.QueuedConnection
         )
 
         self._mpv = mpv.MPV(log_handler=self._on_log, loglevel="warn", **options)
+        # ScalingMode.SMOOTH restores mpv's own default upscaler.
+        self._smooth_scaler = str(self._get_property("scale", "lanczos"))
         for name in OBSERVED_PROPERTIES:
             self._mpv.observe_property(name, self._forward_property)
         self._mpv.register_event_callback(self._forward_event)
@@ -182,6 +233,8 @@ class MpvPlayer(Player):
         self._start_time = 0.0
         # Tracks of the previous file must not be mistaken for the new file's.
         self._subtitle_tracks = []
+        # Nor its size: the new size is then reported even when it is the same.
+        self._on_video_out_params(None)
         self._command("loadfile", str(path), "replace")
 
     def add_subtitle_file(self, path: Path) -> None:
@@ -205,6 +258,50 @@ class MpvPlayer(Player):
     @property
     def start_time(self) -> float:
         return self._start_time
+
+    @property
+    def video_size(self) -> tuple[int, int] | None:
+        return self._video_size
+
+    # -- Player interface: picture -----------------------------------------
+
+    @property
+    def video_view(self) -> VideoView:
+        return self._video_view
+
+    def set_video_view(self, view: VideoView) -> None:
+        self._video_view = view
+        # mpv only draws when the video widget asks it to, in the GUI thread,
+        # so no frame is drawn with some of these set and others not.
+        if view.scale is None:
+            # mpv's own fit, exact to the pixel.
+            self._set_property("video_unscaled", False)
+            self._set_property("video_zoom", 0.0)
+            self._set_property("video_pan_x", 0.0)
+            self._set_property("video_pan_y", 0.0)
+        else:
+            # Unscaled is one video pixel per output pixel; zoom multiplies it.
+            self._set_property("video_unscaled", True)
+            self._set_property("video_zoom", math.log2(view.scale) + ZOOM_EPSILON)
+            # mpv's pan moves the picture's centre away from the view's
+            # centre, in units of the magnified picture's size.
+            self._set_property("video_pan_x", 0.5 - view.center_x)
+            self._set_property("video_pan_y", 0.5 - view.center_y)
+
+    @property
+    def scaling_mode(self) -> ScalingMode:
+        return self._scaling_mode
+
+    def set_scaling_mode(self, mode: ScalingMode) -> None:
+        self._scaling_mode = mode
+        scaler = SHARP_SCALER if mode is ScalingMode.SHARP else self._smooth_scaler
+        self._set_property("scale", scaler)
+
+    def adjustment(self, kind: Adjustment) -> float:
+        return self._adjustments[kind]
+
+    def set_adjustment(self, kind: Adjustment, value: float) -> None:
+        self._set_property(kind.value, clamp_adjustment(value))
 
     # -- Player interface: subtitles ---------------------------------------
 
@@ -310,6 +407,16 @@ class MpvPlayer(Player):
         except (SystemError, RuntimeError, ValueError, TypeError) as exc:
             log.debug("Setting mpv property %s=%r failed: %s", name, value, exc)
 
+    def _get_property(self, name: str, default: Any = None) -> Any:
+        if self._shut_down:
+            return default
+        try:
+            value = getattr(self._mpv, name)
+        except (AttributeError, SystemError, RuntimeError, ValueError) as exc:
+            log.debug("Reading mpv property %s failed: %s", name, exc)
+            return default
+        return default if value is None else value
+
     # Runs on mpv's event thread: forward only, touch no state.
 
     def _forward_property(self, name: str, value: Any) -> None:
@@ -319,6 +426,8 @@ class MpvPlayer(Player):
         event_id = event.event_id.value
         if event_id == mpv.MpvEventID.FILE_LOADED:
             self._backend_event.emit(EVENT_FILE_LOADED, None)
+        elif event_id == mpv.MpvEventID.PLAYBACK_RESTART:
+            self._backend_event.emit(EVENT_PLAYBACK_RESTART, None)
         elif event_id == mpv.MpvEventID.END_FILE:
             data = event.data
             if data is not None and data.reason == mpv.MpvEventEndFile.ERROR:
@@ -378,6 +487,26 @@ class MpvPlayer(Player):
         if track_id != self._subtitle_track_id:
             self._subtitle_track_id = track_id
             self.subtitle_track_changed.emit(track_id)
+
+    def _on_video_out_params(self, value: Any) -> None:
+        size = display_size_from_video_params(value)
+        if size != self._video_size:
+            self._video_size = size
+            self.video_size_changed.emit(size)
+
+    def _on_playback_restart(self, _value: None) -> None:
+        # mpv does not report video-out-params again when a newly opened file
+        # has the same parameters as the previous one; by the time playback
+        # (re)starts they are set, so read them here too.
+        self._on_video_out_params(self._get_property("video_out_params"))
+
+    def _on_adjustment(self, kind: Adjustment, value: Any) -> None:
+        if value is None:
+            return
+        value = float(value)
+        if value != self._adjustments[kind]:
+            self._adjustments[kind] = value
+            self.adjustment_changed.emit(kind, value)
 
     def _on_file_loaded(self, _value: None) -> None:
         self._has_media = True

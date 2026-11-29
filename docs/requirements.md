@@ -73,11 +73,11 @@ Requirement IDs are stable; status is updated as work progresses.
 
 | ID | Requirement | Status |
 |----|-------------|--------|
-| P3.1 | Zoom into any point: mouse wheel zooms towards the cursor, dragging pans, double-click or a key resets. Zoom is done by mpv from the original video pixels. | planned |
-| P3.2 | Overview inset in a corner shows which part of the frame is visible while zoomed. | planned |
-| P3.3 | Scaling algorithm switch: "sharp pixels" (nearest neighbour) and "smooth" (high-quality interpolation). Possible default: smooth at low zoom, sharp above ~3×. With hardware decoding, chroma must stay bilinear ([ADR 0010](decisions/0010-bilinear-chroma-with-hardware-decoding.md)). | planned |
-| P3.4 | Image adjustment panel that is always visible (not behind a menu): brightness, contrast, gamma, saturation. Each slider has a value and a reset; "reset all". Works live during playback. | planned |
-| P3.5 | Quick buttons "Fit" and "1:1" (one video pixel per screen pixel). Optional setting "resize window to video when opening", off by default. | planned |
+| P3.1 | Zoom into any point: mouse wheel zooms towards the cursor, dragging pans, double-click or a key resets. Zoom is done by mpv from the original video pixels. | done (reset with middle-click, `0` or Fit; double-click stays fullscreen, [ADR 0013](decisions/0013-picture-feature-defaults.md)) |
+| P3.2 | Overview inset in a corner shows which part of the frame is visible while zoomed. | done (outline; click or drag to move the view) |
+| P3.3 | Scaling algorithm switch: "sharp pixels" (nearest neighbour) and "smooth" (high-quality interpolation). Possible default: smooth at low zoom, sharp above ~3×. With hardware decoding, chroma must stay bilinear ([ADR 0010](decisions/0010-bilinear-chroma-with-hardware-decoding.md)). | done (Auto by default: sharp from 3 screen pixels per video pixel, [ADR 0011](decisions/0011-zoom-and-pan-through-the-player.md)) |
+| P3.4 | Image adjustment panel that is always visible (not behind a menu): brightness, contrast, gamma, saturation. Each slider has a value and a reset; "reset all". Works live during playback. | done (Picture panel under the transcript, `P`) |
+| P3.5 | Quick buttons "Fit" and "1:1" (one video pixel per screen pixel). Optional setting "resize window to video when opening", off by default. | done |
 
 ### Phase 4 – Inspection tools
 
@@ -107,7 +107,8 @@ later a portable zip for Windows. macOS is possible but needs code signing.
 
 ## Open questions
 
-- Default seek steps and shortcut set beyond phase 1 (frame step, zoom).
+- Default seek steps and shortcut set for phase 4 (frame step). Zoom keys are
+  settled in [ADR 0013](decisions/0013-picture-feature-defaults.md).
 - Whether the transcript panel should also show two tracks side by side
   (useful for language learning).
 
