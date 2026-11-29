@@ -45,6 +45,9 @@ _LOG_LEVELS: dict[str, int] = {
 
 MAX_VOLUME = 100.0
 
+#: Chroma scaler used whenever hardware decoding is enabled (ADR 0010).
+HARDWARE_DECODING_CHROMA_SCALER = "bilinear"
+
 # Names of forwarded mpv events (property changes use the property name).
 EVENT_FILE_LOADED = "event:file-loaded"
 EVENT_LOAD_ERROR = "event:load-error"
@@ -98,7 +101,8 @@ class MpvPlayer(Player):
 
     ``hardware_decoding`` is passed to mpv's ``hwdec`` option. It defaults to
     software decoding because correct frames matter more than CPU load in an
-    inspection tool (see docs/decisions/0005).
+    inspection tool (see docs/decisions/0005). With hardware decoding on,
+    chroma is scaled bilinearly (docs/decisions/0010).
     """
 
     #: Internal: (name, value) forwarded from mpv's threads to the GUI thread.
@@ -129,6 +133,11 @@ class MpvPlayer(Player):
         }
         if audio_output is not None:
             options["ao"] = audio_output
+        if hardware_decoding != "no":
+            # mpv's default chroma scaler corrupted hardware-decoded (NV12)
+            # frames after seeks in Qt's OpenGL context; bilinear chroma
+            # scaling gave frames identical to software decoding (ADR 0010).
+            options["cscale"] = HARDWARE_DECODING_CHROMA_SCALER
 
         self._has_media = False
         self._current_path: Path | None = None

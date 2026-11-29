@@ -2,7 +2,8 @@
 
 Short records of significant decisions: what was decided, why, and what it
 means. A decision is not edited afterwards; if it changes, a new record
-supersedes the old one.
+supersedes the old one. Later findings that leave the decision unchanged may
+be appended as a dated follow-up section.
 
 | No. | Decision | Status |
 |-----|----------|--------|
@@ -15,6 +16,7 @@ supersedes the old one.
 | [0007](0007-feature-module-interface.md) | Feature modules on a plugin-ready interface | accepted |
 | [0008](0008-subtitle-text-with-ffmpeg.md) | Subtitle text with FFmpeg, aligned to the engine's timeline, cached | accepted |
 | [0009](0009-transcript-panel-defaults.md) | Transcript panel layout, jump pre-roll and search results | accepted |
+| [0010](0010-bilinear-chroma-with-hardware-decoding.md) | Bilinear chroma scaling with hardware decoding | accepted |
 
 Template for a new record:
 

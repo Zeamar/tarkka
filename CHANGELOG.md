@@ -53,6 +53,10 @@ All notable changes are documented here. The format follows
 
 ### Fixed
 
+- Hardware decoding (`--hwdec`) no longer shows corrupted horizontal bands
+  after seeks: when it is on, colour (chroma) is scaled bilinearly, which
+  avoids a rendering fault with mpv's default scaler in Qt's OpenGL context.
+  Software decoding stays the default.
 - File → Open could leave the program unresponsive when the native GTK file
   dialog opened hidden behind other windows. Qt's own file dialog is used now.
 - No more "Failed to register with host portal" warning at start-up.

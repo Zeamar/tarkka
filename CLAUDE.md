@@ -63,8 +63,15 @@ as if it were public already; Git history is permanent.
 - Qt's `offscreen` platform cannot composite `QOpenGLWidget` into the window.
   Tests check rendering with `grabFramebuffer()`; checking the composited
   window needs the real display (`QT_QPA_PLATFORM=xcb`).
-- NVDEC hardware decoding showed corrupted frames after seeks on the dev
-  machine, hence software decoding by default (ADR 0005).
+- Hardware-decoded (NV12) frames drawn through the render API showed
+  corrupted bands after seeks on the dev machine, hence software decoding by
+  default (ADR 0005). Decoding is fine; mpv's default chroma scaler in Qt's
+  GL 4.x context is not. `MpvPlayer` sets `cscale=bilinear` whenever hwdec
+  is on; scaler settings (phase 3) must keep it (ADR 0010).
+  `AA_ShareOpenGLContexts` is not the cause.
+- When checking frame correctness, compare `grabFramebuffer()` with software
+  decoding after several paused exact seeks in one run. The first seek after
+  loading is usually clean and proves nothing.
 - Do not call `setDesktopFileName()` until packaging installs `tarkka.desktop`;
   the portal registration fails with a warning otherwise.
 - The native GTK file dialog could open hidden and block the app; use Qt's

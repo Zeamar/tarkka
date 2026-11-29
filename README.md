@@ -75,7 +75,7 @@ or `.venv/bin/python -m tarkka`. Options:
 
 | Option | Meaning |
 |--------|---------|
-| `--hwdec MODE` | Hardware decoding mode for mpv, e.g. `auto-safe`. Default `no` (software decoding, most reliable frames; see [ADR 0005](docs/decisions/0005-software-decoding-by-default.md)). |
+| `--hwdec MODE` | Hardware decoding mode for mpv, e.g. `auto-safe`. Default `no` (software decoding, most reliable frames; see [ADR 0005](docs/decisions/0005-software-decoding-by-default.md)). With hardware decoding, colour is scaled bilinearly to avoid a rendering fault ([ADR 0010](docs/decisions/0010-bilinear-chroma-with-hardware-decoding.md)). |
 | `--debug` | Verbose logging |
 | `--version` | Show the version |
 

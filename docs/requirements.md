@@ -75,7 +75,7 @@ Requirement IDs are stable; status is updated as work progresses.
 |----|-------------|--------|
 | P3.1 | Zoom into any point: mouse wheel zooms towards the cursor, dragging pans, double-click or a key resets. Zoom is done by mpv from the original video pixels. | planned |
 | P3.2 | Overview inset in a corner shows which part of the frame is visible while zoomed. | planned |
-| P3.3 | Scaling algorithm switch: "sharp pixels" (nearest neighbour) and "smooth" (high-quality interpolation). Possible default: smooth at low zoom, sharp above ~3×. | planned |
+| P3.3 | Scaling algorithm switch: "sharp pixels" (nearest neighbour) and "smooth" (high-quality interpolation). Possible default: smooth at low zoom, sharp above ~3×. With hardware decoding, chroma must stay bilinear ([ADR 0010](decisions/0010-bilinear-chroma-with-hardware-decoding.md)). | planned |
 | P3.4 | Image adjustment panel that is always visible (not behind a menu): brightness, contrast, gamma, saturation. Each slider has a value and a reset; "reset all". Works live during playback. | planned |
 | P3.5 | Quick buttons "Fit" and "1:1" (one video pixel per screen pixel). Optional setting "resize window to video when opening", off by default. | planned |
 

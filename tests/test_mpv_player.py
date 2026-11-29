@@ -94,6 +94,20 @@ def test_unplayable_file_reports_error(qtbot, player: MpvPlayer, not_media_file:
     assert not player.has_media
 
 
+@pytest.mark.parametrize(
+    ("hwdec", "bilinear_chroma"), [("no", False), ("auto-safe", True), ("nvdec", True)]
+)
+def test_hardware_decoding_scales_chroma_bilinearly(
+    c_numeric_locale, hwdec: str, bilinear_chroma: bool
+) -> None:
+    # mpv's default chroma scaler corrupted hardware-decoded frames (ADR 0010).
+    instance = MpvPlayer(video_output="null", audio_output="null", hardware_decoding=hwdec)
+    try:
+        assert (instance._mpv.cscale == "bilinear") is bilinear_chroma
+    finally:
+        instance.shutdown()
+
+
 def test_seek_without_media_is_ignored(player: MpvPlayer) -> None:
     player.seek(10.0)
     player.seek_relative(5.0)
