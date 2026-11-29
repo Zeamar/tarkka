@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 from PySide6.QtCore import QPoint, Qt
+from PySide6.QtWidgets import QVBoxLayout, QWidget
 
-from tarkka.ui.seek_slider import SeekSlider
+from tarkka.ui.seek_slider import MIN_HEIGHT, SeekSlider
 
 
 def make_slider(qtbot, duration: float = 100.0) -> SeekSlider:
@@ -53,3 +54,36 @@ def test_click_without_media_does_nothing(qtbot) -> None:
     qtbot.mouseClick(slider, Qt.MouseButton.LeftButton, pos=QPoint(200, 15))
     assert moved == []
     assert not slider.isSliderDown()
+
+
+def test_whole_height_takes_clicks(qtbot) -> None:
+    slider = make_slider(qtbot)
+    assert slider.height() >= MIN_HEIGHT
+    qtbot.mouseClick(slider, Qt.MouseButton.LeftButton, pos=QPoint(100, 1))
+    assert 20_000 < slider.value() < 30_000
+    qtbot.mouseClick(slider, Qt.MouseButton.LeftButton, pos=QPoint(300, slider.height() - 2))
+    assert 70_000 < slider.value() < 80_000
+
+
+def test_hover_time_is_shown_above_and_lets_clicks_through(qtbot) -> None:
+    window = QWidget()
+    qtbot.addWidget(window)
+    layout = QVBoxLayout(window)
+    layout.addStretch(1)
+    slider = SeekSlider()
+    layout.addWidget(slider)
+    window.resize(400, 200)
+    slider.set_duration(100.0)
+    window.show()
+    qtbot.waitExposed(window)
+
+    qtbot.mouseMove(slider, QPoint(200, slider.height() // 2))
+    label = slider.hover_label
+    assert label is not None and label.isVisible()
+    assert label.parentWidget() is window
+    assert label.text().startswith("00:")
+    assert label.geometry().bottom() < slider.geometry().top()  # above, never over the bar
+    assert label.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+    slider.setEnabled(False)
+    assert not label.isVisible()

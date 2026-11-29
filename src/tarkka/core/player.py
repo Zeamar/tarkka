@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, Signal
 
-from tarkka.core.picture import Adjustment, ScalingMode
+from tarkka.core.picture import Adjustment, ScalingMode, ScreenshotKind
 from tarkka.core.view import FIT, VideoView
 
 if TYPE_CHECKING:
@@ -78,11 +78,21 @@ class Player(QObject):
     video_size_changed = Signal(object)
     #: An image adjustment changed. Arguments: :class:`Adjustment`, new value.
     adjustment_changed = Signal(object, float)
+    #: Playback speed changed. Argument: the factor (1.0 is normal speed).
+    speed_changed = Signal(float)
+    #: The A–B loop changed. Arguments: loop start and end in seconds, each
+    #: None when not set. Playback loops only while both are set.
+    ab_loop_changed = Signal(object, object)
+    #: A screenshot was written. Argument: its path.
+    screenshot_saved = Signal(str)
+    #: A screenshot could not be taken or written. Arguments: the intended
+    #: path, a human-readable reason.
+    screenshot_failed = Signal(str, str)
 
     # -- media -----------------------------------------------------------
 
     def load(self, path: Path) -> None:
-        """Open a media file and start playing it."""
+        """Open a media file and start playing it. The A–B loop is cleared."""
         raise NotImplementedError
 
     def add_subtitle_file(self, path: Path) -> None:
@@ -156,6 +166,15 @@ class Player(QObject):
         """Set an image adjustment; the value is clamped to its range. Applies live."""
         raise NotImplementedError
 
+    def save_screenshot(self, path: Path, kind: ScreenshotKind) -> None:
+        """Write a PNG of the current picture to ``path`` (see :class:`ScreenshotKind`).
+
+        Returns at once; the file is written in the background and the result
+        reported with :attr:`screenshot_saved` or :attr:`screenshot_failed`.
+        Missing folders are created.
+        """
+        raise NotImplementedError
+
     # -- subtitles -------------------------------------------------------
 
     @property
@@ -205,6 +224,36 @@ class Player(QObject):
 
     def seek_relative(self, seconds: float) -> None:
         """Seek forwards (positive) or backwards (negative) precisely."""
+        raise NotImplementedError
+
+    def step_frame(self, forward: bool = True) -> None:
+        """Show the next (or previous) video frame and pause."""
+        raise NotImplementedError
+
+    @property
+    def speed(self) -> float:
+        """Playback speed factor; 1.0 is normal speed."""
+        return 1.0
+
+    def set_speed(self, speed: float) -> None:
+        """Set the playback speed (clamped to :data:`tarkka.core.speed.MIN_SPEED` … ``MAX_SPEED``).
+
+        The speed stays when another file is opened.
+        """
+        raise NotImplementedError
+
+    @property
+    def ab_loop(self) -> tuple[float | None, float | None]:
+        """The A–B loop's start and end in seconds; None where not set."""
+        return (None, None)
+
+    def set_ab_loop(self, start: float | None, end: float | None) -> None:
+        """Loop between ``start`` and ``end`` (seconds); None clears a point.
+
+        With only the start set nothing loops yet. When playback reaches the
+        end it continues from the start. Playback that is already at or past
+        the end is not moved: seek to the start to begin looping.
+        """
         raise NotImplementedError
 
     # -- audio -----------------------------------------------------------

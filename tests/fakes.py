@@ -5,14 +5,24 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QWidget
 
-from tarkka.core.picture import ADJUSTMENT_NEUTRAL, Adjustment, ScalingMode, clamp_adjustment
+from tarkka.core.picture import (
+    ADJUSTMENT_NEUTRAL,
+    Adjustment,
+    ScalingMode,
+    ScreenshotKind,
+    clamp_adjustment,
+)
 from tarkka.core.player import Player, SubtitleTrackInfo
+from tarkka.core.speed import NORMAL_SPEED, clamp_speed
 from tarkka.core.view import FIT, VideoView
 
 #: Video size reported by :meth:`FakePlayer.finish_loading` unless told otherwise.
 DEFAULT_VIDEO_SIZE = (1280, 720)
+#: Duration of one frame for :meth:`FakePlayer.step_frame` (25 frames per second).
+FRAME_SECONDS = 0.04
 
 
 class FakePlayer(Player):
@@ -38,7 +48,13 @@ class FakePlayer(Player):
         self._video_view = FIT
         self._scaling_mode = ScalingMode.SMOOTH
         self._adjustments = dict.fromkeys(Adjustment, ADJUSTMENT_NEUTRAL)
+        self._speed = NORMAL_SPEED
+        self._ab_loop: tuple[float | None, float | None] = (None, None)
         self.seeks: list[tuple[float, bool]] = []
+        self.frame_steps: list[bool] = []
+        self.screenshots: list[tuple[Path, ScreenshotKind]] = []
+        #: When set, screenshots fail with this reason.
+        self.screenshot_error: str | None = None
         self.views: list[VideoView] = []
         self.scaling_modes: list[ScalingMode] = []
         self.shut_down = False
@@ -86,6 +102,7 @@ class FakePlayer(Player):
         self._has_media = False
         self._tracks = []
         self.report_video_size(None)
+        self.set_ab_loop(None, None)
 
     def add_subtitle_file(self, path: Path) -> None:
         if not self._has_media:
@@ -142,6 +159,18 @@ class FakePlayer(Player):
             self._adjustments[kind] = value
             self.adjustment_changed.emit(kind, value)
 
+    def save_screenshot(self, path: Path, kind: ScreenshotKind) -> None:
+        """Writes a small solid PNG at once (or fails with :attr:`screenshot_error`)."""
+        self.screenshots.append((path, kind))
+        if self.screenshot_error is not None:
+            self.screenshot_failed.emit(str(path), self.screenshot_error)
+            return
+        image = QImage(4, 4, QImage.Format.Format_RGB888)
+        image.fill(QColor(200, 100, 50))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        image.save(str(path), "PNG")
+        self.screenshot_saved.emit(str(path))
+
     @property
     def subtitle_tracks(self) -> list[SubtitleTrackInfo]:
         return list(self._tracks)
@@ -176,6 +205,33 @@ class FakePlayer(Player):
 
     def seek_relative(self, seconds: float) -> None:
         self.seek(self._position + seconds)
+
+    def step_frame(self, forward: bool = True) -> None:
+        self.frame_steps.append(forward)
+        if self._has_media:
+            self.pause()
+            step = FRAME_SECONDS if forward else -FRAME_SECONDS
+            self.report_position(max(0.0, self._position + step))
+
+    @property
+    def speed(self) -> float:
+        return self._speed
+
+    def set_speed(self, speed: float) -> None:
+        speed = clamp_speed(speed)
+        if speed != self._speed:
+            self._speed = speed
+            self.speed_changed.emit(speed)
+
+    @property
+    def ab_loop(self) -> tuple[float | None, float | None]:
+        return self._ab_loop
+
+    def set_ab_loop(self, start: float | None, end: float | None) -> None:
+        loop = (start, end)
+        if loop != self._ab_loop:
+            self._ab_loop = loop
+            self.ab_loop_changed.emit(start, end)
 
     @property
     def volume(self) -> float:

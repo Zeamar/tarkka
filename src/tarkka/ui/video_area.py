@@ -1,17 +1,44 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Container for the backend's video widget: hint text, overlays, cursor and mouse events."""
+"""Container for the backend's video widget: hint text, overlays, messages, cursor, mouse."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from PySide6.QtCore import QEvent, QObject, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QMouseEvent, QResizeEvent
 from PySide6.QtWidgets import QLabel, QStackedLayout, QWidget
 
 from tarkka.features.api import Corner
 
 HINT_TEXT = "Drop a video file here\nor press Ctrl+O to open one"
+#: How long an on-screen message stays by default.
+MESSAGE_TIMEOUT_MS = 2000
+MESSAGE_STYLE = (
+    "color: white; background: rgba(0, 0, 0, 170); border-radius: 6px;"
+    " padding: 6px 10px; font-size: 13pt;"
+)
+
+
+class MessageLabel(QLabel):
+    """A short message on top of the video, like a player's on-screen display."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setStyleSheet(MESSAGE_STYLE)
+        self.hide()
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self.hide)
+
+    def show_message(self, text: str, timeout_ms: int) -> None:
+        self.setText(text)
+        self.adjustSize()
+        self.show()
+        self.raise_()
+        self._timer.start(max(1, timeout_ms))
 
 
 @dataclass
@@ -57,12 +84,24 @@ class VideoArea(QWidget):
         layout.addWidget(self._hint)
         layout.setCurrentWidget(self._hint)  # raise the hint above the video
 
+        # Top left: the zoom overview is top right, text subtitles at the bottom.
+        self._message = MessageLabel()
+        self.add_overlay(self._message, Corner.TOP_LEFT)
+
     @property
     def video_widget(self) -> QWidget:
         return self._video
 
     def set_hint_visible(self, visible: bool) -> None:
         self._hint.setVisible(visible)
+
+    @property
+    def message_label(self) -> MessageLabel:
+        return self._message
+
+    def show_message(self, text: str, timeout_ms: int = MESSAGE_TIMEOUT_MS) -> None:
+        """Show ``text`` on top of the video for a moment, replacing any earlier message."""
+        self._message.show_message(text, timeout_ms)
 
     # -- cursor ------------------------------------------------------------------
 

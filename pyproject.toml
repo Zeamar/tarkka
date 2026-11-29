@@ -54,3 +54,5 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
+# The en dash (A–B loop) and multiplication sign (speed "2×") are deliberate in UI text.
+allowed-confusables = ["–", "×"]

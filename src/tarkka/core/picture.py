@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Engine-neutral picture settings: scaling algorithm and image adjustments."""
+"""Engine-neutral picture settings: scaling, image adjustments and screenshots."""
 
 from __future__ import annotations
 
@@ -36,3 +36,14 @@ ADJUSTMENT_NEUTRAL = 0.0
 
 def clamp_adjustment(value: float) -> float:
     return max(ADJUSTMENT_MIN, min(ADJUSTMENT_MAX, float(value)))
+
+
+class ScreenshotKind(enum.Enum):
+    """What a screenshot shows."""
+
+    #: The video area as it is drawn: zoom, pan, scaling, adjustments and
+    #: subtitles, at the area's size in output pixels.
+    VIEW = "view"
+    #: The whole frame at its display size (one video pixel per image
+    #: pixel), with the image adjustments but without subtitles.
+    FRAME = "frame"

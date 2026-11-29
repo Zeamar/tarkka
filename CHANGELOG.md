@@ -8,6 +8,31 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- Inspection tools (phase 4):
+  - Frame step forward and back (`.` / `,`), which pauses. While paused the
+    time shows milliseconds (`01:23.040`). Holding `.` shows one frame after
+    another and stops as soon as the key is released.
+  - Playback speed from 0.1× to 4× in steps: `C` faster, `X` slower, `Z` or
+    `Backspace` normal. A speed button on the control bar shows the speed
+    and offers the steps. Opening a file returns to normal speed.
+  - A–B loop: `L` sets the start, then the end (playback jumps back to the
+    start at once), then clears the loop; also in the Playback menu. The
+    loop is shown on the seek bar.
+  - Screenshots: `Ctrl+S` saves the view as shown (zoom, adjustments,
+    subtitles), `Ctrl+Shift+S` the whole frame at full size with the
+    adjustments. PNG files go to `~/Pictures/Tarkka` (changeable in the
+    Picture menu), named after the video and the moment.
+  - Bookmarks with notes: `B` bookmarks the current frame, `Shift+B` with a
+    note, `PgDown`/`PgUp` jump between bookmarks exactly. The Bookmarks
+    panel (`Ctrl+B`, a tab next to the transcript) lists them; click to
+    jump, double-click to edit the note; Export writes them as text. Marks
+    on the seek bar show the note on hover. Bookmarks are saved in a file
+    next to the video (`video.mkv.tarkka.json`) and found again after the
+    video is renamed.
+  - Short messages on top of the video confirm these actions, also in
+    fullscreen.
+  - Feature interface: coloured and labelled seek bar marks, a shaded seek
+    bar range, on-screen messages, and panels that start as a tab.
 - Picture: zoom, pan and image adjustments (phase 3):
   - Mouse wheel zooms towards the cursor, dragging pans, middle-click or `0`
     fits the whole frame again; `+`/`-` zoom, `1` shows 1:1 (one video pixel
@@ -70,6 +95,16 @@ All notable changes are documented here. The format follows
 
 ### Fixed
 
+- A file opened at once after start (for example from the command line)
+  could be opened before the video widget was ready; a video without an
+  audio track then failed with "the file contains no audio or video". The
+  player now waits for the widget's video output.
+- The seek bar took clicks only within the height of its handle; now the
+  whole height of the control bar does, in fullscreen down to the screen
+  edge.
+- The time shown over the seek bar was a tooltip that, near the bottom of
+  the screen, could cover the cursor and swallow the next click. It is now a
+  label above the bar that never takes clicks.
 - Text subtitles keep their size while the picture is zoomed in (mpv's
   default shrank them to a few pixels).
 - Hardware decoding (`--hwdec`) no longer shows corrupted horizontal bands

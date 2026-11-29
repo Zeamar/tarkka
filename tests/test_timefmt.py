@@ -42,3 +42,23 @@ def test_format_time_unknown(value: float | None) -> None:
 )
 def test_needs_hours(duration: float | None, expected: bool) -> None:
     assert needs_hours(duration) is expected
+
+
+@pytest.mark.parametrize(
+    ("seconds", "show_hours", "expected"),
+    [
+        (0, False, "00:00.000"),
+        (1.04, False, "00:01.040"),  # 1.04 is 1.0399999... in binary
+        (59.9996, False, "01:00.000"),
+        (83.4567, False, "01:23.457"),
+        (83.4567, True, "0:01:23.457"),
+        (3723.5, False, "1:02:03.500"),
+        (-1, False, "00:00.000"),
+    ],
+)
+def test_format_time_with_milliseconds(seconds: float, show_hours: bool, expected: str) -> None:
+    assert format_time(seconds, show_hours=show_hours, milliseconds=True) == expected
+
+
+def test_format_time_with_milliseconds_unknown() -> None:
+    assert format_time(None, milliseconds=True) == UNKNOWN_TIME

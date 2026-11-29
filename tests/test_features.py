@@ -121,6 +121,33 @@ def test_feature_uses_the_context(qtbot, settings) -> None:
     assert feature.deactivated
 
 
+def test_seek_bar_marks_ranges_and_messages(qtbot, settings) -> None:
+    from PySide6.QtGui import QColor
+
+    feature = ExampleFeature()
+    window, player = make_window(qtbot, settings, [feature])
+    player.finish_loading(Path("/videos/film.mkv"), duration=100.0)
+    context, slider = feature.context, window.controls.seek_slider
+    blue = QColor(0, 0, 255)
+    context.set_seekbar_markers([40.0, 20.0], group="notes", color=blue, labels=["b", "a"])
+    assert slider.markers("example:notes") == [20.0, 40.0]
+    assert slider.marker_colour("example:notes") == blue
+    assert slider.hover_text(20_000).splitlines() == ["00:20", "00:20.000  a"]
+    assert slider.hover_text(30_000) == "00:30"
+    with pytest.raises(ValueError):
+        context.set_seekbar_markers([1.0, 2.0], labels=["only one"])
+
+    context.set_seekbar_range(30.0, 10.0, group="span")
+    assert slider.range("example:span") == (10.0, 30.0)
+    context.set_seekbar_range(None, None, group="span")
+    assert slider.range("example:span") is None
+
+    context.show_message("Hello from a plugin")
+    assert window.video_area.message_label.text() == "Hello from a plugin"
+    assert window.video_area.message_label.isVisible()
+    window.close()
+
+
 def test_broken_feature_does_not_stop_the_window(qtbot, settings) -> None:
     window, _player = make_window(qtbot, settings, [BrokenFeature(), ExampleFeature()])
     assert [feature.id for feature in window.features] == ["example"]
@@ -129,9 +156,13 @@ def test_broken_feature_does_not_stop_the_window(qtbot, settings) -> None:
 
 def test_builtin_features(qtbot, settings) -> None:
     window, _player = make_window(qtbot, settings, builtin_features())
-    transcript, picture = window.panels
+    transcript, picture, bookmarks = window.panels
     assert transcript.windowTitle() == "Transcript"
     assert picture.windowTitle() == "Picture"
+    assert bookmarks.windowTitle() == "Bookmarks"
+    # Bookmarks start as a tab behind the transcript.
+    assert window.tabifiedDockWidgets(transcript) == [bookmarks]
+    assert bookmarks.toggleViewAction().shortcut().toString() == "Ctrl+B"
     for dock in (transcript, picture):
         assert window.dockWidgetArea(dock) == Qt.DockWidgetArea.RightDockWidgetArea
     # The Picture panel sits under the transcript.
@@ -272,16 +303,51 @@ def test_resize_window_to_video_when_opening(qtbot, settings, tmp_path) -> None:
     film = tmp_path / "film.mkv"
     film.write_bytes(b"x")
     window.open_path(film)
-    player.finish_loading(film, video_size=(400, 300))
+    # Wider than the control bar's minimum width, which limits the window.
+    player.finish_loading(film, video_size=(640, 360))
     area = window.video_area
-    qtbot.waitUntil(lambda: (area.width(), area.height()) == (400, 300), timeout=TIMEOUT_MS)
+    qtbot.waitUntil(lambda: (area.width(), area.height()) == (640, 360), timeout=TIMEOUT_MS)
 
     # A video larger than the screen: the window stays on the screen.
     window.open_path(film)
     player.finish_loading(film, video_size=(8000, 6000))
     available = window.screen().availableGeometry()
-    qtbot.waitUntil(lambda: window.width() != 400, timeout=TIMEOUT_MS)
+    qtbot.waitUntil(lambda: window.width() != 640, timeout=TIMEOUT_MS)
     assert window.width() <= available.width()
     assert window.height() <= available.height()
     window.close()
     assert settings.value(KEY_RESIZE_TO_VIDEO, type=bool) is True
+
+
+def test_new_tabbed_panel_finds_its_tab_in_an_old_layout(qtbot, settings) -> None:
+    """A layout saved before a panel existed must not leave the new panel stacked below."""
+    from tarkka.features.picture import PictureFeature
+    from tarkka.ui.main_window import KEY_PANELS
+
+    class TabbedFeature(Feature):
+        id = "tabbed"
+        title = "Tabbed"
+
+        def activate(self, context: FeatureContext) -> None:
+            context.add_panel("list", QLabel("list"), "List", tabbed=True)
+
+    old, _player = make_window(qtbot, settings, [TranscriptFeature(), PictureFeature()])
+    old.close()
+    settings.remove(KEY_PANELS)  # as saved by a version without the list of panels
+
+    window, _player = make_window(
+        qtbot, settings, [TranscriptFeature(), PictureFeature(), TabbedFeature()]
+    )
+    transcript, picture, tab = window.panels
+    assert window.tabifiedDockWidgets(transcript) == [tab]
+
+    # Once the layout knows the panel, the user's arrangement wins.
+    window.splitDockWidget(picture, tab, Qt.Orientation.Vertical)
+    assert window.tabifiedDockWidgets(transcript) == []
+    window.close()
+    again, _player = make_window(
+        qtbot, settings, [TranscriptFeature(), PictureFeature(), TabbedFeature()]
+    )
+    transcript, _picture, tab = again.panels
+    assert again.tabifiedDockWidgets(transcript) == []
+    again.close()

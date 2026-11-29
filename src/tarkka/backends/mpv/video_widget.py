@@ -7,7 +7,8 @@ import logging
 
 import mpv
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QOpenGLContext
+from PySide6.QtGui import QImage, QOpenGLContext
+from PySide6.QtOpenGL import QOpenGLFramebufferObject
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QWidget
 
@@ -32,9 +33,16 @@ class MpvVideoWidget(QOpenGLWidget):
     mpv calls the update callback from its own thread; the callback only emits
     :attr:`_frame_ready`, which Qt queues to the GUI thread where the actual
     OpenGL rendering happens.
+
+    The render context exists only between :meth:`initializeGL`, which Qt
+    calls when the widget is first shown, and the destruction of its OpenGL
+    context; Qt may recreate that context (and call :meth:`initializeGL`
+    again) while the window is being shown.
     """
 
     _frame_ready = Signal()
+    #: The mpv render context has been created (mpv can now open video output).
+    render_context_ready = Signal()
 
     def __init__(self, mpv_handle: mpv.MPV, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -57,6 +65,11 @@ class MpvVideoWidget(QOpenGLWidget):
         context = self.context()
         if context is not None:
             context.aboutToBeDestroyed.connect(self.release_render_context)
+        self.render_context_ready.emit()
+
+    @property
+    def has_render_context(self) -> bool:
+        return self._render_context is not None
 
     def paintGL(self) -> None:
         if self._render_context is None:
@@ -71,6 +84,36 @@ class MpvVideoWidget(QOpenGLWidget):
                 "h": round(self.height() * ratio),
             },
         )
+
+    def grab_view(self) -> QImage:
+        """The picture exactly as drawn in the widget, in output pixels."""
+        return self.grabFramebuffer()
+
+    def render_offscreen(self, width: int, height: int) -> QImage | None:
+        """Draw the current frame into an offscreen target of this size.
+
+        mpv lays the picture out for the target with its current settings, so
+        a target of the video's own size with a fitted view gives every video
+        pixel once. mpv 0.37's own screenshot commands cannot do this through
+        the render API: they fall back to the decoded image, without zoom and
+        image adjustments (docs/decisions/0014).
+        """
+        if self._render_context is None or width < 1 or height < 1:
+            return None
+        self.makeCurrent()
+        try:
+            self._discard_stale_gl_errors()
+            target = QOpenGLFramebufferObject(width, height)
+            if not target.isValid():
+                return None
+            self._render_context.render(
+                flip_y=True, opengl_fbo={"fbo": target.handle(), "w": width, "h": height}
+            )
+            image = target.toImage()
+            del target  # free it while the context is current
+            return image
+        finally:
+            self.doneCurrent()
 
     def _discard_stale_gl_errors(self) -> None:
         """Clear OpenGL errors left in the context before mpv uses it.

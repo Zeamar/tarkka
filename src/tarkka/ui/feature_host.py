@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterable, Sequence
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, QSize, Qt
-from PySide6.QtGui import QAction
+from PySide6.QtGui import QAction, QColor
 from PySide6.QtWidgets import QDockWidget, QWidget
 
 from tarkka.core.player import Player
@@ -98,10 +98,36 @@ class WindowFeatureContext(FeatureContext):
         area: PanelArea = PanelArea.RIGHT,
         *,
         shortcut: str = "",
+        tabbed: bool = False,
     ) -> QDockWidget:
         return self._window.add_panel(
-            f"{self._feature_id}.{panel_id}", widget, title, area, shortcut=shortcut
+            f"{self._feature_id}.{panel_id}", widget, title, area, shortcut=shortcut, tabbed=tabbed
         )
 
-    def set_seekbar_markers(self, times: Iterable[float], *, group: str = "") -> None:
-        self._window.controls.set_markers(f"{self._feature_id}:{group}", list(times))
+    def set_seekbar_markers(
+        self,
+        times: Iterable[float],
+        *,
+        group: str = "",
+        color: QColor | None = None,
+        labels: Sequence[str] | None = None,
+    ) -> None:
+        self._window.controls.set_markers(
+            f"{self._feature_id}:{group}",
+            list(times),
+            color,
+            list(labels) if labels is not None else None,
+        )
+
+    def set_seekbar_range(
+        self,
+        start: float | None,
+        end: float | None,
+        *,
+        group: str = "",
+        color: QColor | None = None,
+    ) -> None:
+        self._window.controls.set_range(f"{self._feature_id}:{group}", start, end, color)
+
+    def show_message(self, text: str, *, timeout_ms: int = 2000) -> None:
+        self._window.video_area.show_message(text, timeout_ms)

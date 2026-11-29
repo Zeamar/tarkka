@@ -47,6 +47,18 @@ def video_clip(media_dir: Path) -> Path:
     return path
 
 
+@pytest.fixture(scope="session")
+def h264_clip(media_dir: Path) -> Path:
+    """A short H.264 video, which hardware decoders can usually decode."""
+    path = media_dir / "h264.mkv"
+    _run_ffmpeg(
+        "-f", "lavfi", "-i", f"testsrc2=size=640x360:rate=25:duration={CLIP_SECONDS}",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", "50",
+        str(path),
+    )  # fmt: skip
+    return path
+
+
 ENGLISH_LINES = [
     "The lighthouse keeper wrote everything down.",
     "Every evening he counted the <i>ships</i>.",

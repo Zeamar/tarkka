@@ -65,6 +65,55 @@ def test_open_file_renders_video(qtbot, window: MainWindow, video_clip: Path) ->
     qtbot.waitUntil(frame_is_drawn, timeout=TIMEOUT_MS)
 
 
+def test_file_opened_right_after_show_gets_video(
+    qtbot, c_numeric_locale, tmp_path: Path, h264_clip: Path, monkeypatch
+) -> None:
+    """A file opened before the video widget has its render context still shows video.
+
+    Without shared OpenGL contexts (the tests do not set them; the app does) Qt
+    recreates the widget's context while the window is first shown, so a file
+    opened at once (as from the command line) meets no render context. The
+    clip has no audio: without video output it would not play at all.
+    """
+    errors: list[str] = []
+    monkeypatch.setattr(
+        "tarkka.ui.main_window.QMessageBox.warning", lambda *args: errors.append(args[2])
+    )
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    player = MpvPlayer(audio_output="null")
+    win = MainWindow(player, settings=settings)
+    qtbot.addWidget(win)
+    win.resize(640, 480)
+    win.show()
+    try:
+        with qtbot.waitSignal(player.file_loaded, timeout=TIMEOUT_MS):
+            win.open_path(h264_clip)
+        qtbot.waitUntil(lambda: player.video_size == (640, 360), timeout=TIMEOUT_MS)
+        player.pause()
+        player.seek(1.0)
+        widget = win.video_area.video_widget
+        qtbot.waitUntil(lambda: colourful_pixels(widget.grabFramebuffer()) > 50, timeout=TIMEOUT_MS)
+        assert errors == []
+    finally:
+        win.close()
+
+
+def test_load_without_a_shown_widget_still_opens_the_file(
+    qtbot, c_numeric_locale, video_clip: Path, monkeypatch
+) -> None:
+    """A widget that is never shown never gets a render context: load anyway after a while."""
+    import tarkka.backends.mpv.player as mpv_player
+
+    monkeypatch.setattr(mpv_player, "RENDER_CONTEXT_WAIT_MS", 200)
+    player = MpvPlayer(audio_output="null")
+    player.create_video_widget()  # never shown
+    try:
+        with qtbot.waitSignal(player.file_loaded, timeout=TIMEOUT_MS):
+            player.load(video_clip)  # the clip has audio, so it opens without video
+    finally:
+        player.shutdown()
+
+
 def test_controls_follow_player(qtbot, window: MainWindow, video_clip: Path) -> None:
     player = window._player
     with qtbot.waitSignal(player.file_loaded, timeout=TIMEOUT_MS):
@@ -228,3 +277,188 @@ def test_zoom_renders_exact_pixels(qtbot, window: MainWindow, checker_clip: Path
     assert _grey_pixels(image, 64) == 0
     image = grab(VideoView(4.0), ScalingMode.SMOOTH)
     assert _grey_pixels(image, 64) > 100
+
+
+# -- screenshots (phase 4) -----------------------------------------------------
+
+
+def _save(qtbot, player, path: Path, kind) -> QImage:
+    with qtbot.waitSignal(player.screenshot_saved, timeout=TIMEOUT_MS) as blocker:
+        player.save_screenshot(path, kind)
+    assert blocker.args == [str(path)]
+    image = QImage(str(path))
+    assert not image.isNull()
+    return image
+
+
+def _mean_value(image: QImage) -> float:
+    """Average of all colour channels."""
+    values = [
+        (colour.red() + colour.green() + colour.blue()) / 3
+        for y in range(0, image.height(), 4)
+        for x in range(0, image.width(), 4)
+        for colour in (image.pixelColor(x, y),)
+    ]
+    return sum(values) / len(values)
+
+
+def _max_difference(first: QImage, second: QImage) -> int:
+    assert first.size() == second.size()
+    first = first.convertToFormat(QImage.Format.Format_RGB888)
+    second = second.convertToFormat(QImage.Format.Format_RGB888)
+    worst = 0
+    for y in range(0, first.height(), 2):
+        for x in range(0, first.width(), 2):
+            a, b = first.pixelColor(x, y), second.pixelColor(x, y)
+            worst = max(
+                worst, abs(a.red() - b.red()), abs(a.green() - b.green()), abs(a.blue() - b.blue())
+            )
+    return worst
+
+
+def _open_paused(qtbot, window: MainWindow, path: Path, at: float = 1.0) -> None:
+    player = window._player
+    with qtbot.waitSignal(player.file_loaded, timeout=TIMEOUT_MS):
+        window.open_path(path)
+    player.pause()
+    player.seek(at)
+    qtbot.waitUntil(lambda: player.video_size is not None, timeout=TIMEOUT_MS)
+    qtbot.waitUntil(lambda: abs(player.position - at) < 0.01, timeout=TIMEOUT_MS)
+    qtbot.wait(300)
+
+
+def test_view_screenshot_is_what_the_widget_shows(
+    qtbot, window: MainWindow, video_clip: Path, tmp_path: Path
+) -> None:
+    from tarkka.core.picture import Adjustment, ScreenshotKind
+    from tarkka.core.view import VideoView
+
+    player = window._player
+    _open_paused(qtbot, window, video_clip)
+    player.set_adjustment(Adjustment.BRIGHTNESS, 40)
+    player.set_video_view(VideoView(3.0, 0.3, 0.4))
+    widget = window.video_area.video_widget
+    widget.update()
+    qtbot.wait(300)
+    image = _save(qtbot, player, tmp_path / "shots" / "view.png", ScreenshotKind.VIEW)
+    shown = widget.grabFramebuffer()
+    assert image.size() == shown.size()
+    assert _max_difference(image, shown) <= 1
+
+
+def test_frame_screenshot_has_video_size_and_adjustments(
+    qtbot, window: MainWindow, video_clip: Path, tmp_path: Path
+) -> None:
+    from tarkka.core.picture import Adjustment, ScreenshotKind
+    from tarkka.core.view import VideoView
+
+    player = window._player
+    _open_paused(qtbot, window, video_clip)
+    plain = _save(qtbot, player, tmp_path / "plain.png", ScreenshotKind.FRAME)
+    assert (plain.width(), plain.height()) == (320, 240)
+
+    # Zoom does not matter for the whole frame, and the view is kept.
+    zoomed_view = VideoView(3.0, 0.3, 0.4)
+    player.set_video_view(zoomed_view)
+    zoomed = _save(qtbot, player, tmp_path / "zoomed.png", ScreenshotKind.FRAME)
+    assert _max_difference(plain, zoomed) <= 1
+    assert player.video_view == zoomed_view
+    assert player._mpv.video_unscaled is True
+
+    player.set_adjustment(Adjustment.BRIGHTNESS, 40)
+    qtbot.waitUntil(lambda: player.adjustment(Adjustment.BRIGHTNESS) == 40, timeout=TIMEOUT_MS)
+    brighter = _save(qtbot, player, tmp_path / "brighter.png", ScreenshotKind.FRAME)
+    assert _mean_value(brighter) > _mean_value(plain) + 20
+
+
+def test_frame_screenshot_leaves_out_subtitles(
+    qtbot, window: MainWindow, subtitled_clip: Path, tmp_path: Path
+) -> None:
+    from tarkka.core.picture import ScreenshotKind
+    from tests.conftest import CUE_START
+
+    player = window._player
+    _open_paused(qtbot, window, subtitled_clip, at=CUE_START + 0.5)
+    english = next(track for track in player.subtitle_tracks if track.language == "eng")
+    player.select_subtitle_track(english.id)
+    qtbot.waitUntil(lambda: player.subtitle_track_id == english.id, timeout=TIMEOUT_MS)
+    qtbot.wait(300)
+
+    def white(image: QImage) -> int:
+        return sum(
+            1
+            for y in range(image.height() * 2 // 3, image.height())
+            for x in range(image.width())
+            if image.pixelColor(x, y).value() > 240 and image.pixelColor(x, y).saturation() < 20
+        )
+
+    frame = _save(qtbot, player, tmp_path / "frame.png", ScreenshotKind.FRAME)
+    view = _save(qtbot, player, tmp_path / "view.png", ScreenshotKind.VIEW)
+    assert white(view) > 50  # the subtitle is on screen ...
+    assert white(frame) < white(view) / 10  # ... but not in the frame
+    assert player._mpv.sub_visibility is True
+
+
+def test_screenshot_without_video_fails(qtbot, window: MainWindow, tmp_path: Path) -> None:
+    from tarkka.core.picture import ScreenshotKind
+
+    player = window._player
+    with qtbot.waitSignal(player.screenshot_failed, timeout=TIMEOUT_MS) as blocker:
+        player.save_screenshot(tmp_path / "none.png", ScreenshotKind.FRAME)
+    assert blocker.args[0] == str(tmp_path / "none.png")
+    assert not (tmp_path / "none.png").exists()
+
+
+def test_screenshot_to_unwritable_place_fails(
+    qtbot, window: MainWindow, video_clip: Path, tmp_path: Path
+) -> None:
+    from tarkka.core.picture import ScreenshotKind
+
+    player = window._player
+    _open_paused(qtbot, window, video_clip)
+    blocker_file = tmp_path / "file"
+    blocker_file.write_text("not a folder")
+    target = blocker_file / "shot.png"
+    with qtbot.waitSignal(player.screenshot_failed, timeout=TIMEOUT_MS) as blocker:
+        player.save_screenshot(target, ScreenshotKind.VIEW)
+    assert blocker.args[0] == str(target)
+
+
+def test_frame_screenshot_with_hardware_decoding_matches_software(
+    qtbot, c_numeric_locale, tmp_path: Path, h264_clip: Path
+) -> None:
+    """ADR 0005's method: several paused exact seeks, compared with software decoding."""
+    from tarkka.core.picture import ScreenshotKind
+
+    def shots(hwdec: str) -> list[QImage]:
+        settings = QSettings(str(tmp_path / f"{hwdec}.ini"), QSettings.Format.IniFormat)
+        player = MpvPlayer(audio_output="null", hardware_decoding=hwdec)
+        # The same chroma scaler on both sides (ADR 0010); software decoding's
+        # default would follow `scale` and differ at colour edges.
+        player._mpv.cscale = "bilinear"
+        win = MainWindow(player, settings=settings)
+        qtbot.addWidget(win)
+        win.resize(640, 480)
+        win.show()
+        qtbot.waitExposed(win)
+        try:
+            _open_paused(qtbot, win, h264_clip, at=0.2)
+            images = []
+            for number, at in enumerate((1.0, 2.2, 0.4, 1.6)):
+                player.seek(at)
+                qtbot.waitUntil(lambda at=at: abs(player.position - at) < 0.01, timeout=TIMEOUT_MS)
+                qtbot.wait(200)
+                path = tmp_path / f"{hwdec}-{number}.png"
+                images.append(_save(qtbot, player, path, ScreenshotKind.FRAME))
+            assert player._mpv.cscale == "bilinear"
+            decoder = player._mpv.hwdec_current
+            return images if hwdec == "no" or decoder not in (None, "", "no") else []
+        finally:
+            win.close()
+
+    hardware = shots("auto-safe")
+    if not hardware:
+        pytest.skip("no hardware decoder available")
+    software = shots("no")
+    for number, (first, second) in enumerate(zip(hardware, software, strict=True)):
+        assert _max_difference(first, second) <= 2, number

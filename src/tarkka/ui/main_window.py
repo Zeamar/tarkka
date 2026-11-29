@@ -49,6 +49,7 @@ from tarkka.core.media import (
     subtitle_dialog_filter,
 )
 from tarkka.core.player import Player, SubtitleTrackInfo
+from tarkka.core.speed import NORMAL_SPEED, faster, format_speed, slower
 from tarkka.core.subtitles.store import SubtitleStore
 from tarkka.features.api import Feature, PanelArea
 from tarkka.ui.control_bar import ControlBar
@@ -77,6 +78,8 @@ KEY_LAST_DIR = "files/last_directory"
 KEY_DIALOG_STATE = "files/dialog_state"
 KEY_DIALOG_GEOMETRY = "files/dialog_geometry"
 KEY_RESIZE_TO_VIDEO = "window/resize_to_video"
+#: Object names of the panels that the saved dock layout (KEY_WINDOW_STATE) knows.
+KEY_PANELS = "window/panels"
 
 
 def local_paths(mime: QMimeData) -> list[Path]:
@@ -143,6 +146,8 @@ class MainWindow(QMainWindow):
         self._menus: dict[str, QMenu] = {}
         self._menu_sections: dict[str, str] = {}
         self._docks: list[QDockWidget] = []
+        #: Panels added as tabs, and the panel each one is a tab of by default.
+        self._tab_partners: dict[QDockWidget, QDockWidget] = {}
         self._docks_hidden_for_fullscreen: list[QDockWidget] | None = None
         self._state_before_fullscreen: QByteArray | None = None
         self._layout_restored = False
@@ -220,6 +225,8 @@ class MainWindow(QMainWindow):
             return
         self._settings.setValue(KEY_LAST_DIR, str(path.parent))
         self._resize_to_video_pending = self._resize_to_video_action.isChecked()
+        # Slow motion or fast playback is for the video at hand.
+        self._player.set_speed(NORMAL_SPEED)
         self._player.load(path)
 
     def open_paths(self, paths: list[Path]) -> None:
@@ -232,6 +239,13 @@ class MainWindow(QMainWindow):
         # Subtitles can only be added once the media has finished loading.
         self._pending_subtitles = subtitles
         self.open_path(media)
+
+    def set_speed(self, speed: float) -> None:
+        """Change the playback speed at the user's request and say so on screen."""
+        if not self._player.has_media:
+            return
+        self._player.set_speed(speed)
+        self._video_area.show_message(f"Speed {format_speed(speed)}")
 
     def toggle_fullscreen(self) -> None:
         if self.isFullScreen():
@@ -299,8 +313,12 @@ class MainWindow(QMainWindow):
         area: PanelArea = PanelArea.RIGHT,
         *,
         shortcut: str = "",
+        tabbed: bool = False,
     ) -> QDockWidget:
-        """Add a dock widget. ``name`` identifies it in the saved layout."""
+        """Add a dock widget. ``name`` identifies it in the saved layout.
+
+        With ``tabbed`` it becomes a tab behind the first dock in the same area.
+        """
         dock = QDockWidget(title, self)
         dock.setObjectName(f"panel:{name}")
         dock.setWidget(widget)
@@ -310,6 +328,11 @@ class MainWindow(QMainWindow):
             PanelArea.LEFT: Qt.DockWidgetArea.LeftDockWidgetArea,
         }[area]
         self.addDockWidget(dock_area, dock)
+        if tabbed:
+            first = next((d for d in self._docks if self.dockWidgetArea(d) == dock_area), None)
+            if first is not None:
+                self._tab_partners[dock] = first
+                self._tabify(first, dock)
         toggle = dock.toggleViewAction()
         toggle.setText(f"{title} panel")
         if shortcut:
@@ -322,6 +345,10 @@ class MainWindow(QMainWindow):
         self.addAction(toggle)  # shortcut also works while the menu bar is hidden
         self._docks.append(dock)
         return dock
+
+    def _tabify(self, first: QDockWidget, dock: QDockWidget) -> None:
+        self.tabifyDockWidget(first, dock)
+        first.raise_()  # the earlier panel stays in front
 
     # -- setup ---------------------------------------------------------------
 
@@ -348,6 +375,19 @@ class MainWindow(QMainWindow):
             ("Back 30 s", ["Ctrl+Left"], -SEEK_LARGE),
         ):
             self._add_action(playback, label, keys, lambda s=step: self._player.seek_relative(s))
+        playback.addSeparator()
+        self._add_action(playback, "Next &frame", ["."], lambda: self._player.step_frame(True))
+        self._add_action(playback, "Pre&vious frame", [","], lambda: self._player.step_frame(False))
+        playback.addSeparator()
+        self._add_action(
+            playback, "F&aster", ["C"], lambda: self.set_speed(faster(self._player.speed))
+        )
+        self._add_action(
+            playback, "Slo&wer", ["X"], lambda: self.set_speed(slower(self._player.speed))
+        )
+        self._add_action(
+            playback, "&Normal speed", ["Z", "Backspace"], lambda: self.set_speed(NORMAL_SPEED)
+        )
 
         audio = menu_bar.addMenu("&Audio")
         self._menus["audio"] = audio
@@ -423,6 +463,7 @@ class MainWindow(QMainWindow):
         player.subtitle_tracks_changed.connect(self._update_subtitle_menu)
         player.subtitle_track_changed.connect(self._check_subtitle_track)
         player.video_size_changed.connect(self._on_video_size_changed)
+        player.speed_changed.connect(controls.set_speed)
 
         controls.play_pause_clicked.connect(player.toggle_pause)
         controls.stop_clicked.connect(player.stop)
@@ -430,6 +471,7 @@ class MainWindow(QMainWindow):
         controls.volume_changed.connect(player.set_volume)
         controls.mute_toggled.connect(player.set_muted)
         controls.fullscreen_clicked.connect(self.toggle_fullscreen)
+        controls.speed_requested.connect(self.set_speed)
 
         self._video_area.double_clicked.connect(self.toggle_fullscreen)
         self._video_area.mouse_moved.connect(self._on_user_activity)
@@ -459,6 +501,8 @@ class MainWindow(QMainWindow):
         state = self._settings.value(KEY_WINDOW_STATE)
         if isinstance(state, QByteArray) and not state.isEmpty():
             self._layout_restored = self.restoreState(state)
+            if self._layout_restored:
+                self._place_new_tabbed_panels()
         self._resize_to_video_action.setChecked(
             self._settings.value(KEY_RESIZE_TO_VIDEO, False, type=bool)
         )
@@ -469,6 +513,21 @@ class MainWindow(QMainWindow):
         self._controls.set_volume(volume)
         self._controls.set_muted(muted)
 
+    def _place_new_tabbed_panels(self) -> None:
+        """Put panels that the saved layout does not know back into their default tabs.
+
+        Restoring a layout saved before a panel existed leaves that panel
+        where Qt happens to put it, not in the tab it was added to. Layouts
+        saved without the list of panels predate tabbed panels altogether.
+        """
+        known = self._settings.value(KEY_PANELS)
+        if isinstance(known, str):
+            known = [known]  # QSettings returns a one-item list as a plain string
+        names = set(known) if isinstance(known, list) else set()
+        for dock, first in self._tab_partners.items():
+            if dock.objectName() not in names:
+                self._tabify(first, dock)
+
     def _save_settings(self) -> None:
         geometry = self._normal_geometry if self.isFullScreen() else self.saveGeometry()
         if geometry is not None:
@@ -476,6 +535,7 @@ class MainWindow(QMainWindow):
         state = self._state_before_fullscreen if self.isFullScreen() else self.saveState()
         if state is not None:
             self._settings.setValue(KEY_WINDOW_STATE, state)
+            self._settings.setValue(KEY_PANELS, [dock.objectName() for dock in self._docks])
         self._settings.setValue(KEY_VOLUME, round(self._player.volume))
         self._settings.setValue(KEY_MUTED, self._player.muted)
         self._settings.setValue(KEY_RESIZE_TO_VIDEO, self._resize_to_video_action.isChecked())

@@ -16,13 +16,22 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import mpv
-from PySide6.QtCore import Qt, Signal, Slot
+from PySide6.QtCore import Qt, QTimer, Signal, Slot
 
-from tarkka.core.picture import ADJUSTMENT_NEUTRAL, Adjustment, ScalingMode, clamp_adjustment
+from tarkka.backends.screenshot import ScreenshotWriter
+from tarkka.core.picture import (
+    ADJUSTMENT_NEUTRAL,
+    Adjustment,
+    ScalingMode,
+    ScreenshotKind,
+    clamp_adjustment,
+)
 from tarkka.core.player import Player, SubtitleTrackInfo
+from tarkka.core.speed import NORMAL_SPEED, clamp_speed
 from tarkka.core.view import FIT, VideoView
 
 if TYPE_CHECKING:
+    from PySide6.QtGui import QImage
     from PySide6.QtWidgets import QWidget
 
     from tarkka.backends.mpv.video_widget import MpvVideoWidget
@@ -77,8 +86,19 @@ OBSERVED_PROPERTIES = (
     "track-list",
     "sid",
     "video-out-params",
+    "speed",
+    "ab-loop-a",
+    "ab-loop-b",
     *(kind.value for kind in Adjustment),
 )
+
+#: How long closing waits for screenshots still being written.
+SCREENSHOT_WRITE_TIMEOUT_MS = 10_000
+#: How long a file waits for the video widget's render context before it is
+#: opened anyway (without video output), e.g. when the widget is never shown.
+RENDER_CONTEXT_WAIT_MS = 3000
+#: A forward frame step not reported finished by then no longer blocks the next.
+FRAME_STEP_TIMEOUT_MS = 1000
 
 
 def subtitle_tracks_from_track_list(track_list: Any) -> list[SubtitleTrackInfo]:
@@ -107,6 +127,13 @@ def subtitle_tracks_from_track_list(track_list: Any) -> list[SubtitleTrackInfo]:
             )
         )
     return tracks
+
+
+def loop_point_from_property(value: Any) -> float | None:
+    """An ``ab-loop-a``/``ab-loop-b`` value in seconds; mpv reports ``"no"`` when unset."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value)
 
 
 def display_size_from_video_params(params: Any) -> tuple[int, int] | None:
@@ -139,7 +166,8 @@ class MpvPlayer(Player):
     chroma is scaled bilinearly (docs/decisions/0010).
 
     Zoom and pan map to ``video-unscaled``, ``video-zoom`` and
-    ``video-pan-x/y`` (docs/decisions/0011).
+    ``video-pan-x/y`` (docs/decisions/0011). Screenshots are drawn through
+    the render API by the video widget (docs/decisions/0014).
     """
 
     #: Internal: (name, value) forwarded from mpv's threads to the GUI thread.
@@ -182,6 +210,9 @@ class MpvPlayer(Player):
 
         self._has_media = False
         self._current_path: Path | None = None
+        self._uses_render_api = video_output == "libmpv"
+        #: A file waiting for the video widget's render context (see load()).
+        self._pending_load: Path | None = None
         self._duration = 0.0
         self._position = 0.0
         self._start_time = 0.0
@@ -191,7 +222,12 @@ class MpvPlayer(Player):
         self._video_view = FIT
         self._scaling_mode = ScalingMode.SMOOTH
         self._adjustments = dict.fromkeys(Adjustment, ADJUSTMENT_NEUTRAL)
+        self._speed = NORMAL_SPEED
+        self._ab_loop: tuple[float | None, float | None] = (None, None)
         self._paused = False
+        #: Position when a forward frame step was sent; None when no step is under
+        #: way. Further steps are dropped until the position moves on.
+        self._step_from: float | None = None
         self._eof = False
         self._volume = MAX_VOLUME
         self._muted = False
@@ -207,6 +243,9 @@ class MpvPlayer(Player):
             "track-list": self._on_track_list,
             "sid": self._on_sid,
             "video-out-params": self._on_video_out_params,
+            "speed": self._on_speed,
+            "ab-loop-a": lambda value: self._on_ab_loop_point(0, value),
+            "ab-loop-b": lambda value: self._on_ab_loop_point(1, value),
             EVENT_FILE_LOADED: self._on_file_loaded,
             EVENT_LOAD_ERROR: self._on_load_error,
             EVENT_PLAYBACK_RESTART: self._on_playback_restart,
@@ -216,6 +255,16 @@ class MpvPlayer(Player):
         self._backend_event.connect(
             self._dispatch_backend_event, Qt.ConnectionType.QueuedConnection
         )
+        self._screenshot_writer = ScreenshotWriter(self)
+        self._screenshot_writer.saved.connect(self.screenshot_saved)
+        self._screenshot_writer.failed.connect(self.screenshot_failed)
+        self._render_context_timer = QTimer(self)
+        self._render_context_timer.setSingleShot(True)
+        self._render_context_timer.timeout.connect(self._on_render_context_timeout)
+        self._step_timer = QTimer(self)
+        self._step_timer.setSingleShot(True)
+        self._step_timer.setInterval(FRAME_STEP_TIMEOUT_MS)
+        self._step_timer.timeout.connect(self._end_frame_step)
 
         self._mpv = mpv.MPV(log_handler=self._on_log, loglevel="warn", **options)
         # ScalingMode.SMOOTH restores mpv's own default upscaler.
@@ -235,6 +284,21 @@ class MpvPlayer(Player):
         self._subtitle_tracks = []
         # Nor its size: the new size is then reported even when it is the same.
         self._on_video_out_params(None)
+        # mpv keeps the loop points (they are options) across files.
+        self.set_ab_loop(None, None)
+        self._end_frame_step()
+        widget = self._video_widget
+        if self._uses_render_api and widget is not None and not widget.has_render_context:
+            # Without a render context mpv opens the file without video output
+            # (a file without audio then fails). The widget creates it when it
+            # is first shown, and again when Qt recreates its OpenGL context
+            # during the first show; a file opened right away waits for that.
+            log.debug("Waiting for the render context before opening %s", path)
+            self._pending_load = path
+            self._render_context_timer.start(RENDER_CONTEXT_WAIT_MS)
+            return
+        self._pending_load = None
+        self._render_context_timer.stop()
         self._command("loadfile", str(path), "replace")
 
     def add_subtitle_file(self, path: Path) -> None:
@@ -271,6 +335,9 @@ class MpvPlayer(Player):
 
     def set_video_view(self, view: VideoView) -> None:
         self._video_view = view
+        self._apply_video_view(view)
+
+    def _apply_video_view(self, view: VideoView) -> None:
         # mpv only draws when the video widget asks it to, in the GUI thread,
         # so no frame is drawn with some of these set and others not.
         if view.scale is None:
@@ -302,6 +369,37 @@ class MpvPlayer(Player):
 
     def set_adjustment(self, kind: Adjustment, value: float) -> None:
         self._set_property(kind.value, clamp_adjustment(value))
+
+    def save_screenshot(self, path: Path, kind: ScreenshotKind) -> None:
+        image, reason = self._draw_screenshot(kind)
+        if image is None:
+            log.warning("Screenshot %s failed: %s", path, reason)
+            self.screenshot_failed.emit(str(path), reason)
+            return
+        self._screenshot_writer.write(image, path)
+
+    def _draw_screenshot(self, kind: ScreenshotKind) -> tuple[QImage | None, str]:
+        widget = self._video_widget
+        if widget is None or not self._has_media or self._video_size is None:
+            return None, "there is no video picture"
+        if kind is ScreenshotKind.VIEW:
+            image = widget.grab_view()
+        else:
+            # A fitted view drawn into a target of the video's own size shows
+            # every video pixel once. The settings change only for this one
+            # offscreen drawing: the widget is not repainted in between.
+            view = self._video_view
+            subtitles_visible = bool(self._get_property("sub_visibility", True))
+            self._apply_video_view(FIT)
+            self._set_property("sub_visibility", False)
+            try:
+                image = widget.render_offscreen(*self._video_size)
+            finally:
+                self._apply_video_view(view)
+                self._set_property("sub_visibility", subtitles_visible)
+        if image is None or image.isNull():
+            return None, "the picture could not be read from the graphics card"
+        return image, ""
 
     # -- Player interface: subtitles ---------------------------------------
 
@@ -345,6 +443,46 @@ class MpvPlayer(Player):
             return
         self._command("seek", seconds, "relative", "exact")
 
+    def step_frame(self, forward: bool = True) -> None:
+        if not self._has_media:
+            return
+        if not forward:
+            # An exact seek from the previous keyframe; mpv merges queued
+            # seeks, so a held key goes back as fast as decoding allows.
+            self._command("frame-back-step")
+            return
+        # mpv counts frame-step commands and plays until it has shown that
+        # many frames. A held key repeats faster than most videos' frame rate,
+        # so the count would grow and playback would go on for seconds after
+        # the key is released. Steps are therefore sent one at a time: presses
+        # while a step is under way are dropped.
+        # The step has ended when the position moves to the next frame (mpv
+        # merges the quick unpause and pause, so the pause state is no signal).
+        if self._step_from is not None:
+            return
+        self._step_from = self._position
+        self._step_timer.start()
+        self._command("frame-step")
+
+    def _end_frame_step(self) -> None:
+        self._step_from = None
+        self._step_timer.stop()
+
+    @property
+    def speed(self) -> float:
+        return self._speed
+
+    def set_speed(self, speed: float) -> None:
+        self._set_property("speed", clamp_speed(speed))
+
+    @property
+    def ab_loop(self) -> tuple[float | None, float | None]:
+        return self._ab_loop
+
+    def set_ab_loop(self, start: float | None, end: float | None) -> None:
+        self._set_property("ab_loop_a", "no" if start is None else max(0.0, float(start)))
+        self._set_property("ab_loop_b", "no" if end is None else max(0.0, float(end)))
+
     # -- Player interface: audio -------------------------------------------
 
     @property
@@ -369,6 +507,10 @@ class MpvPlayer(Player):
         from tarkka.backends.mpv.video_widget import MpvVideoWidget
 
         self._video_widget = MpvVideoWidget(self._mpv, parent)
+        # Queued: open the file after initializeGL has returned.
+        self._video_widget.render_context_ready.connect(
+            self._open_pending_file, Qt.ConnectionType.QueuedConnection
+        )
         return self._video_widget
 
     def shutdown(self) -> None:
@@ -378,6 +520,11 @@ class MpvPlayer(Player):
         # a moment, and audio still playing then runs dry ("Audio device
         # underrun detected"). Setting the property returns once mpv applied it.
         self._set_property("pause", True)
+        self._render_context_timer.stop()
+        self._pending_load = None
+        self._end_frame_step()
+        if not self._screenshot_writer.wait(SCREENSHOT_WRITE_TIMEOUT_MS):
+            log.warning("Closing before all screenshots were written")
         self._shut_down = True
         # The render context must be freed before the core is terminated.
         if self._video_widget is not None:
@@ -417,6 +564,29 @@ class MpvPlayer(Player):
             return default
         return default if value is None else value
 
+    @Slot()
+    def _open_pending_file(self) -> None:
+        widget = self._video_widget
+        if widget is not None and not widget.has_render_context:
+            # A late notice: the context it announced has been released since
+            # (Qt recreated the OpenGL context). Wait for the next one.
+            return
+        self._load_pending_file()
+
+    def _on_render_context_timeout(self) -> None:
+        if self._pending_load is not None:
+            log.warning(
+                "The video widget has no render context yet; opening %s without video output",
+                self._pending_load,
+            )
+            self._load_pending_file()
+
+    def _load_pending_file(self) -> None:
+        path, self._pending_load = self._pending_load, None
+        self._render_context_timer.stop()
+        if path is not None and not self._shut_down:
+            self._command("loadfile", str(path), "replace")
+
     # Runs on mpv's event thread: forward only, touch no state.
 
     def _forward_property(self, name: str, value: Any) -> None:
@@ -447,6 +617,8 @@ class MpvPlayer(Player):
         if value is None:
             return
         self._position = float(value)
+        if self._step_from is not None and self._position != self._step_from:
+            self._end_frame_step()
         self.position_changed.emit(self._position)
 
     def _on_duration(self, value: float | None) -> None:
@@ -493,6 +665,22 @@ class MpvPlayer(Player):
         if size != self._video_size:
             self._video_size = size
             self.video_size_changed.emit(size)
+
+    def _on_speed(self, value: Any) -> None:
+        if value is None:
+            return
+        speed = float(value)
+        if speed != self._speed:
+            self._speed = speed
+            self.speed_changed.emit(speed)
+
+    def _on_ab_loop_point(self, index: int, value: Any) -> None:
+        points = list(self._ab_loop)
+        points[index] = loop_point_from_property(value)
+        loop = (points[0], points[1])
+        if loop != self._ab_loop:
+            self._ab_loop = loop
+            self.ab_loop_changed.emit(*loop)
 
     def _on_playback_restart(self, _value: None) -> None:
         # mpv does not report video-out-params again when a newly opened file

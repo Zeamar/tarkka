@@ -7,10 +7,11 @@ interface is exercised by real features from the start.
 
 A feature gets a :class:`FeatureContext` when it is activated. Through it the
 feature controls playback, reads subtitles, stores settings, adds menu
-actions with keyboard shortcuts, adds panels (dock widgets), marks times on
-the seek bar, and works on the video area (mouse input, overlays, cursor;
-see :class:`VideoSurface`). A feature should not reach into the main window
-or other features by any other route.
+actions with keyboard shortcuts, adds panels (dock widgets), marks times and
+ranges on the seek bar, shows short messages on the video, and works on the
+video area (mouse input, overlays, cursor; see :class:`VideoSurface`). A
+feature should not reach into the main window or other features by any other
+route.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from PySide6.QtCore import QObject, QSettings, QSize, Qt
 
 if TYPE_CHECKING:
-    from PySide6.QtGui import QAction
+    from PySide6.QtGui import QAction, QColor
     from PySide6.QtWidgets import QDockWidget, QWidget
 
     from tarkka.core.player import Player
@@ -168,17 +169,52 @@ class FeatureContext(ABC):
         area: PanelArea = PanelArea.RIGHT,
         *,
         shortcut: str = "",
+        tabbed: bool = False,
     ) -> QDockWidget:
         """Add a dockable panel. Its layout is remembered; fullscreen hides it.
 
         A "show/hide" entry is added to the View menu, with ``shortcut`` if given.
+        With ``tabbed`` the panel starts as a tab behind the first panel already
+        docked in ``area`` (if any) instead of taking space of its own.
         """
 
     @abstractmethod
-    def set_seekbar_markers(self, times: Iterable[float], *, group: str = "") -> None:
+    def set_seekbar_markers(
+        self,
+        times: Iterable[float],
+        *,
+        group: str = "",
+        color: QColor | None = None,
+        labels: Sequence[str] | None = None,
+    ) -> None:
         """Mark these times (seconds) on the seek bar, replacing this feature's earlier marks.
 
         A feature can keep several independent sets of marks with ``group``.
+        ``color`` replaces the default orange. ``labels``, one per time, are
+        shown under the time when the mouse is over a mark (bookmark notes,
+        for example).
+        """
+
+    @abstractmethod
+    def set_seekbar_range(
+        self,
+        start: float | None,
+        end: float | None,
+        *,
+        group: str = "",
+        color: QColor | None = None,
+    ) -> None:
+        """Shade the seek bar from ``start`` to ``end`` (seconds); None clears it.
+
+        Each ``group`` has one range, replacing its earlier one.
+        """
+
+    @abstractmethod
+    def show_message(self, text: str, *, timeout_ms: int = 2000) -> None:
+        """Show a short message on top of the video for a moment.
+
+        Messages from all features share one place; a new one replaces the
+        previous one. Also visible in fullscreen.
         """
 
 

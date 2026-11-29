@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -258,3 +259,100 @@ def test_reopening_reports_the_video_size_again(qtbot, player: MpvPlayer, video_
     ) as blocker:
         player.load(video_clip)
     assert blocker.args == [(320, 240)]
+
+
+# -- phase 4: frame step, speed, A–B loop -------------------------------------
+
+FRAME = 1 / 25  # the test clips run at 25 frames per second
+
+
+def test_frame_steps(qtbot, player: MpvPlayer, video_clip: Path) -> None:
+    load(qtbot, player, video_clip)
+    player.pause()
+    player.seek(1.0)
+    qtbot.waitUntil(lambda: abs(player.position - 1.0) < 0.005, timeout=TIMEOUT_MS)
+    player.step_frame()
+    qtbot.waitUntil(lambda: abs(player.position - (1.0 + FRAME)) < 0.005, timeout=TIMEOUT_MS)
+    player.step_frame(forward=False)
+    qtbot.waitUntil(lambda: abs(player.position - 1.0) < 0.005, timeout=TIMEOUT_MS)
+    player.step_frame(forward=False)
+    qtbot.waitUntil(lambda: abs(player.position - (1.0 - FRAME)) < 0.005, timeout=TIMEOUT_MS)
+    assert player.paused
+
+
+def test_frame_step_pauses_playback(qtbot, player: MpvPlayer, video_clip: Path) -> None:
+    load(qtbot, player, video_clip)
+    player.play()
+    qtbot.waitUntil(lambda: not player.paused, timeout=TIMEOUT_MS)
+    player.step_frame()
+    qtbot.waitUntil(lambda: player.paused, timeout=TIMEOUT_MS)
+
+
+def test_speed(qtbot, player: MpvPlayer) -> None:
+    assert player.speed == 1.0
+    with qtbot.waitSignal(player.speed_changed, timeout=TIMEOUT_MS) as blocker:
+        player.set_speed(0.25)
+    assert blocker.args == [0.25]
+    assert player.speed == 0.25
+    player.set_speed(0)  # clamped
+    qtbot.waitUntil(lambda: player.speed == 0.01, timeout=TIMEOUT_MS)
+
+
+def test_loop_point_conversion() -> None:
+    from tarkka.backends.mpv.player import loop_point_from_property
+
+    assert loop_point_from_property("no") is None
+    assert loop_point_from_property(None) is None
+    assert loop_point_from_property(False) is None
+    assert loop_point_from_property(1.5) == 1.5
+    assert loop_point_from_property(2) == 2.0
+
+
+def test_ab_loop_repeats_and_is_cleared_on_load(qtbot, player: MpvPlayer, video_clip: Path) -> None:
+    load(qtbot, player, video_clip)
+    with qtbot.waitSignal(player.ab_loop_changed, timeout=TIMEOUT_MS):
+        player.set_ab_loop(0.5, 1.0)
+    qtbot.waitUntil(lambda: player.ab_loop == (0.5, 1.0), timeout=TIMEOUT_MS)
+    player.seek(0.6)
+    player.play()
+    positions: list[float] = []
+    player.position_changed.connect(positions.append)
+    # Back from the end to the start: the position drops while playing on.
+    qtbot.waitUntil(
+        lambda: any(a > 0.9 and b < 0.7 for a, b in pairwise(positions)),
+        timeout=TIMEOUT_MS,
+    )
+    assert max(positions) < 1.1
+    player.pause()
+    load(qtbot, player, video_clip)
+    qtbot.waitUntil(lambda: player.ab_loop == (None, None), timeout=TIMEOUT_MS)
+
+
+def test_inspection_calls_without_media_are_ignored(player: MpvPlayer) -> None:
+    player.step_frame()
+    player.step_frame(forward=False)
+
+
+def test_held_frame_step_key_builds_no_backlog(qtbot, player: MpvPlayer, video_clip: Path) -> None:
+    """Key repeat faster than the frame rate must not leave mpv playing after release."""
+    import time
+
+    load(qtbot, player, video_clip)
+    player.pause()
+    player.seek(1.0)  # on a frame (25 per second)
+    qtbot.waitUntil(lambda: abs(player.position - 1.0) < 0.005, timeout=TIMEOUT_MS)
+    for _ in range(30):  # a burst of repeats while the first step is under way
+        player.step_frame()
+    released = time.monotonic()
+    qtbot.waitUntil(lambda: player.paused and player.position > 1.02, timeout=TIMEOUT_MS)
+    qtbot.wait(300)  # a backlog of 29 steps would play on for over a second
+    assert player.paused
+    assert time.monotonic() - released < 1.0
+    assert abs(player.position - (1.0 + FRAME)) < 0.005  # exactly one frame
+
+    # Once a step has finished, the next one goes through.
+    player.step_frame()
+    qtbot.waitUntil(
+        lambda: abs(player.position - (1.0 + 2 * FRAME)) < 0.005 and player.paused,
+        timeout=TIMEOUT_MS,
+    )

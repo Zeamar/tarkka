@@ -20,6 +20,9 @@ be appended as a dated follow-up section.
 | [0011](0011-zoom-and-pan-through-the-player.md) | Zoom and pan through the Player interface | accepted |
 | [0012](0012-video-surface-for-features.md) | Video surface in the feature context | accepted |
 | [0013](0013-picture-feature-defaults.md) | Picture feature: controls and defaults | accepted |
+| [0014](0014-screenshots-through-the-render-api.md) | Screenshots drawn through the render API | accepted |
+| [0015](0015-inspection-tool-defaults.md) | Inspection tools: controls and defaults | accepted |
+| [0016](0016-bookmarks-next-to-the-video.md) | Bookmarks stored next to the video | accepted |
 
 Template for a new record:
 

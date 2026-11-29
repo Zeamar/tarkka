@@ -1,31 +1,35 @@
 # Architecture
 
 This document describes how Tarkka is put together and the rules that keep it
-modular. It covers what exists now (phases 1 to 3) and points out where later
+modular. It covers what exists now (phases 1 to 4) and points out where later
 phases plug in.
 
 ## Overview
 
 ```
 ┌──────────────────────────── ui ─────────────────────────────┐
-│  MainWindow ── ControlBar (play/stop, SeekSlider, volume)    │
-│      │                                                       │
-│      ├── VideoArea (hint, overlays + backend's video widget) │
+│  MainWindow ── ControlBar (play/stop, SeekSlider, speed,     │
+│      │                     volume)                           │
+│      ├── VideoArea (hint, overlays, messages + video widget) │
 │      └── WindowFeatureContext ──► feature panels (docks)     │
 └──────────────┬──────────────────────────────┬────────────────┘
                │ Player interface             │ FeatureContext
                │                ┌─────────────▼──── features ──┐
                │                │  transcript (panel, search)  │
                │                │  picture (zoom, adjustments) │
+               │                │  loop (A–B)   screenshot     │
+               │                │  bookmarks (panel, notes)    │
                │                └─────────────┬────────────────┘
 ┌──────────────▼──────────── core ────────────▼────────────────┐
-│  Player (abstract)   timefmt   media   view   picture         │
+│  Player (abstract)   timefmt   media   view   picture  speed  │
 │  subtitles: model, srt, ffmpeg, cache, SubtitleStore, search  │
+│  bookmarks: files next to the video, BookmarkStore            │
 └──────────────▲───────────────────────────────────────────────┘
                │ implements
 ┌──────────────┴──────────── backends ────────────────────────┐
 │  mpv: MpvPlayer (libmpv via python-mpv)                      │
 │       MpvVideoWidget (QOpenGLWidget + mpv render API)        │
+│  screenshot: ScreenshotWriter (PNG in a worker thread)       │
 └─────────────────────────────────────────────────────────────┘
 ```
 
@@ -33,9 +37,9 @@ Source layout (`src/tarkka/`):
 
 | Package | Responsibility | May import |
 |---------|----------------|------------|
-| `core/` | UI-independent logic: the `Player` interface, time formatting, media file classification, zoom and pan arithmetic (`view`), scaling and adjustment types (`picture`), subtitles (model, FFmpeg extraction, cache, store, search). | Python stdlib, `PySide6.QtCore` only |
-| `backends/` | Implementations of `Player`. Currently only mpv. A backend also provides the widget that shows its video. | `core`, any Qt module, its engine library |
-| `features/` | Feature modules and their interface (`features/api.py`). Built-in: `transcript`, `picture`. | `core`, Qt widgets, `features.api`; not `ui` or `backends` |
+| `core/` | UI-independent logic: the `Player` interface, time formatting, media file classification, zoom and pan arithmetic (`view`), scaling, adjustment and screenshot types (`picture`), speed steps (`speed`), subtitles (model, FFmpeg extraction, cache, store, search), bookmarks (files, store). | Python stdlib, `PySide6.QtCore` only |
+| `backends/` | Implementations of `Player`. Currently only mpv. A backend also provides the widget that shows its video. `backends/screenshot.py` writes screenshots for any backend. | `core`, any Qt module, its engine library |
+| `features/` | Feature modules and their interface (`features/api.py`). Built-in: `transcript`, `picture`, `loop`, `screenshot`, `bookmarks`. | `core`, Qt widgets, `features.api`; not `ui` or `backends` |
 | `ui/` | Windows and controls; hosts the features (`ui/feature_host.py`). Talks to the engine only through `Player`. | `core`, `features`, Qt widgets, `backends` only through `backends.create_player()` |
 | `app.py` | Command line parsing, application setup. | everything |
 
@@ -78,11 +82,22 @@ Flow of a frame:
 
 No OpenGL calls happen outside the GUI thread.
 
+mpv can open video output only while the render context exists. The widget
+creates it in `initializeGL()`, when it is first shown; without
+`AA_ShareOpenGLContexts` Qt even recreates the widget's OpenGL context
+during the first show, so the render context briefly disappears again.
+`MpvPlayer.load()` therefore holds a file back until the widget reports
+`render_context_ready` (and the context still exists), so a file opened
+right after the window is shown still gets video. A widget that is never
+shown would hold the file forever, so after 3 s it is opened anyway,
+without video output.
+
 ### Threading and events
 
 python-mpv runs an event thread. Property changes (`time-pos`, `duration`,
 `pause`, `volume`, `mute`, `eof-reached`, `track-list`, `sid`,
-`video-out-params`, the four image adjustments) and events (`file-loaded`,
+`video-out-params`, `speed`, `ab-loop-a`, `ab-loop-b`, the four image
+adjustments) and events (`file-loaded`,
 `end-file`, `playback-restart`) arrive there. `MpvPlayer` does nothing on that thread except
 forward the raw value through an internal signal with a queued connection.
 In the GUI thread it then updates its state and emits the public `Player`
@@ -134,6 +149,31 @@ default; `cscale` is left alone (bilinear with hardware decoding,
 relative to the fitted picture (`sub-scale-with-window=no`), so they keep
 their size while zoomed.
 
+### Frame stepping, speed and the A–B loop
+
+`Player.step_frame(forward)` shows the next or previous frame and pauses
+(mpv `frame-step` / `frame-back-step`; stepping back is an exact seek from
+the previous keyframe). mpv counts forward steps, so `MpvPlayer` sends one
+only after the previous one has moved the position; presses in between
+(key repeat) are dropped and a held key leaves no backlog. `set_speed()` sets the playback speed
+(`speed_changed` reports it); `tarkka.core.speed` has the steps the UI
+offers. `set_ab_loop(start, end)` loops between two times (mpv
+`ab-loop-a/b`, reported by `ab_loop_changed`); `load()` clears the loop,
+because mpv would keep it for the next file.
+
+### Screenshots
+
+`Player.save_screenshot(path, kind)` writes a PNG of the view as drawn or
+of the whole frame at its display size with the adjustments
+(`ScreenshotKind.VIEW` / `FRAME`). mpv 0.37's own screenshot commands fall
+back to the decoded image with the render API, so the mpv backend draws
+screenshots itself: the view is the widget's framebuffer, the frame an
+offscreen drawing at the video's size with the fitted view and subtitles
+hidden for that one drawing
+([ADR 0014](decisions/0014-screenshots-through-the-render-api.md)).
+`ScreenshotWriter` encodes and writes in a worker thread and reports
+`screenshot_saved` or `screenshot_failed` in the GUI thread.
+
 ## User interface
 
 - `MainWindow` owns the player, the `VideoArea` and the `ControlBar`, the
@@ -144,16 +184,32 @@ their size while zoomed.
   hidden in fullscreen), choose the on-screen track. The transcript panel
   chooses its own track independently.
 - `ControlBar` is engine-agnostic: it emits requests (`seek_requested`,
-  `volume_changed`, …) and is updated through setters. It never calls the
-  player itself.
-- `SeekSlider` jumps to the clicked position and shows the time under the
-  cursor. During dragging it requests fast (keyframe) seeks; on release an
-  exact seek.
+  `volume_changed`, `speed_requested`, …) and is updated through setters.
+  It never calls the player itself. The position shows milliseconds while
+  paused (for frame stepping) and whole seconds while playing; the speed
+  button shows the speed and offers the steps.
+- `SeekSlider` jumps to the clicked position. During dragging it requests
+  fast (keyframe) seeks; on release an exact seek. It takes clicks over the
+  control bar's whole height (the bar has no vertical margin). The time
+  under the cursor, and the labels of marks there, are shown in a
+  `HoverTimeLabel` above the bar: a child widget that ignores the mouse,
+  not a tooltip window, which near the screen's bottom edge covered the
+  cursor and swallowed clicks. Marks have a colour per source; ranges are
+  translucent bands.
+- The Playback menu has the transport commands: seek steps, frame steps
+  (`.`, `,`) and speed (`C`, `X`, `Z`). Opening a file returns to normal
+  speed.
+- `VideoArea.show_message()` shows a short message in the top left corner
+  of the video (speed changes, and features' messages through their
+  context).
 - Controls do not take keyboard focus, so window-level shortcuts such as
   `Space` and the arrow keys always reach the player. The only exception is
   the transcript's search field; clicking the video or a list takes focus
   away from it again, and the window starts with focus on the video.
 - Fullscreen hides all panels and restores them afterwards.
+- Besides the dock layout, the window saves which panels the layout knows
+  (`window/panels`). A panel added as a tab but unknown to a saved layout
+  (one saved before the panel existed) is put back into its tab.
 - View → "Resize window to video when opening" (off by default) sizes the
   window so that a newly opened video shows at 1:1, within the screen's
   available area (`MainWindow.resize_to_video()`).
@@ -177,8 +233,11 @@ class FeatureContext(ABC):
     settings: FeatureSettings      # namespaced under features/<id>/
     parent_widget: QWidget         # for dialogs
     def add_action(self, text, callback, *, menu, shortcuts=(), checkable=False) -> QAction
-    def add_panel(self, panel_id, widget, title, area=PanelArea.RIGHT, *, shortcut="") -> QDockWidget
-    def set_seekbar_markers(self, times, *, group="") -> None
+    def add_panel(self, panel_id, widget, title, area=PanelArea.RIGHT, *,
+                  shortcut="", tabbed=False) -> QDockWidget
+    def set_seekbar_markers(self, times, *, group="", color=None, labels=None) -> None
+    def set_seekbar_range(self, start, end, *, group="", color=None) -> None
+    def show_message(self, text, *, timeout_ms=2000) -> None
     video: VideoSurface            # the video area (below)
 
 class VideoSurface(ABC):          # logical pixels; device_pixel_ratio() to output pixels
@@ -217,6 +276,39 @@ surface ([ADR 0012](decisions/0012-video-surface-for-features.md)):
   so a dragged slider does not jump back.
 - The Picture menu repeats the commands with their shortcuts (`+`/`=`, `-`,
   `0`, `1`). Defaults are in [ADR 0013](decisions/0013-picture-feature-defaults.md).
+
+Phase 4 added three features
+([ADR 0015](decisions/0015-inspection-tool-defaults.md)):
+
+- **loop** (`features/loop/`) adds the A–B loop commands to the Playback
+  menu (`L` cycles: set A, set B, clear), jumps back to A when B is set so
+  the loop starts at once, shows the loop as a green band on the seek bar
+  and reports the points on screen.
+- **screenshot** (`features/screenshot/`) adds "Save screenshot of the
+  view" (`Ctrl+S`) and "…of the whole frame" (`Ctrl+Shift+S`) to the
+  Picture menu, picks the file name (`<video>_HH-MM-SS.mmm.png`, never
+  overwriting) in the chosen folder (default `~/Pictures/Tarkka`) and
+  reports the result.
+- **bookmarks** (`features/bookmarks/`) has the Bookmarks panel (`Ctrl+B`,
+  a tab behind the transcript), the Bookmarks menu (`B`, `Shift+B` with a
+  note, `PgDown`/`PgUp`, Export) and blue seek bar marks labelled with the
+  notes. Jumps are exact. Storage is `tarkka.core.bookmarks` (below).
+
+## Bookmarks
+
+`tarkka.core.bookmarks` keeps a video's bookmarks in `<video
+name>.tarkka.json` next to the video, written atomically, created with the
+first bookmark and removed with the last
+([ADR 0016](decisions/0016-bookmarks-next-to-the-video.md)). The file
+records a content fingerprint (size and a hash of the first and last
+megabyte, without the modification time). `locate()` reads the video's own
+file; failing that, a file in the same folder with the same fingerprint
+whose video is gone (the video was renamed), which it renames; failing
+that, the fallback in `~/.local/share/tarkka/bookmarks/<fingerprint>.json`,
+used when the video's folder cannot be written to. A file that cannot be
+read is never overwritten. `BookmarkStore` runs these file operations in
+one worker thread, in order, and posts results through a queued signal; a
+generation number drops results for a video that is no longer open.
 
 ## Subtitle subsystem
 
@@ -286,6 +378,8 @@ one, and then the name is set before the `QApplication` is created.
 | Settings | `~/.config/tarkka/tarkka.conf` (`QSettings`) |
 | Log and crash files | `~/.local/state/tarkka/tarkka.log`, `crash.log` |
 | Extracted subtitles | `~/.cache/tarkka/subtitles/` (JSON, at most 100 MB) |
+| Bookmarks | `<video name>.tarkka.json` next to the video; `~/.local/share/tarkka/bookmarks/` when its folder is not writable |
+| Screenshots | `~/Pictures/Tarkka/` (changeable in the Picture menu) |
 
 ## Testing
 

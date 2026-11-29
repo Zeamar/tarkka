@@ -83,11 +83,11 @@ Requirement IDs are stable; status is updated as work progresses.
 
 | ID | Requirement | Status |
 |----|-------------|--------|
-| P4.1 | Frame step forward and back. | planned |
-| P4.2 | Playback speed (slow motion and fast). | planned |
-| P4.3 | A–B loop. | planned |
-| P4.4 | Screenshot, including of the zoomed and adjusted region. | planned |
-| P4.5 | Bookmarks / notes with timestamps. | planned |
+| P4.1 | Frame step forward and back. | done (`.` / `,`; the time shows milliseconds while paused, [ADR 0015](decisions/0015-inspection-tool-defaults.md)) |
+| P4.2 | Playback speed (slow motion and fast). | done (0.1× to 4× in steps: `X` / `C`, `Z` normal; speed button on the control bar) |
+| P4.3 | A–B loop. | done (`L`: set A, set B, clear; shown on the seek bar) |
+| P4.4 | Screenshot, including of the zoomed and adjusted region. | done (the view, or the whole frame at full size with adjustments; PNG in `~/Pictures/Tarkka`, [ADR 0014](decisions/0014-screenshots-through-the-render-api.md)) |
+| P4.5 | Bookmarks / notes with timestamps. | done (`B`, `Shift+B`; Bookmarks panel, marks on the seek bar, stored next to the video, [ADR 0016](decisions/0016-bookmarks-next-to-the-video.md)) |
 
 ### Phase 5 – Extensions
 
@@ -107,10 +107,11 @@ later a portable zip for Windows. macOS is possible but needs code signing.
 
 ## Open questions
 
-- Default seek steps and shortcut set for phase 4 (frame step). Zoom keys are
-  settled in [ADR 0013](decisions/0013-picture-feature-defaults.md).
 - Whether the transcript panel should also show two tracks side by side
   (useful for language learning).
 
 Settled: the subtitle cache is limited to 100 MB, least recently used entries
 are removed first ([ADR 0008](decisions/0008-subtitle-text-with-ffmpeg.md)).
+Zoom keys are in [ADR 0013](decisions/0013-picture-feature-defaults.md), the
+keys of the inspection tools in
+[ADR 0015](decisions/0015-inspection-tool-defaults.md).

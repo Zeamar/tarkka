@@ -15,10 +15,19 @@ from tarkka.features.api import (
 
 def builtin_features() -> list[Feature]:
     """New instances of all built-in features, in activation order."""
+    from tarkka.features.bookmarks import BookmarksFeature
+    from tarkka.features.loop import LoopFeature
     from tarkka.features.picture import PictureFeature
+    from tarkka.features.screenshot import ScreenshotFeature
     from tarkka.features.transcript import TranscriptFeature
 
-    return [TranscriptFeature(), PictureFeature()]
+    return [
+        TranscriptFeature(),
+        PictureFeature(),
+        LoopFeature(),
+        ScreenshotFeature(),
+        BookmarksFeature(),
+    ]
 
 
 __all__ = [

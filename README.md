@@ -11,8 +11,8 @@ Tarkka is meant as a working tool rather than for evening movie watching:
   brightness, contrast and gamma live, with the controls always visible.
 
 > **Status:** early development. Phases 1 (basic player), 2 (subtitles as a
-> searchable transcript) and 3 (zoom and image adjustments) work; inspection
-> tools such as frame stepping are next. See the
+> searchable transcript), 3 (zoom and image adjustments) and 4 (inspection
+> tools: frame step, speed, A–B loop, screenshots, bookmarks) work. See the
 > [requirements](docs/requirements.md) for the roadmap.
 
 ## Features
@@ -50,10 +50,20 @@ Working now:
 - **Picture panel**: brightness, contrast, gamma and saturation, always
   visible next to the video, working live during playback.
 - Optional: resize the window to the video when opening a file (View menu).
+- **Frame stepping** forward and back; while paused the time shows
+  milliseconds.
+- **Playback speed** from 0.1× (slow motion) to 4×, with a speed button on
+  the control bar.
+- **A–B loop** to watch a moment over and over, shown on the seek bar.
+- **Screenshots** of the view exactly as shown (zoomed and adjusted), or of
+  the whole frame at full size, as PNG files in `~/Pictures/Tarkka`.
+- **Bookmarks with notes**: mark moments, jump between them, see them on the
+  seek bar (hover for the note) and in the Bookmarks panel, export them as
+  text. They are saved in a small file next to the video, so they travel
+  with it.
 
 Planned (see [docs/requirements.md](docs/requirements.md)):
 
-- Frame stepping, speed control, A–B loop, screenshots, bookmarks
 - Speech recognition for videos without subtitles, OCR for image subtitles
 
 ## Requirements
@@ -97,6 +107,10 @@ or `.venv/bin/python -m tarkka`. Options:
 | `←` / `→` | Back / forward 5 s |
 | `Shift+←` / `Shift+→` | Back / forward 1 s |
 | `Ctrl+←` / `Ctrl+→` | Back / forward 30 s |
+| `,` / `.` | Previous / next frame (pauses) |
+| `X` / `C` | Slower / faster |
+| `Z`, `Backspace` | Normal speed |
+| `L` | A–B loop: set start, set end, clear |
 | `↑` / `↓` | Volume up / down |
 | `M` | Mute |
 | `F`, `F11`, double-click | Fullscreen |
@@ -108,6 +122,12 @@ or `.venv/bin/python -m tarkka`. Options:
 | `0` | Fit the whole frame (reset zoom) |
 | `1` | Actual size, 1:1 |
 | `P` | Show / hide the Picture panel |
+| `Ctrl+S` | Screenshot of the view (as shown) |
+| `Ctrl+Shift+S` | Screenshot of the whole frame (full size) |
+| `B` | Bookmark the current frame |
+| `Shift+B` | Bookmark with a note |
+| `PgDn` / `PgUp` | Next / previous bookmark |
+| `Ctrl+B` | Show / hide the Bookmarks panel |
 | `Ctrl+O` | Open file |
 | `Ctrl+Q` | Quit |
 
@@ -117,12 +137,21 @@ to the player.
 
 Mouse on the video: the wheel zooms towards the cursor, dragging with the
 left button pans while zoomed, the middle button fits the whole frame again,
-and a double-click toggles fullscreen.
+and a double-click toggles fullscreen. Over the seek bar, the time under the
+cursor is shown above it, with the note of a bookmark when the cursor is on
+one.
 
 ## Troubleshooting
 
 - **Subtitle cache.** Text extracted from videos is kept in
   `~/.cache/tarkka/subtitles/` (at most 100 MB). It is safe to delete.
+- **Bookmark files.** A video's bookmarks are in `<video name>.tarkka.json`
+  next to the video; keep it with the video when moving or backing it up.
+  If the video's folder cannot be written to, they are in
+  `~/.local/share/tarkka/bookmarks/` instead (the Bookmarks panel shows
+  where).
+- **Screenshots** are saved in `~/Pictures/Tarkka/` unless another folder is
+  chosen in the Picture menu.
 - **Log files.** Everything printed to the terminal is also written to
   `~/.local/state/tarkka/tarkka.log` (the three previous logs are kept as
   `tarkka.log.1` … `.3`). Use `--debug` for more detail.

@@ -93,4 +93,16 @@ as if it were public already; Git history is permanent.
   plugin interface (ADR 0007).
 - `tarkka.core.subtitles` does not re-export `search`; import from
   `tarkka.core.subtitles.search`, otherwise the function shadows the module.
+- mpv 0.37's `screenshot*` commands fall back to the decoded image with the
+  render API (no zoom, no adjustments). Screenshots are drawn by
+  `MpvVideoWidget` (`grab_view`, `render_offscreen`; ADR 0014).
+- mpv needs the render context when it opens video output; without one it
+  logs "No render context set" and a file without audio fails to open.
+  `MpvVideoWidget` creates it when first shown, and without
+  `AA_ShareOpenGLContexts` (the tests do not set it) Qt recreates the
+  widget's OpenGL context during the first show. `MpvPlayer.load()`
+  therefore waits for `render_context_ready`; keep that when changing the
+  widget or the load path.
+- Do not use `QToolTip` over the control bar: near the screen's bottom edge
+  it covers the cursor and swallows clicks (see `HoverTimeLabel`).
 - Logs: `~/.local/state/tarkka/tarkka.log` and `crash.log`.

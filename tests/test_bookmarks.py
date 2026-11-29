@@ -1,0 +1,297 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Bookmark files next to the video, finding them again, and the bookmark store."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+from tarkka.core.bookmarks import (
+    HASHED_BYTES,
+    Bookmark,
+    BookmarkStore,
+    Located,
+    bookmarks_from_json,
+    bookmarks_to_json,
+    content_fingerprint,
+    export_text,
+    locate,
+    read_bookmark_file,
+    save_bookmarks,
+    sidecar_path,
+)
+
+TIMEOUT_MS = 5000
+
+
+def make_video(folder: Path, name: str = "holiday.mkv", content: bytes = b"video") -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / name
+    path.write_bytes(content * 1000)
+    return path
+
+
+def write_sidecar(video: Path, marks: list[Bookmark], name: str | None = None) -> Path:
+    data = bookmarks_to_json(video, content_fingerprint(video), marks)
+    if name is not None:
+        data["video"]["name"] = name
+    path = sidecar_path(video.with_name(name) if name else video)
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+needs_permissions = pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0, reason="root ignores file permissions"
+)
+
+
+# -- files ----------------------------------------------------------------------
+
+
+def test_sidecar_path() -> None:
+    assert sidecar_path(Path("/v/holiday.mkv")) == Path("/v/holiday.mkv.tarkka.json")
+
+
+def test_fingerprint_follows_content_not_name_or_time(tmp_path: Path) -> None:
+    video = make_video(tmp_path)
+    first = content_fingerprint(video)
+    os.utime(video, (0, 0))
+    moved = video.rename(tmp_path / "renamed.mkv")
+    assert content_fingerprint(moved) == first
+    other = make_video(tmp_path, "other.mkv", b"other")
+    assert content_fingerprint(other) != first
+
+
+def test_fingerprint_of_a_large_file_reads_both_ends(tmp_path: Path) -> None:
+    big = tmp_path / "big.mkv"
+    big.write_bytes(b"a" * (3 * HASHED_BYTES))
+    before = content_fingerprint(big)
+    with big.open("r+b") as file:
+        file.seek(-10, os.SEEK_END)
+        file.write(b"b" * 10)
+    assert content_fingerprint(big) != before
+
+
+def test_json_round_trip() -> None:
+    marks = [Bookmark(5.5, "second\nmore", "2026-11-29T10:00:00+02:00"), Bookmark(1.25, "first")]
+    data = bookmarks_to_json(Path("/v/holiday.mkv"), "abc", marks)
+    assert [entry["time"] for entry in data["bookmarks"]] == [1.25, 5.5]
+    parsed = bookmarks_from_json(json.loads(json.dumps(data)))
+    assert parsed.video_name == "holiday.mkv"
+    assert parsed.fingerprint == "abc"
+    assert parsed.bookmarks == sorted(marks, key=lambda mark: mark.time)
+    assert parsed.bookmarks[1].title == "second"
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        [],
+        {"format": "something else"},
+        {"format": "tarkka-bookmarks", "version": 99, "bookmarks": []},
+        {"format": "tarkka-bookmarks", "version": 1, "bookmarks": [{"note": "no time"}]},
+    ],
+)
+def test_invalid_json_is_refused(data: object) -> None:
+    with pytest.raises(ValueError):
+        bookmarks_from_json(data)
+
+
+def test_damaged_file_is_reported(tmp_path: Path) -> None:
+    path = tmp_path / "x.tarkka.json"
+    path.write_text("{not json", encoding="utf-8")
+    with pytest.raises(ValueError, match="damaged"):
+        read_bookmark_file(path)
+
+
+def test_locate_new_video(tmp_path: Path) -> None:
+    video = make_video(tmp_path)
+    located = locate(video, tmp_path / "data")
+    assert located.bookmarks == []
+    assert located.target == sidecar_path(video)
+    assert located.writable and not located.central
+
+
+def test_locate_reads_the_sidecar(tmp_path: Path) -> None:
+    video = make_video(tmp_path)
+    write_sidecar(video, [Bookmark(3.0, "car")])
+    located = locate(video, tmp_path / "data")
+    assert located.bookmarks == [Bookmark(3.0, "car")]
+    assert located.target == sidecar_path(video)
+
+
+def test_locate_finds_and_renames_after_the_video_was_renamed(tmp_path: Path) -> None:
+    video = make_video(tmp_path)
+    old_sidecar = write_sidecar(video, [Bookmark(3.0, "car")])
+    renamed = video.rename(tmp_path / "trip.mkv")
+    located = locate(renamed, tmp_path / "data")
+    assert located.bookmarks == [Bookmark(3.0, "car")]
+    assert located.target == sidecar_path(renamed)
+    assert sidecar_path(renamed).exists() and not old_sidecar.exists()
+    assert "holiday.mkv" in located.note
+
+
+def test_identical_copy_does_not_take_the_bookmarks(tmp_path: Path) -> None:
+    video = make_video(tmp_path)
+    write_sidecar(video, [Bookmark(3.0, "car")])
+    copy = make_video(tmp_path, "copy.mkv")  # same content, the original still exists
+    located = locate(copy, tmp_path / "data")
+    assert located.bookmarks == []
+    assert sidecar_path(video).exists()
+
+
+def test_damaged_sidecar_is_never_overwritten(tmp_path: Path) -> None:
+    video = make_video(tmp_path)
+    sidecar_path(video).write_text("{oops", encoding="utf-8")
+    located = locate(video, tmp_path / "data")
+    assert not located.writable
+    assert "Cannot read" in located.note
+
+
+def test_save_and_remove(tmp_path: Path) -> None:
+    video = make_video(tmp_path)
+    located = locate(video, tmp_path / "data")
+    saved = save_bookmarks(located, video, [Bookmark(1.0, "a")], tmp_path / "data")
+    assert saved.path == sidecar_path(video) and not saved.central
+    assert read_bookmark_file(sidecar_path(video)).bookmarks == [Bookmark(1.0, "a")]
+    assert [p.name for p in tmp_path.iterdir() if p.name.endswith(".tmp")] == []
+    saved = save_bookmarks(located, video, [], tmp_path / "data")
+    assert saved.path is None
+    assert not sidecar_path(video).exists()
+
+
+@needs_permissions
+def test_read_only_folder_saves_to_the_data_folder(tmp_path: Path) -> None:
+    folder = tmp_path / "videos"
+    video = make_video(folder)
+    data = tmp_path / "data"
+    located = locate(video, data)
+    folder.chmod(0o555)
+    try:
+        saved = save_bookmarks(located, video, [Bookmark(1.0, "a")], data)
+        assert saved.central
+        assert saved.path == data / f"{located.fingerprint}.json"
+        # Next time the bookmarks are found there.
+        again = locate(video, data)
+        assert again.bookmarks == [Bookmark(1.0, "a")] and again.central
+    finally:
+        folder.chmod(0o755)
+
+
+def test_export_text() -> None:
+    marks = [Bookmark(83.456, "Car enters\nfrom the left"), Bookmark(1.0)]
+    assert export_text("holiday.mkv", marks, show_hours=False) == (
+        "Bookmarks: holiday.mkv\n\n00:01.000\n01:23.456  Car enters\n           from the left\n"
+    )
+
+
+# -- the store --------------------------------------------------------------------
+
+
+@pytest.fixture
+def store(qtbot, tmp_path: Path):
+    instance = BookmarkStore(tmp_path / "data")
+    yield instance
+    instance.shutdown()
+
+
+def open_video(qtbot, store: BookmarkStore, video: Path) -> None:
+    store.open(video)
+    qtbot.waitUntil(lambda: store.loaded, timeout=TIMEOUT_MS)
+
+
+def test_store_adds_edits_and_removes(qtbot, store: BookmarkStore, tmp_path: Path) -> None:
+    video = make_video(tmp_path)
+    open_video(qtbot, store, video)
+    assert store.bookmarks == []
+    later = store.add(20.0, "later")
+    first = store.add(5.0)
+    assert first is not None and later is not None
+    assert store.add(5.004) is None  # the same frame
+    assert [mark.time for mark in store.bookmarks] == [5.0, 20.0]
+    assert first.created  # time stamp for the record
+    store.set_note(first, "car enters")
+    sidecar = sidecar_path(video)
+
+    def saved_notes() -> list[str]:
+        if not sidecar.exists():
+            return []
+        return [mark.note for mark in read_bookmark_file(sidecar).bookmarks]
+
+    qtbot.waitUntil(lambda: saved_notes() == ["car enters", "later"], timeout=TIMEOUT_MS)
+    assert store.status == "Saved next to the video in holiday.mkv.tarkka.json"
+    for mark in store.bookmarks:
+        store.remove(mark)
+    qtbot.waitUntil(lambda: not sidecar.exists(), timeout=TIMEOUT_MS)
+
+
+def test_store_navigation(qtbot, store: BookmarkStore, tmp_path: Path) -> None:
+    open_video(qtbot, store, make_video(tmp_path))
+    for time in (10.0, 20.0, 30.0):
+        store.add(time)
+    assert store.next_after(10.0).time == 20.0
+    assert store.next_after(10.005).time == 20.0  # on the bookmark's frame
+    assert store.next_after(30.0) is None
+    assert store.previous_before(20.0).time == 10.0
+    assert store.previous_before(10.0) is None
+    assert store.find(20.003).time == 20.0
+
+
+def test_bookmarks_added_while_loading_are_merged(
+    qtbot, store: BookmarkStore, tmp_path: Path
+) -> None:
+    video = make_video(tmp_path)
+    write_sidecar(video, [Bookmark(3.0, "old")])
+    store.open(video)
+    store.add(7.0, "new")  # before the file has been read
+    qtbot.waitUntil(lambda: store.loaded, timeout=TIMEOUT_MS)
+    assert [mark.note for mark in store.bookmarks] == ["old", "new"]
+    qtbot.waitUntil(
+        lambda: len(read_bookmark_file(sidecar_path(video)).bookmarks) == 2, timeout=TIMEOUT_MS
+    )
+
+
+def test_store_keeps_a_damaged_file(qtbot, store: BookmarkStore, tmp_path: Path) -> None:
+    video = make_video(tmp_path)
+    sidecar_path(video).write_text("{oops", encoding="utf-8")
+    open_video(qtbot, store, video)
+    assert store.has_problem
+    store.add(1.0, "new")
+    assert "not saved" in store.status
+    qtbot.wait(200)
+    assert sidecar_path(video).read_text(encoding="utf-8") == "{oops"
+
+
+def test_switching_videos_ignores_late_results(qtbot, store: BookmarkStore, tmp_path: Path) -> None:
+    first = make_video(tmp_path, "a.mkv", b"a")
+    second = make_video(tmp_path, "b.mkv", b"b")
+    write_sidecar(first, [Bookmark(1.0, "from a")])
+    store.open(first)
+    store.open(second)
+    qtbot.waitUntil(lambda: store.loaded, timeout=TIMEOUT_MS)
+    qtbot.wait(100)
+    assert store.video == second
+    assert store.bookmarks == []
+
+
+def test_unreadable_video(qtbot, store: BookmarkStore, tmp_path: Path) -> None:
+    store.open(tmp_path / "missing.mkv")
+    qtbot.waitUntil(lambda: store.loaded, timeout=TIMEOUT_MS)
+    assert store.has_problem
+    assert "Cannot read the video" in store.status
+
+
+def test_export_in_the_background(qtbot, store: BookmarkStore, tmp_path: Path) -> None:
+    target = tmp_path / "out" / "notes.txt"
+    with qtbot.waitSignal(store.exported, timeout=TIMEOUT_MS) as blocker:
+        store.export(target, "hello\n")
+    assert blocker.args == [str(target), ""]
+    assert target.read_text(encoding="utf-8") == "hello\n"
+
+
+def test_located_defaults() -> None:
+    located = Located([], "f", Path("/x"))
+    assert located.writable and not located.central and located.note == ""
