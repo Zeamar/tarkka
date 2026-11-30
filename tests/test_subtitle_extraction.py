@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+import os
 import threading
 from collections.abc import Iterator
 from pathlib import Path
@@ -25,6 +27,10 @@ from tests.conftest import CUE_LENGTH, CUE_START, CUE_STEP, ENGLISH_LINES, FINNI
 from tests.fakes import FakePlayer
 
 TIMEOUT_MS = 10000
+
+
+def _windows() -> bool:
+    return os.name == "nt"
 
 
 def test_probe_output_parsing() -> None:
@@ -67,7 +73,13 @@ def tools() -> FfmpegTools:
 
 @pytest.mark.integration
 @pytest.mark.parametrize("single_pass", [True, False])
-def test_extract_embedded_tracks(tools: FfmpegTools, subtitled_clip: Path, single_pass) -> None:
+@pytest.mark.parametrize("threaded_reading", [False, True], ids=["selectors", "threads"])
+def test_extract_embedded_tracks(
+    tools: FfmpegTools, subtitled_clip: Path, single_pass: bool, threaded_reading: bool
+) -> None:
+    if _windows() and (single_pass or not threaded_reading):
+        pytest.skip("Windows: FFmpeg cannot be handed extra pipes, select() cannot read pipes")
+    tools = dataclasses.replace(tools, threaded_reading=threaded_reading)
     probe = tools.probe(subtitled_clip)
     assert [(s.index, s.codec, s.language, s.title) for s in probe.streams] == [
         (2, "subrip", "eng", "English"),
@@ -99,7 +111,13 @@ def test_extraction_keeps_file_timestamps(tools: FfmpegTools, offset_clip: Path)
 
 
 @pytest.mark.integration
-def test_extracting_a_missing_stream_fails(tools: FfmpegTools, subtitled_clip: Path) -> None:
+@pytest.mark.parametrize("threaded_reading", [False, True], ids=["selectors", "threads"])
+def test_extracting_a_missing_stream_fails(
+    tools: FfmpegTools, subtitled_clip: Path, threaded_reading: bool
+) -> None:
+    if not threaded_reading and _windows():
+        pytest.skip("select() cannot read pipes on this platform")
+    tools = dataclasses.replace(tools, threaded_reading=threaded_reading)
     with pytest.raises(ExtractionError):
         tools.extract(subtitled_clip, [StreamInfo(9, "subrip")])
 

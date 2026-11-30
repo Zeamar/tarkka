@@ -6,15 +6,18 @@ from __future__ import annotations
 import argparse
 import locale
 import logging
+import os
 import signal
 import sys
 from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, Qt, QTimer
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
-from tarkka import __version__
+from tarkka import __version__, resources
 from tarkka.backends import create_player
+from tarkka.core import bundle
 from tarkka.core.subtitles.cache import SubtitleCache
 from tarkka.core.subtitles.store import SubtitleStore
 from tarkka.diagnostics import setup_diagnostics
@@ -42,8 +45,35 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "software decoding, which gives the most reliable frames)",
     )
     parser.add_argument("--debug", action="store_true", help="enable debug logging")
+    parser.add_argument(
+        "--system-info",
+        action="store_true",
+        help="show versions, where libmpv and FFmpeg were found and where files are kept, "
+        "then exit",
+    )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return parser.parse_args(argv)
+
+
+#: Options that only print something and exit.
+_PRINTING_OPTIONS = frozenset({"-h", "--help", "--version", "--system-info"})
+
+
+def attach_parent_console(argv: list[str]) -> None:
+    """Let a windowed Windows build print ``--help``, ``--version`` and ``--system-info``.
+
+    Such a program has no terminal of its own (``sys.stdout`` is None). When it
+    was started from one, its output goes there instead.
+    """
+    if os.name != "nt" or sys.stdout is not None or not _PRINTING_OPTIONS & set(argv):
+        return
+    import ctypes
+
+    attach_parent_process = -1
+    if not ctypes.windll.kernel32.AttachConsole(attach_parent_process):  # type: ignore[attr-defined]
+        return
+    console = open("CONOUT$", "w", encoding="utf-8", errors="replace")  # noqa: SIM115
+    sys.stdout = sys.stderr = console
 
 
 def install_interrupt_handler(app: QApplication, window: MainWindow) -> None:
@@ -67,11 +97,18 @@ def install_interrupt_handler(app: QApplication, window: MainWindow) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = parse_args(sys.argv[1:] if argv is None else argv)
+    arguments = sys.argv[1:] if argv is None else argv
+    attach_parent_console(arguments)
+    args = parse_args(arguments)
+    # Programs started from here on (FFmpeg, a file manager) get the user's
+    # library path back, not the one a release build's launcher set.
+    bundle.restore_environment()
 
     QCoreApplication.setOrganizationName("tarkka")
     QCoreApplication.setApplicationName("tarkka")
     QCoreApplication.setApplicationVersion(__version__)
+    if args.system_info:
+        return print_system_info()
     # Lets OpenGL widgets be re-parented (e.g. into dock widgets) without losing state.
     QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
     # Note: QGuiApplication.setDesktopFileName() is deliberately not called.
@@ -79,6 +116,7 @@ def main(argv: list[str] | None = None) -> int:
     # warning unless a tarkka.desktop file is installed. Set it (before the
     # QApplication is created) once packaging installs a desktop file.
     app = QApplication(sys.argv[:1])
+    app.setWindowIcon(QIcon(str(resources.path("tarkka.svg"))))
 
     diagnostics = setup_diagnostics(debug=args.debug)
     log.info("Tarkka %s starting; log file: %s", __version__, diagnostics.log_path)
@@ -101,6 +139,15 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         log.info("Tarkka exiting")
         diagnostics.close()
+
+
+def print_system_info() -> int:
+    from tarkka import system_info
+
+    # No window is needed, so this works without a display (release build checks).
+    app = QCoreApplication(sys.argv[:1])  # noqa: F841 (must exist while reporting)
+    locale.setlocale(locale.LC_NUMERIC, "C")
+    return system_info.write_report(sys.stdout)
 
 
 if __name__ == "__main__":

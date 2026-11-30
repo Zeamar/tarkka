@@ -11,6 +11,9 @@ start their timeline at the file's start time, and FFmpeg's own idea of that
 start differs from mpv's for some files, so the caller shifts the cues by
 :attr:`tarkka.core.player.Player.start_time` instead.
 
+Output pipes are read with :mod:`selectors` on POSIX. On Windows, select()
+only works on sockets, so each pipe gets a reader thread instead.
+
 Everything here blocks and is meant to run in a worker thread.
 """
 
@@ -18,15 +21,17 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import re
 import selectors
 import shutil
 import subprocess
 import threading
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
 
+from tarkka.core import bundle
 from tarkka.core.subtitles.model import Cue
 from tarkka.core.subtitles.srt import FALLBACK_ENCODING, detect_encoding, parse_srt
 
@@ -46,6 +51,8 @@ _SRT_END_TIME = re.compile(rb"--> (\d+):(\d\d):(\d\d)[,.](\d{3})")
 _READ_CHUNK = 65536
 _PROBE_TIMEOUT_S = 60
 _CONVERT_TIMEOUT_S = 60
+#: How long cleanup waits for pipe reader threads once FFmpeg has exited.
+_READER_JOIN_TIMEOUT_S = 5
 
 
 class ExtractionError(Exception):
@@ -81,8 +88,12 @@ class CancelToken:
             raise Cancelled
 
     def popen(self, args: list[str], **kwargs: object) -> subprocess.Popen[bytes]:
-        """Start a process that :meth:`cancel` will kill."""
+        """Start a process that :meth:`cancel` will kill.
+
+        On Windows the process gets no console window of its own.
+        """
         self.check()
+        kwargs.setdefault("creationflags", bundle.NO_WINDOW)
         process = subprocess.Popen(args, **kwargs)  # type: ignore[call-overload]
         with self._lock:
             self._processes.add(process)
@@ -128,15 +139,38 @@ class FfmpegTools:
 
     ffmpeg: str
     ffprobe: str
+    #: Environment for running them; None inherits Tarkka's own.
+    env: dict[str, str] | None = field(default=None, compare=False, repr=False)
+    #: Read output pipes with one thread each instead of select(), which on
+    #: Windows works for sockets only.
+    threaded_reading: bool = field(default=os.name != "posix", compare=False)
 
     @classmethod
     def find(cls) -> FfmpegTools | None:
-        """Find both programs on ``PATH``; None if either is missing."""
-        ffmpeg = shutil.which("ffmpeg")
-        ffprobe = shutil.which("ffprobe")
+        """Find both programs; None if either is missing.
+
+        A frozen release build looks in its own folders first (ADR 0017),
+        then everyone looks on ``PATH``. Both programs come from the same
+        place.
+        """
+        for directory in bundle.bundle_dirs():
+            tools = cls._find_in(str(directory))
+            if tools is not None:
+                return tools
+        return cls._find_in(None)
+
+    @classmethod
+    def _find_in(cls, path: str | None) -> FfmpegTools | None:
+        ffmpeg = shutil.which("ffmpeg", path=path)
+        ffprobe = shutil.which("ffprobe", path=path)
         if ffmpeg is None or ffprobe is None:
             return None
-        return cls(ffmpeg, ffprobe)
+        return cls(ffmpeg, ffprobe, env=bundle.program_env(ffmpeg))
+
+    @property
+    def bundled(self) -> bool:
+        """Whether the programs come with a release build rather than the system."""
+        return bundle.is_bundled(self.ffmpeg)
 
     # -- probing ---------------------------------------------------------------
 
@@ -246,6 +280,7 @@ class FfmpegTools:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
                 pass_fds=tuple(write_fd for _read_fd, write_fd in pipes),
+                env=self.env,
             )
         except BaseException:
             for read_fd, write_fd in pipes:
@@ -271,15 +306,19 @@ class FfmpegTools:
     ) -> bytes:
         args = self._base_args(path) + self._output_args(stream, "pipe:1")
         process = token.popen(
-            args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+            args,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=self.env,
         )
         assert process.stdout is not None
         stdout_fd = process.stdout.fileno()
         buffers = self._drain(process, {stdout_fd: stream.index}, token, duration, progress)
         return bytes(buffers[stdout_fd])
 
-    @staticmethod
     def _drain(
+        self,
         process: subprocess.Popen[bytes],
         sources: dict[int, int],
         token: CancelToken,
@@ -298,30 +337,27 @@ class FfmpegTools:
         buffers: dict[int, bytearray] = {fd: bytearray() for fd in sources}
         errors = bytearray()
         latest = 0.0
-        selector = selectors.DefaultSelector()
+        reader_class = _ThreadedPipeReader if self.threaded_reading else _SelectorPipeReader
+        reader = reader_class((*sources, stderr_fd))
         try:
-            for fd in (*sources, stderr_fd):
-                selector.register(fd, selectors.EVENT_READ)
-            while selector.get_map():
-                for key, _events in selector.select():
-                    data = os.read(key.fd, _READ_CHUNK)
-                    if not data:
-                        selector.unregister(key.fd)
-                        if key.fd in owned:
-                            owned.discard(key.fd)
-                            os.close(key.fd)
-                    elif key.fd == stderr_fd:
-                        errors += data
-                    else:
-                        buffers[key.fd] += data
-                        if progress is not None and duration > 0:
-                            latest = _last_cue_end(data, latest)
-                            progress(min(1.0, latest / duration))
+            for fd, data in reader.chunks():
+                if not data:
+                    if fd in owned:
+                        owned.discard(fd)
+                        os.close(fd)
+                elif fd == stderr_fd:
+                    errors += data
+                else:
+                    buffers[fd] += data
+                    if progress is not None and duration > 0:
+                        latest = _last_cue_end(data, latest)
+                        progress(min(1.0, latest / duration))
         except BaseException:
             process.kill()
             raise
         finally:
-            selector.close()
+            # Once FFmpeg is gone, every pipe reaches its end and readers stop.
+            reader.close()
             for fd in owned:
                 os.close(fd)
             code = process.wait()
@@ -335,10 +371,13 @@ class FfmpegTools:
             raise ExtractionError(message)
         return buffers
 
-    @staticmethod
-    def _run(args: list[str], token: CancelToken, timeout: float) -> tuple[bytes, bytes, int]:
+    def _run(self, args: list[str], token: CancelToken, timeout: float) -> tuple[bytes, bytes, int]:
         process = token.popen(
-            args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+            args,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=self.env,
         )
         try:
             output, errors = process.communicate(timeout=timeout)
@@ -350,6 +389,62 @@ class FfmpegTools:
             token.forget(process)
         token.check()
         return output, errors, process.returncode
+
+
+class _SelectorPipeReader:
+    """Reads pipes with :mod:`selectors` (POSIX)."""
+
+    def __init__(self, fds: tuple[int, ...]) -> None:
+        self._selector = selectors.DefaultSelector()
+        for fd in fds:
+            self._selector.register(fd, selectors.EVENT_READ)
+
+    def chunks(self) -> Iterator[tuple[int, bytes]]:
+        """Yield ``(fd, data)`` as data arrives; empty data means that pipe ended."""
+        while self._selector.get_map():
+            for key, _events in self._selector.select():
+                data = os.read(key.fd, _READ_CHUNK)
+                if not data:
+                    self._selector.unregister(key.fd)
+                yield key.fd, data
+
+    def close(self) -> None:
+        self._selector.close()
+
+
+class _ThreadedPipeReader:
+    """Reads each pipe in its own thread (any platform; needed on Windows)."""
+
+    def __init__(self, fds: tuple[int, ...]) -> None:
+        self._queue: queue.SimpleQueue[tuple[int, bytes]] = queue.SimpleQueue()
+        self._open = len(fds)
+        self._threads = [
+            threading.Thread(target=self._read, args=(fd,), name=f"ffmpeg-pipe-{fd}", daemon=True)
+            for fd in fds
+        ]
+        for thread in self._threads:
+            thread.start()
+
+    def _read(self, fd: int) -> None:
+        try:
+            while data := os.read(fd, _READ_CHUNK):
+                self._queue.put((fd, data))
+        except OSError:
+            pass
+        finally:
+            self._queue.put((fd, b""))
+
+    def chunks(self) -> Iterator[tuple[int, bytes]]:
+        """Yield ``(fd, data)`` as data arrives; empty data means that pipe ended."""
+        while self._open:
+            fd, data = self._queue.get()
+            if not data:
+                self._open -= 1
+            yield fd, data
+
+    def close(self) -> None:
+        for thread in self._threads:
+            thread.join(_READER_JOIN_TIMEOUT_S)
 
 
 def parse_probe_output(data: dict) -> ProbeResult:

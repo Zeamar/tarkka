@@ -11,7 +11,8 @@ investigated after the terminal has been closed:
   ``kill -USR1 <pid>`` when the program seems to hang (written to the crash
   file by :mod:`faulthandler`)
 
-On Linux the files are in ``~/.local/state/tarkka/``.
+On Linux the files are in ``~/.local/state/tarkka/``; elsewhere in Qt's
+generic state location (``tarkka --system-info`` shows where).
 """
 
 from __future__ import annotations
@@ -103,10 +104,12 @@ def setup_diagnostics(
     diagnostics = Diagnostics(_previous_level=root.level)
     root.setLevel(logging.DEBUG if debug else logging.INFO)
 
-    console = logging.StreamHandler(sys.stderr)
-    console.setFormatter(logging.Formatter(CONSOLE_FORMAT))
-    root.addHandler(console)
-    diagnostics._handlers.append(console)
+    # A windowed Windows build has no terminal: sys.stderr is None there.
+    if sys.stderr is not None:
+        console = logging.StreamHandler(sys.stderr)
+        console.setFormatter(logging.Formatter(CONSOLE_FORMAT))
+        root.addHandler(console)
+        diagnostics._handlers.append(console)
 
     directory = log_dir if log_dir is not None else default_log_dir()
     try:
