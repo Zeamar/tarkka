@@ -59,3 +59,14 @@ magnified size) and `video-unscaled` (one video pixel per output pixel).
 - A test renders a one-pixel checkerboard and checks that 1:1 shows every
   video pixel exactly once, sharp 4:1 gives clean blocks and smooth 4:1
   interpolates.
+
+## Follow-up (2026-11-30)
+
+The mpv mapping above was not exact when the magnified picture was cropped:
+mpv crops the source to whole video pixels and stretches the crop over the
+whole target, so sharp 4:1 came out as 3.96:1 to 3.99:1 at most view sizes.
+[ADR 0020](0020-exact-zoom-with-an-aligned-render-target.md) lays the view
+out for the widget's size instead (rounded position, computed pan, zoom with
+half a pixel to spare instead of the 1e-5 constant) and draws a cropped
+picture into a render target aligned to video pixels. The rest of this
+decision is unchanged.

@@ -243,10 +243,47 @@ def _grey_pixels(image: QImage, size: int) -> int:
     return count
 
 
+#: Video area sizes for the zoom test. mpv's own layout stretched a cropped
+#: picture by up to a pixel unless the size was a whole number of video
+#: pixels at the scale: the CI runner's 640x431 and the dev machine's 640x428
+#: were both affected at 3:1 or 4:1 (docs/decisions/0020).
+ZOOM_TEST_SIZES = [(640, 428), (640, 431), (640, 435), (643, 433)]
+
+
+def _checker_mismatches(image: QImage, scale: int, origin: tuple[int, int]) -> int:
+    """Pixels that differ from :func:`checker_clip` magnified ``scale`` times.
+
+    The picture's top-left corner is at ``origin``; outside the picture the
+    view must be black. Pixels between black and white count as wrong.
+    """
+    from tests.conftest import CHECKER_SIZE
+
+    image = image.convertToFormat(QImage.Format.Format_Grayscale8)
+    width, height, stride = image.width(), image.height(), image.bytesPerLine()
+    data = bytes(image.constBits())
+    left, top = origin
+    right, bottom = left + CHECKER_SIZE[0] * scale, top + CHECKER_SIZE[1] * scale
+    # The checkerboard is white where the video pixel's x + y is odd.
+    columns = [(x - left) // scale % 2 if left <= x < right else None for x in range(width)]
+    wrong = 0
+    for y in range(height):
+        row = data[y * stride : y * stride + width]
+        row_parity = (y - top) // scale % 2 if top <= y < bottom else None
+        for value, column in zip(row, columns, strict=True):
+            if column is None or row_parity is None:
+                wrong += value > 40
+            else:
+                white = column != row_parity
+                wrong += 40 < value < 215 or (value >= 215) != white
+    return wrong
+
+
 def test_zoom_renders_exact_pixels(qtbot, window: MainWindow, checker_clip: Path) -> None:
-    """1:1 shows every video pixel once; sharp 4:1 shows clean 4x4 blocks, smooth does not."""
+    """1:1 shows every video pixel once; sharp 2:1 to 4:1 show exact blocks at any size."""
+    import math
+
     from tarkka.core.picture import ScalingMode
-    from tarkka.core.view import VideoView
+    from tarkka.core.view import VideoView, ViewGeometry
 
     player = window._player
     with qtbot.waitSignal(player.file_loaded, timeout=TIMEOUT_MS):
@@ -273,10 +310,99 @@ def test_zoom_renders_exact_pixels(qtbot, window: MainWindow, checker_clip: Path
     lit = [x for x in range(image.width()) if _bright(image, x, cy) or _bright(image, x, cy + 1)]
     assert lit[-1] - lit[0] + 1 == 320
 
-    image = grab(VideoView(4.0), ScalingMode.SHARP)
-    assert _grey_pixels(image, 64) == 0
     image = grab(VideoView(4.0), ScalingMode.SMOOTH)
     assert _grey_pixels(image, 64) > 100
+
+    # Every pixel of the view, centred and panned; the picture's corner is
+    # where the view puts it, rounded to a whole pixel.
+    extra_width = window.width() - widget.width()
+    extra_height = window.height() - widget.height()
+    for size in ZOOM_TEST_SIZES:
+        window.resize(size[0] + extra_width, size[1] + extra_height)
+        qtbot.waitUntil(lambda size=size: widget.output_size() == size, timeout=TIMEOUT_MS)
+        geometry = ViewGeometry(320, 240, *size)
+        for wanted in (
+            VideoView(2.0),
+            VideoView(3.0, 0.3, 0.7),
+            VideoView(4.0),
+            VideoView(4.0, 0.123, 0.871),
+        ):
+            view = geometry.clamp(wanted)
+            image = grab(view, ScalingMode.SHARP)
+            corner = geometry.view_point(view, (0.0, 0.0))
+            origin = (math.floor(corner[0] + 0.5), math.floor(corner[1] + 0.5))
+            assert _checker_mismatches(image, round(view.scale), origin) == 0, (size, view)
+
+
+def _changed_box(first: QImage, second: QImage) -> tuple[int, int, int, int]:
+    """Bounding box (left, top, right, bottom) of the pixels that differ between two images."""
+    first = first.convertToFormat(QImage.Format.Format_Grayscale8)
+    second = second.convertToFormat(QImage.Format.Format_Grayscale8)
+    width, stride = first.width(), first.bytesPerLine()
+    a, b = bytes(first.constBits()), bytes(second.constBits())
+    xs, ys = [], []
+    for y in range(first.height()):
+        row = y * stride
+        for x in range(width):
+            if abs(a[row + x] - b[row + x]) > 30:
+                xs.append(x)
+                ys.append(y)
+    assert xs, "the images are the same"
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def test_subtitles_keep_size_and_place_while_zoomed(
+    qtbot, window: MainWindow, subtitled_clip: Path
+) -> None:
+    """Text subtitles drawn into a larger render target look as in the view (ADR 0020)."""
+    from tarkka.backends.mpv.layout import render_layout
+    from tarkka.core.picture import ScalingMode
+    from tarkka.core.view import VideoView, ViewGeometry
+    from tests.conftest import CUE_START
+
+    player = window._player
+    _open_paused(qtbot, window, subtitled_clip, at=CUE_START + 0.5)
+    # Nearest: unaffected by the six-weight scaler fault of libmpv < 0.42 with
+    # software OpenGL (the picture is the same with and without subtitles anyway).
+    player.set_scaling_mode(ScalingMode.SHARP)
+    english = next(track for track in player.subtitle_tracks if track.language == "eng")
+    player.select_subtitle_track(english.id)
+    qtbot.waitUntil(lambda: player.subtitle_track_id == english.id, timeout=TIMEOUT_MS)
+    widget = window.video_area.video_widget
+    # In 640x424, 4:1 of the 320x240 video is cropped at whole video pixels:
+    # mpv draws it straight into the view.
+    size = (640, 424)
+    window.resize(
+        size[0] + window.width() - widget.width(), size[1] + window.height() - widget.height()
+    )
+    qtbot.waitUntil(lambda: widget.output_size() == size, timeout=TIMEOUT_MS)
+    geometry = ViewGeometry(320, 240, *size)
+
+    def subtitle_box(view: VideoView) -> tuple[int, int, int, int]:
+        player.set_video_view(view)
+        player._set_property("sub_visibility", True)
+        widget.update()
+        qtbot.wait(300)
+        shown = widget.grabFramebuffer()
+        player._set_property("sub_visibility", False)
+        widget.update()
+        qtbot.wait(300)
+        hidden = widget.grabFramebuffer()
+        player._set_property("sub_visibility", True)
+        return _changed_box(shown, hidden)
+
+    reference = VideoView(4.0)
+    assert render_layout(reference, (320, 240), size).target is None
+    left, top, right, bottom = subtitle_box(reference)
+    for wanted in (VideoView(4.0, 0.507, 0.493), VideoView(16.0), VideoView(16.0, 0.31, 0.62)):
+        view = geometry.clamp(wanted)
+        assert render_layout(view, (320, 240), size).target is not None
+        box = subtitle_box(view)
+        assert abs(box[3] - bottom) <= 2, (view, box)  # same bottom line
+        assert abs((box[3] - box[1]) - (bottom - top)) <= 2, (view, box)  # same size
+        assert abs((box[2] - box[0]) - (right - left)) <= 2, (view, box)
+        # Centred to within a quarter block (four pixels at 16:1).
+        assert abs((box[0] + box[2]) / 2 - (left + right) / 2) <= view.scale / 4 + 1, (view, box)
 
 
 # -- screenshots (phase 4) -----------------------------------------------------

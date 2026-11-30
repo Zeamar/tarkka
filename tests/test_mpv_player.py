@@ -200,7 +200,7 @@ def test_video_size_is_reported(qtbot, player: MpvPlayer, video_clip: Path) -> N
 def test_video_view_maps_to_mpv_properties(c_numeric_locale, player: MpvPlayer) -> None:
     import math
 
-    from tarkka.backends.mpv.player import ZOOM_EPSILON
+    from tarkka.backends.mpv.layout import ZOOM_EPSILON
     from tarkka.core.view import FIT, VideoView
 
     player.set_video_view(VideoView(4.0, 0.25, 0.75))

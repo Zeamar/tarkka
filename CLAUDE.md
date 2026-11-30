@@ -103,6 +103,12 @@ as if it were public already; Git history is permanent.
   widget's OpenGL context during the first show. `MpvPlayer.load()`
   therefore waits for `render_context_ready`; keep that when changing the
   widget or the load path.
+- mpv crops a zoomed picture to whole video pixels and stretches the crop
+  over the render target, so a target of the view's size gives an inexact
+  scale. `backends/mpv/layout.py` mirrors mpv 0.37's layout arithmetic
+  (`aspect.c`) and `MpvVideoWidget` draws cropped views into an aligned
+  offscreen target (ADR 0020). Check exactness on every pixel at several
+  widget sizes; one size can pass by luck.
 - Do not use `QToolTip` over the control bar: near the screen's bottom edge
   it covers the cursor and swallows clicks (see `HoverTimeLabel`).
 - Logs: `~/.local/state/tarkka/tarkka.log` and `crash.log`.

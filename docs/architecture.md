@@ -145,6 +145,11 @@ pixel around a chosen frame point. `ViewGeometry` does the arithmetic
 The mpv backend maps a fitted view to mpv's own fit and an explicit scale
 to `video-unscaled=yes` plus `video-zoom`, so 1:1 is exact, and the centre
 to `video-pan-x/y` ([ADR 0011](decisions/0011-zoom-and-pan-through-the-player.md)).
+`backends/mpv/layout.py` computes these for the video widget's size: the
+picture's corner is rounded to a whole output pixel, and a cropped picture
+is drawn into an offscreen target aligned to video pixels, which the widget
+copies pixel for pixel, so every integer scale is exact at any view size
+([ADR 0020](decisions/0020-exact-zoom-with-an-aligned-render-target.md)).
 `Player.video_size` is the size at 1:1 (aspect ratio and rotation applied).
 `set_scaling_mode()` switches mpv's `scale` between `nearest` and its
 default; `cscale` is left alone (bilinear with hardware decoding,

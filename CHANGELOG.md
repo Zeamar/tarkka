@@ -118,6 +118,14 @@ All notable changes are documented here. The format follows
 
 ### Fixed
 
+- Zoomed views are exact at any size of the video area. When the magnified
+  picture was cropped, mpv stretched it by up to a pixel over the view, so
+  sharp 4:1 showed blocks three or four pixels high with grey rows in
+  between, and 3:1 was uneven at every size. A cropped picture is now drawn
+  into an offscreen target aligned to video pixels and copied pixel for
+  pixel; text subtitles keep their size and place. With a fractional display
+  scale (such as 150 %), mpv no longer leaves the last row or column of the
+  video area undrawn.
 - A file opened at once after start (for example from the command line)
   could be opened before the video widget was ready; a video without an
   audio track then failed with "the file contains no audio or video". The
