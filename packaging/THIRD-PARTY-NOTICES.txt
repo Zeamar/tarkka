@@ -1,0 +1,17 @@
+Third-party software in this Tarkka build
+==========================================
+
+Tarkka is licensed under the GNU General Public License, version 3 or later
+(LICENSES/GPL-3.0.txt). Its source code is in the Tarkka repository, at the
+tag of this version.
+
+This build includes the following free software. Licence texts are in the
+LICENSES folder; the complete corresponding source code of each part is
+available from the locations given below. The GPL and LGPL texts used by
+several parts are LICENSES/GPL-2.0.txt, GPL-3.0.txt, LGPL-2.1.txt and
+LGPL-3.0.txt.
+
+Qt and PySide6 are used under the LGPL version 3: the Qt libraries are
+separate files in this folder and may be replaced by compatible builds.
+
+{components}

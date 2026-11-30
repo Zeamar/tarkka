@@ -1,0 +1,46 @@
+# Third-party files that release builds download (ADR 0017).
+#
+# Each entry is pinned to a version and a SHA256 checksum; the build refuses a
+# download whose checksum differs. To update one, change version, url and
+# sha256 together (GitHub shows the checksum on the release page, or run
+# `sha256sum` on the file) and note it in CHANGELOG.md.
+#
+# `files` maps a file name inside the archive (found by its base name,
+# wherever it sits in the archive) to the name it gets in the bundle.
+# `licences` are copied into the bundle's LICENSES folder, under `notices`.
+
+[windows.libmpv]
+name = "mpv (libmpv)"
+version = "0.42.0"
+url = "https://github.com/mpv-player/mpv/releases/download/v0.42.0/libmpv-v0.42.0-x86_64-w64-mingw32-gpl.zip"
+sha256 = "b99e0d183024ae479d1b36a93fa262c0297dfb025b99715b98da377ffb6c2913"
+licence = "GPL-2.0-or-later (this build includes FFmpeg and other libraries, linked statically)"
+source = "https://github.com/mpv-player/mpv/tree/v0.42.0 (build scripts: ci/ in that tree)"
+files = { "libmpv-2.dll" = "libmpv-2.dll" }
+licences = { "LICENSE.GPL" = "mpv-LICENSE.GPL.txt" }
+
+[windows.ffmpeg]
+name = "FFmpeg (ffmpeg, ffprobe; gyan.dev essentials build)"
+version = "9.1"
+url = "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip"
+sha256 = "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"
+licence = "GPL-3.0-or-later"
+source = "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz; the libraries and their versions are listed in FFmpeg-README.txt"
+files = { "ffmpeg.exe" = "ffmpeg.exe", "ffprobe.exe" = "ffprobe.exe" }
+licences = { "LICENSE" = "FFmpeg-LICENSE.txt", "README.txt" = "FFmpeg-README.txt" }
+
+[linux.appimagetool]
+name = "appimagetool (build tool, not bundled except for the AppImage runtime)"
+version = "1.9.1"
+url = "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
+sha256 = "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
+licence = "MIT"
+source = "https://github.com/AppImage/appimagetool/tree/1.9.1"
+
+[linux.runtime]
+name = "AppImage type 2 runtime (the start-up part of the AppImage file)"
+version = "20251108"
+url = "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64"
+sha256 = "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
+licence = "MIT (statically linked with libfuse, LGPL-2.1, and squashfuse, BSD-2-Clause)"
+source = "https://github.com/AppImage/type2-runtime/tree/20251108"
