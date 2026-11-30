@@ -204,6 +204,31 @@ def left_tone_clip(media_dir: Path) -> Path:
     return path
 
 
+#: Peak levels (dBFS) of the 5.1 channels in ``surround_clip``, in channel order.
+SURROUND_PEAKS = (-12.0, -18.0, -24.0, -30.0, -36.0, -42.0)
+
+
+@pytest.fixture(scope="session")
+def surround_clip(media_dir: Path) -> Path:
+    """5.1 AC-3 audio, a steady tone per channel at ``SURROUND_PEAKS`` (RMS 3 dB lower).
+
+    The LFE tone (fourth channel) is 60 Hz, the others 440 Hz.
+    """
+    path = media_dir / "surround.mkv"
+    tones = "|".join(
+        f"{10 ** (peak / 20):.5f}*sin(2*PI*{60 if index == 3 else 440}*t)"
+        for index, peak in enumerate(SURROUND_PEAKS)
+    )
+    _run_ffmpeg(
+        "-f", "lavfi", "-i", f"testsrc2=size=320x240:rate=25:duration={CLIP_SECONDS}",
+        "-f", "lavfi", "-i",
+        f"aevalsrc={tones}:channel_layout=5.1:sample_rate=48000:duration={CLIP_SECONDS}",
+        "-c:v", "mpeg4", "-q:v", "5", "-c:a", "ac3", "-b:a", "448k",
+        str(path),
+    )  # fmt: skip
+    return path
+
+
 @pytest.fixture(scope="session")
 def not_media_file(media_dir: Path) -> Path:
     """A file that no engine can play."""

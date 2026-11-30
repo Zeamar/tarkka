@@ -122,6 +122,27 @@ def test_meter_widget_draws_bars_and_status(qtbot) -> None:
         qtbot.mouseClick(meter, Qt.MouseButton.LeftButton, pos=QPoint(10, 10))
 
 
+def test_six_bars_are_equally_thick(qtbot) -> None:
+    """5.1 audio: six bars of whole, equal pixel heights, in channel order."""
+    meter = LevelMeter()
+    qtbot.addWidget(meter)
+    meter.resize(METER_WIDTH, 30)
+    meter.show_levels(levels(*((peak, peak - 3) for peak in (-12, -18, -24, -30, -36, -42))))
+    image = meter.grab().toImage()
+    x = 6  # inside every bar
+    runs: list[int] = []
+    previous = False
+    for y in range(image.height()):
+        lit = image.pixelColor(x, y) == GREEN
+        if lit and not previous:
+            runs.append(0)
+        if lit:
+            runs[-1] += 1
+        previous = lit
+    assert len(runs) == 6
+    assert len(set(runs)) == 1
+
+
 def test_peak_mark_touches_the_peak_bar(qtbot) -> None:
     """The mark sits at the end of the dim peak bar, the bright RMS bar is shorter."""
     meter = LevelMeter()

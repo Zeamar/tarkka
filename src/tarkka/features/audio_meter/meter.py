@@ -152,9 +152,15 @@ class LevelMeter(QWidget):
         if not channels:
             return
         inner = area.adjusted(2, 1, -2, -1)
-        bar_height = max(1.0, (inner.height() - GAP * (len(channels) - 1)) / len(channels))
+        count = len(channels)
+        # Whole pixels, so that every bar is equally thick (six bars of 2.5
+        # pixels would alternate between 3 and 2); the rest is split above
+        # and below.
+        bar_height = max(1, int((inner.height() - GAP * (count - 1)) // count))
+        used = count * bar_height + GAP * (count - 1)
+        first_top = inner.top() + max(0, round((inner.height() - used) / 2))
         for index, meter in enumerate(channels):
-            top = inner.top() + index * (bar_height + GAP)
+            top = first_top + index * (bar_height + GAP)
             if top >= inner.bottom():
                 break
             self._paint_bar(painter, QRectF(inner.left(), top, inner.width(), bar_height), meter)

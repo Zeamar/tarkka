@@ -28,6 +28,9 @@ All notable changes are documented here. The format follows
     it.
   - Feature interface: `Player.media_info`, audio level metering, and a
     place for small widgets on the control bar.
+  - `scripts/make_sample_media.py` also creates `surround.mkv`, 5.1 audio
+    with each channel 6 dB quieter than the one before, for checking the
+    meter's channel order. Meter bars have equal whole-pixel heights.
 - Inspection tools (phase 4):
   - Frame step forward and back (`.` / `,`), which pauses. While paused the
     time shows milliseconds (`01:23.040`). Holding `.` shows one frame after

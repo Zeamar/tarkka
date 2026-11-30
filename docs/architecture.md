@@ -451,5 +451,7 @@ one, and then the name is set before the `QApplication` is created.
 - The `offscreen` platform cannot composite a `QOpenGLWidget` into its window,
   so tests check rendering with `QOpenGLWidget.grabFramebuffer()`. Checking the
   composited window needs a real display (`QT_QPA_PLATFORM=xcb`).
-- `scripts/make_sample_media.py` generates longer sample videos with subtitle
-  tracks for manual testing.
+- `scripts/make_sample_media.py` generates longer sample videos for manual
+  testing: subtitle tracks, a dark frame for zoom and adjustments, and a 5.1
+  file whose channels play at levels 6 dB apart, so the level meter shows a
+  staircase in channel order.

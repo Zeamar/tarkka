@@ -493,6 +493,28 @@ def test_levels_are_measured_before_volume_and_mute(
     assert right.peak_db == -math.inf
 
 
+def test_surround_levels_arrive_in_channel_order(
+    qtbot, player: MpvPlayer, surround_clip: Path
+) -> None:
+    """Six channels, each at its own level, in FFmpeg's 5.1 order (L R C LFE Ls Rs)."""
+    from tests.conftest import SURROUND_PEAKS
+
+    player.set_audio_metering(True)
+    load(qtbot, player, surround_clip)
+    player.play()
+    levels = collect_levels(qtbot, player, 1.0)
+    assert levels
+    latest = levels[-1]
+    assert len(latest.channels) == 6
+    for channel, peak in zip(latest.channels, SURROUND_PEAKS, strict=True):
+        assert channel.peak_db == pytest.approx(peak, abs=0.5)
+        assert channel.rms_db == pytest.approx(peak - 3.0, abs=0.5)
+    info = media_info(qtbot, player, lambda i: i.audio is not None)
+    assert info.audio.channels == 6
+    assert info.audio.channel_layout.startswith("5.1")
+    assert info.audio.codec == "ac3"
+
+
 def test_every_due_level_reading_is_passed_on(player: MpvPlayer) -> None:
     """A late timer must not drop readings: each audio frame's levels are emitted."""
     from tarkka.core.media_info import AudioLevels, ChannelLevel
