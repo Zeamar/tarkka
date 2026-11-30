@@ -102,7 +102,7 @@ def test_report_of_a_typical_file() -> None:
     assert [s.title for s in sections] == ["File", "Video", "Audio", "Subtitles"]
     file = rows(sections, "File")
     assert file["Name"] == "film.mkv"
-    assert file["Folder"] == "/videos"
+    assert file["Folder"] == str(Path("/videos"))  # with the platform's separators
     assert file["Container"] == "Matroska"
     assert file["Duration"] == "1:30:00.250"
     assert file["Overall bitrate"] == f"{round(INFO.bitrate / 1000):,} kb/s"
