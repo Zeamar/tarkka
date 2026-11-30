@@ -6,8 +6,25 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-30
+
+The first test build, after phases 1–4.
+
 ### Added
 
+- Test release builds: a portable Windows zip and a Linux AppImage, both
+  with libmpv and FFmpeg included, built by GitHub Actions. A version tag
+  creates a draft release; each package lists its third-party components,
+  their licences and where their source is (ADR 0017). Windows: libmpv
+  0.42.0 (mpv's own build), FFmpeg 9.1 (gyan.dev essentials). Linux: mpv
+  0.37 and FFmpeg 6.1 from Ubuntu 24.04; needs glibc 2.39 or newer.
+- `--system-info` shows the versions, where libmpv and FFmpeg were found
+  and where Tarkka keeps its log, cache and settings; it exits with status
+  1 when libmpv or FFmpeg is missing.
+- An application icon.
+- FFmpeg is looked for next to the program before `PATH`, and its output is
+  read in a way that also works on Windows, where it runs without a
+  console window.
 - Inspection tools (phase 4):
   - Frame step forward and back (`.` / `,`), which pauses. While paused the
     time shows milliseconds (`01:23.040`). Holding `.` shows one frame after

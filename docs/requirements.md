@@ -102,8 +102,19 @@ Requirement IDs are stable; status is updated as work progresses.
 
 ### Packaging
 
-Once phase 2 works: an AppImage for Linux (single file, no installation),
-later a portable zip for Windows. macOS is possible but needs code signing.
+Test builds come first, while the repository is private, so that the effect
+of heavy phase 5 dependencies on package size and Windows support shows
+early. Versions stay 0.x until the public 1.0
+([ADR 0017](decisions/0017-release-builds.md)).
+
+| ID | Requirement | Status |
+|----|-------------|--------|
+| PK.1 | Linux AppImage: a single file, nothing to install, libmpv and FFmpeg included. | done (needs glibc 2.39+: Ubuntu 24.04, Mint 22, Debian 13, Fedora 40 or newer) |
+| PK.2 | Windows portable zip: unzip and run, libmpv and FFmpeg included. | built; awaiting a test on Windows |
+| PK.3 | Built by GitHub Actions: version tags create a draft release, manual runs keep the files as workflow artifacts. | done |
+| PK.4 | Each package carries the licence texts of its components and says where their source code is. | done |
+| PK.5 | Before 1.0: decide whether to mirror the source of bundled GPL binaries next to releases; Windows code signing; an AppImage for older distributions. | open |
+| PK.6 | macOS build (needs code signing). | idea |
 
 ## Open questions
 

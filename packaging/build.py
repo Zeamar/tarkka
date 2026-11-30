@@ -5,6 +5,7 @@
     python packaging/build.py                     # build, check and package
     python packaging/build.py --expect-tag v0.4.0 # also require this version
     python packaging/build.py --fetch windows     # only download and unpack the Windows files
+    python packaging/build.py --release-notes notes.md  # this version's CHANGELOG section
 
 Results in dist/:
 
@@ -50,6 +51,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--expect-tag", metavar="TAG", help="fail unless TAG is v<version>")
     parser.add_argument(
+        "--release-notes",
+        metavar="FILE",
+        type=Path,
+        help="write this version's section of CHANGELOG.md to FILE and exit",
+    )
+    parser.add_argument(
         "--fetch",
         choices=["windows", "linux"],
         help="only download, check and unpack that platform's files into build/native",
@@ -60,6 +67,9 @@ def main() -> int:
     if args.expect_tag is not None and args.expect_tag != f"v{version}":
         print(f"Tag {args.expect_tag} does not match the version {version} in the source.")
         return 1
+    if args.release_notes is not None:
+        args.release_notes.write_text(release_notes(version), encoding="utf-8")
+        return 0
     if args.fetch:
         prepare_native(args.fetch)
         return 0
@@ -92,6 +102,17 @@ def tarkka_version() -> str:
     if match is None:
         raise SystemExit("No __version__ in src/tarkka/__init__.py")
     return match.group(1)
+
+
+def release_notes(version: str) -> str:
+    """The section of CHANGELOG.md for ``version``, without its heading."""
+    text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    match = re.search(
+        rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|\Z)", text, re.MULTILINE | re.DOTALL
+    )
+    if match is None:
+        raise SystemExit(f"CHANGELOG.md has no section for {version}")
+    return match.group(1).strip() + "\n"
 
 
 def numeric_version(version: str) -> tuple[int, int, int, int]:
