@@ -1,5 +1,5 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Starts Tarkka from inside the AppImage (docs/decisions/0017-release-builds.md).
+# Starts Tarkka from inside the AppImage (docs/decisions/0018-release-builds.md).
 here="$(dirname "$(readlink -f "$0")")"
 exec "$here/usr/lib/tarkka/tarkka" "$@"

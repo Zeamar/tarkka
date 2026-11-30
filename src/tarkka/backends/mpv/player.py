@@ -12,13 +12,21 @@ from __future__ import annotations
 
 import logging
 import math
+import time
+from collections import deque
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import mpv
 from PySide6.QtCore import Qt, QTimer, Signal, Slot
 
+from tarkka.backends.mpv.media_info import (
+    audio_levels_from_metadata,
+    decoder_codecs,
+    media_info_from_properties,
+)
 from tarkka.backends.screenshot import ScreenshotWriter
+from tarkka.core.media_info import AudioLevels, MediaInfo
 from tarkka.core.picture import (
     ADJUSTMENT_NEUTRAL,
     Adjustment,
@@ -75,6 +83,7 @@ ZOOM_EPSILON = 1e-5
 EVENT_FILE_LOADED = "event:file-loaded"
 EVENT_LOAD_ERROR = "event:load-error"
 EVENT_PLAYBACK_RESTART = "event:playback-restart"
+EVENT_AUDIO_OUTPUT_FAILED = "event:audio-output-failed"
 
 OBSERVED_PROPERTIES = (
     "time-pos",
@@ -90,7 +99,33 @@ OBSERVED_PROPERTIES = (
     "ab-loop-a",
     "ab-loop-b",
     *(kind.value for kind in Adjustment),
+    # Only to notice that the media information changed; it is read afresh.
+    "video-params",
+    "audio-params",
+    "aid",
+    "vid",
+    "current-ao",
 )
+#: Properties whose change only means the media information must be read again.
+MEDIA_INFO_PROPERTIES = ("video-params", "audio-params", "aid", "vid", "current-ao")
+
+#: Label of the audio filter that measures levels (docs/decisions/0017).
+LEVEL_FILTER_LABEL = "tarkka-level"
+#: FFmpeg's astats, statistics per audio frame (reset=1), only peak and RMS
+#: per channel. It sits in the user filter chain, before mpv's volume and
+#: mute, and passes the audio through unchanged.
+LEVEL_FILTER = (
+    f"@{LEVEL_FILTER_LABEL}:lavfi=[astats=metadata=1:reset=1"
+    ":measure_perchannel=Peak_level+RMS_level:measure_overall=none]"
+)
+LEVEL_PROPERTY = f"af-metadata/{LEVEL_FILTER_LABEL}"
+#: How often the level filter's latest result is read while audio plays.
+#: Only the latest audio frame's result can be read, and audio frames pass
+#: the filter every 20-25 ms with a typical output, so slower reading skips
+#: frames and with them short sounds (ADR 0017).
+LEVEL_POLL_MS = 10
+#: Used when mpv's ``audio-buffer`` cannot be read.
+DEFAULT_LEVEL_DELAY = 0.2
 
 #: How long closing waits for screenshots still being written.
 SCREENSHOT_WRITE_TIMEOUT_MS = 10_000
@@ -233,6 +268,15 @@ class MpvPlayer(Player):
         self._muted = False
         self._video_widget: MpvVideoWidget | None = None
         self._shut_down = False
+        self._media_info: MediaInfo | None = None
+        #: Codecs mpv can decode; read once, when first needed.
+        self._decoders: frozenset[str] | None = None
+        self._audio_output_failed = False
+        self._metering = False
+        #: Level readings waiting until the audio they measure is heard: (time, levels).
+        self._level_queue: deque[tuple[float, AudioLevels]] = deque()
+        #: The filter's last raw result; it stays the same while no audio is filtered.
+        self._last_level_raw: Any = None
         self._handlers: dict[str, Any] = {
             "time-pos": self._on_time_pos,
             "duration": self._on_duration,
@@ -249,7 +293,10 @@ class MpvPlayer(Player):
             EVENT_FILE_LOADED: self._on_file_loaded,
             EVENT_LOAD_ERROR: self._on_load_error,
             EVENT_PLAYBACK_RESTART: self._on_playback_restart,
+            EVENT_AUDIO_OUTPUT_FAILED: self._on_audio_output_failed,
         }
+        for name in MEDIA_INFO_PROPERTIES:
+            self._handlers[name] = self._schedule_media_info_update
         for kind in Adjustment:
             self._handlers[kind.value] = lambda value, kind=kind: self._on_adjustment(kind, value)
         self._backend_event.connect(
@@ -265,10 +312,24 @@ class MpvPlayer(Player):
         self._step_timer.setSingleShot(True)
         self._step_timer.setInterval(FRAME_STEP_TIMEOUT_MS)
         self._step_timer.timeout.connect(self._end_frame_step)
+        # Several properties change together when a file opens; read once.
+        self._media_info_timer = QTimer(self)
+        self._media_info_timer.setSingleShot(True)
+        self._media_info_timer.setInterval(0)
+        self._media_info_timer.timeout.connect(self._update_media_info)
+        self._level_timer = QTimer(self)
+        self._level_timer.setInterval(LEVEL_POLL_MS)
+        self._level_timer.timeout.connect(self._poll_levels)
 
         self._mpv = mpv.MPV(log_handler=self._on_log, loglevel="warn", **options)
         # ScalingMode.SMOOTH restores mpv's own default upscaler.
         self._smooth_scaler = str(self._get_property("scale", "lanczos"))
+        # The level filter sees audio this long before it is heard: mpv
+        # filters ahead to fill the audio output's buffer (docs/decisions/0017).
+        try:
+            self._level_delay = float(self._get_property("audio_buffer", DEFAULT_LEVEL_DELAY))
+        except (TypeError, ValueError):
+            self._level_delay = DEFAULT_LEVEL_DELAY
         for name in OBSERVED_PROPERTIES:
             self._mpv.observe_property(name, self._forward_property)
         self._mpv.register_event_callback(self._forward_event)
@@ -280,6 +341,9 @@ class MpvPlayer(Player):
         self._has_media = False
         self._eof = False
         self._start_time = 0.0
+        self._audio_output_failed = False
+        self._update_media_info()
+        self._update_level_timer()
         # Tracks of the previous file must not be mistaken for the new file's.
         self._subtitle_tracks = []
         # Nor its size: the new size is then reported even when it is the same.
@@ -326,6 +390,10 @@ class MpvPlayer(Player):
     @property
     def video_size(self) -> tuple[int, int] | None:
         return self._video_size
+
+    @property
+    def media_info(self) -> MediaInfo | None:
+        return self._media_info
 
     # -- Player interface: picture -----------------------------------------
 
@@ -499,6 +567,23 @@ class MpvPlayer(Player):
     def set_muted(self, muted: bool) -> None:
         self._set_property("mute", bool(muted))
 
+    @property
+    def audio_metering(self) -> bool:
+        return self._metering
+
+    def set_audio_metering(self, enabled: bool) -> None:
+        enabled = bool(enabled)
+        if enabled == self._metering or self._shut_down:
+            return
+        self._metering = enabled
+        # Labelled, so other audio filters are left alone. mpv updates the
+        # chain in place: the audio does not stop.
+        if enabled:
+            self._command("af", "pre", LEVEL_FILTER)
+        else:
+            self._command("af", "remove", f"@{LEVEL_FILTER_LABEL}")
+        self._update_level_timer()
+
     # -- Player interface: lifecycle ---------------------------------------
 
     def create_video_widget(self, parent: QWidget | None = None) -> QWidget:
@@ -521,6 +606,8 @@ class MpvPlayer(Player):
         # underrun detected"). Setting the property returns once mpv applied it.
         self._set_property("pause", True)
         self._render_context_timer.stop()
+        self._media_info_timer.stop()
+        self._level_timer.stop()
         self._pending_load = None
         self._end_frame_step()
         if not self._screenshot_writer.wait(SCREENSHOT_WRITE_TIMEOUT_MS):
@@ -627,6 +714,7 @@ class MpvPlayer(Player):
 
     def _on_pause(self, value: bool | None) -> None:
         self._paused = bool(value)
+        self._update_level_timer()
         self.paused_changed.emit(self._paused)
 
     def _on_volume(self, value: float | None) -> None:
@@ -652,6 +740,7 @@ class MpvPlayer(Player):
         if tracks != self._subtitle_tracks:
             self._subtitle_tracks = tracks
             self.subtitle_tracks_changed.emit(list(tracks))
+        self._schedule_media_info_update()
 
     def _on_sid(self, value: Any) -> None:
         # mpv reports False (or "no") when subtitles are off.
@@ -687,6 +776,8 @@ class MpvPlayer(Player):
         # has the same parameters as the previous one; by the time playback
         # (re)starts they are set, so read them here too.
         self._on_video_out_params(self._get_property("video_out_params"))
+        # Levels measured before a seek are not going to be heard.
+        self._level_queue.clear()
 
     def _on_adjustment(self, kind: Adjustment, value: Any) -> None:
         if value is None:
@@ -700,7 +791,69 @@ class MpvPlayer(Player):
         self._has_media = True
         self._eof = False
         self._start_time = self._read_start_time()
+        self._update_media_info()
+        self._update_level_timer()
         self.file_loaded.emit(str(self._current_path or ""))
+
+    def _on_audio_output_failed(self, _value: None) -> None:
+        self._audio_output_failed = True
+        self._schedule_media_info_update()
+
+    # -- media information and levels ----------------------------------------
+
+    def _schedule_media_info_update(self, _value: Any = None) -> None:
+        if self._has_media:
+            self._media_info_timer.start()
+
+    def _update_media_info(self) -> None:
+        """Read the media information afresh; report it when it changed."""
+        info = None
+        if self._has_media and not self._shut_down:
+            if self._decoders is None:
+                self._decoders = decoder_codecs(self._get_property("decoder_list"))
+            track_list = self._get_property("track_list")
+            path = self._current_path
+            info = media_info_from_properties(
+                path=path.absolute() if path is not None else None,
+                file_format=self._get_property("file_format"),
+                file_size=self._get_property("file_size"),
+                duration=self._get_property("duration"),
+                track_list=track_list,
+                video_params=self._get_property("video_params"),
+                audio_params=self._get_property("audio_params"),
+                decoders=self._decoders,
+                subtitle_tracks=subtitle_tracks_from_track_list(track_list),
+                audio_output=self._get_property("current_ao"),
+                audio_output_failed=self._audio_output_failed,
+            )
+        if info != self._media_info:
+            self._media_info = info
+            self.media_info_changed.emit()
+
+    def _update_level_timer(self) -> None:
+        playing = self._has_media and not self._paused and not self._shut_down
+        if self._metering and playing:
+            if not self._level_timer.isActive():
+                self._level_timer.start()
+        else:
+            self._level_timer.stop()
+            # Paused audio is heard only after playback resumes, if at all.
+            self._level_queue.clear()
+
+    def _poll_levels(self) -> None:
+        now = time.monotonic()
+        raw = self._get_property(LEVEL_PROPERTY)
+        # The result stays the same while no new audio passes the filter
+        # (between audio frames, at the end, after a seek until new audio).
+        if raw is not None and raw != self._last_level_raw:
+            self._last_level_raw = raw
+            levels = audio_levels_from_metadata(raw)
+            if levels is not None:
+                self._level_queue.append((now, levels))
+        # Pass on every reading that is due, not only the latest: a late
+        # timer must not drop the frame with a short sound in it.
+        while self._level_queue and self._level_queue[0][0] <= now - self._level_delay:
+            self.audio_levels_changed.emit(self._level_queue.popleft()[1])
 
     def _on_load_error(self, error_code: int) -> None:
         self._has_media = False
@@ -719,7 +872,11 @@ class MpvPlayer(Player):
             return 0.0
         return float(value) if value is not None else 0.0
 
-    @staticmethod
-    def _on_log(level: str, component: str, message: str) -> None:
+    # Runs on mpv's threads.
+    def _on_log(self, level: str, component: str, message: str) -> None:
         severity = _LOG_LEVELS.get(level, logging.DEBUG)
         log.log(severity, "mpv/%s: %s", component, message.rstrip())
+        # mpv gives up on the audio device with this message and deselects
+        # the audio track, just as when the audio cannot be decoded.
+        if component == "cplayer" and "audio device" in message and level in ("error", "fatal"):
+            self._backend_event.emit(EVENT_AUDIO_OUTPUT_FAILED, None)

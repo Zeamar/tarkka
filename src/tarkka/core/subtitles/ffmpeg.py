@@ -149,7 +149,7 @@ class FfmpegTools:
     def find(cls) -> FfmpegTools | None:
         """Find both programs; None if either is missing.
 
-        A frozen release build looks in its own folders first (ADR 0017),
+        A frozen release build looks in its own folders first (ADR 0018),
         then everyone looks on ``PATH``. Both programs come from the same
         place.
         """

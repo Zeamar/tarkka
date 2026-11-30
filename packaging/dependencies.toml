@@ -1,4 +1,4 @@
-# Third-party files that release builds download (ADR 0017).
+# Third-party files that release builds download (ADR 0018).
 #
 # Each entry is pinned to a version and a SHA256 checksum; the build refuses a
 # download whose checksum differs. To update one, change version, url and

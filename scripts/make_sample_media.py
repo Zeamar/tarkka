@@ -13,6 +13,10 @@ Files created:
   for testing subtitle files that are picked up automatically.
 - ``dark-detail.mkv``: a dark 1080p frame with a small moving detail in one
   corner, for testing zoom and brightness/gamma adjustments.
+- ``surround.mkv``: 30 seconds with a 5.1 AC-3 audio track. Each channel
+  plays a steady tone at its own level, 6 dB quieter than the one before
+  (see ``SURROUND_CHANNELS``), so the audio level meter shows a staircase in
+  channel order and the media information shows a 5.1 track.
 
 Usage: python scripts/make_sample_media.py [output-directory]
 """
@@ -27,6 +31,19 @@ from pathlib import Path
 DURATION = 180
 CUE_LENGTH = 4.0
 CUE_INTERVAL = 6.0
+
+SURROUND_DURATION = 30
+#: The 5.1 channels in FFmpeg's (and the meter's) order, each with the
+#: frequency (Hz) and peak level (dBFS) of its tone; the RMS is 3 dB lower.
+#: The LFE channel carries only low frequencies, so its tone is 60 Hz.
+SURROUND_CHANNELS: list[tuple[str, int, float]] = [
+    ("front left", 440, -12.0),
+    ("front right", 440, -18.0),
+    ("centre", 440, -24.0),
+    ("LFE", 60, -30.0),
+    ("surround left", 440, -36.0),
+    ("surround right", 440, -42.0),
+]
 
 LINES: list[tuple[str, str]] = [
     ("The lighthouse keeper wrote everything down.", "Majakanvartija kirjoitti kaiken muistiin."),
@@ -83,6 +100,15 @@ def ffmpeg(*args: str) -> None:
     subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args], check=True)
 
 
+def surround_tones() -> str:
+    """An ``aevalsrc`` source with one tone per 5.1 channel (``SURROUND_CHANNELS``)."""
+    tones = "|".join(
+        f"{10 ** (peak / 20):.5f}*sin(2*PI*{frequency}*t)"
+        for _name, frequency, peak in SURROUND_CHANNELS
+    )
+    return f"aevalsrc={tones}:channel_layout=5.1:sample_rate=48000:duration={SURROUND_DURATION}"
+
+
 def video_codec_args() -> list[str]:
     encoders = subprocess.run(
         ["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True, check=True
@@ -137,6 +163,15 @@ def main() -> int:
         "[0:v][small]overlay=x='1500+40*sin(t)':y=860[v]",
         "-map", "[v]", *codec,
         str(out / "dark-detail.mkv"),
+    )  # fmt: skip
+
+    print("Creating surround.mkv …")
+    ffmpeg(
+        "-f", "lavfi", "-i", f"testsrc2=size=1280x720:rate=25:duration={SURROUND_DURATION}",
+        "-f", "lavfi", "-i", surround_tones(),
+        *codec, "-c:a", "ac3", "-b:a", "448k",
+        "-metadata:s:a:0", "title=5.1 channel levels",
+        str(out / "surround.mkv"),
     )  # fmt: skip
 
     en.unlink()

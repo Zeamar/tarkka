@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """``tarkka --system-info``: versions and locations, for bug reports.
 
-Release builds are also checked with it after they are built (ADR 0017): it
+Release builds are also checked with it after they are built (ADR 0018): it
 loads libmpv and finds FFmpeg the way the player does, without opening a
 window, and exits with status 1 when either is missing.
 """

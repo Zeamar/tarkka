@@ -129,5 +129,8 @@ class WindowFeatureContext(FeatureContext):
     ) -> None:
         self._window.controls.set_range(f"{self._feature_id}:{group}", start, end, color)
 
+    def add_control_bar_widget(self, widget: QWidget) -> None:
+        self._window.controls.add_feature_widget(widget)
+
     def show_message(self, text: str, *, timeout_ms: int = 2000) -> None:
         self._window.video_area.show_message(text, timeout_ms)

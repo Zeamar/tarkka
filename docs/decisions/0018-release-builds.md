@@ -1,4 +1,4 @@
-# 0017. Release builds: PyInstaller, a Windows zip and a Linux AppImage
+# 0018. Release builds: PyInstaller, a Windows zip and a Linux AppImage
 
 - Status: accepted
 - Date: 2026-11-30

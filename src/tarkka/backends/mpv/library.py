@@ -3,7 +3,7 @@
 
 python-mpv looks for libmpv with :func:`ctypes.util.find_library` when it is
 imported. From source that finds the system's libmpv. A frozen release build
-bundles libmpv (ADR 0017), but ``find_library`` would not find it there: on
+bundles libmpv (ADR 0018), but ``find_library`` would not find it there: on
 Linux it relies on ``ldconfig`` or a compiler, on Windows on ``PATH``, and
 either could pick up another copy first. While python-mpv is imported,
 ``find_library`` therefore answers with the bundled file.

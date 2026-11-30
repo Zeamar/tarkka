@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# PyInstaller build of Tarkka as one folder (docs/decisions/0017-release-builds.md).
+# PyInstaller build of Tarkka as one folder (docs/decisions/0018-release-builds.md).
 #
 # Run through packaging/build.py, which first puts the platform's native files
 # (libmpv, ffmpeg, ffprobe, the icon) into build/native/.

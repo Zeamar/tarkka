@@ -12,7 +12,8 @@ Tarkka is meant as a working tool rather than for evening movie watching:
 
 > **Status:** early development. Phases 1 (basic player), 2 (subtitles as a
 > searchable transcript), 3 (zoom and image adjustments) and 4 (inspection
-> tools: frame step, speed, A–B loop, screenshots, bookmarks) work. See the
+> tools: frame step, speed, A–B loop, screenshots, bookmarks, media
+> information, audio level meter) work. See the
 > [requirements](docs/requirements.md) for the roadmap.
 
 ## Features
@@ -61,6 +62,14 @@ Working now:
   seek bar (hover for the note) and in the Bookmarks panel, export them as
   text. They are saved in a small file next to the video, so they travel
   with it.
+- **Media information** (`I`): container, size, bitrate, codecs, the real
+  resolution (stored and display size), frame rate, bit depth, colour
+  properties, every audio and subtitle track. It says plainly when a file
+  has no audio track or its audio cannot be decoded. 1:1 also shows the
+  resolution on the video.
+- **Audio level meter** on the control bar, per channel. It measures the
+  file's own signal, regardless of Tarkka's volume and mute, so you can
+  tell a silent file from a muted or misrouted system.
 
 Planned (see [docs/requirements.md](docs/requirements.md)):
 
@@ -140,7 +149,7 @@ or `.venv/bin/python -m tarkka`. Options:
 | `F3` / `Shift+F3` | Next / previous search hit |
 | `+` / `-` | Zoom in / out |
 | `0` | Fit the whole frame (reset zoom) |
-| `1` | Actual size, 1:1 |
+| `1` | Actual size, 1:1 (shows the resolution) |
 | `P` | Show / hide the Picture panel |
 | `Ctrl+S` | Screenshot of the view (as shown) |
 | `Ctrl+Shift+S` | Screenshot of the whole frame (full size) |
@@ -148,6 +157,7 @@ or `.venv/bin/python -m tarkka`. Options:
 | `Shift+B` | Bookmark with a note |
 | `PgDn` / `PgUp` | Next / previous bookmark |
 | `Ctrl+B` | Show / hide the Bookmarks panel |
+| `I` | Media information (open / close) |
 | `Ctrl+O` | Open file |
 | `Ctrl+Q` | Quit |
 
@@ -200,7 +210,7 @@ where the same files are.
 python3 scripts/privacy_check.py --install-hook  # check for secrets/personal data before each push
 ```
 
-Release builds (see [ADR 0017](docs/decisions/0017-release-builds.md)) are made
+Release builds (see [ADR 0018](docs/decisions/0018-release-builds.md)) are made
 by GitHub Actions on version tags and on demand. To build the package for the
 current platform locally (on Linux, with `libmpv2` and `ffmpeg` installed):
 

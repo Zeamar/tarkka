@@ -370,3 +370,49 @@ def test_stale_reports_do_not_move_a_dragged_slider(qtbot) -> None:
     player.set_adjustment(Adjustment.CONTRAST, 5)
     player.deliver()  # later changes from elsewhere are shown again
     assert contrast.slider.value() == 5
+
+
+def test_actual_size_shows_the_resolution(setup) -> None:
+    window, _player, feature = setup
+    actual = next(a for a in window.menu("Picture").actions() if a.shortcut().toString() == "1")
+    actual.trigger()
+    assert window.video_area.message_label.text() == "1:1 · 1280 × 720"
+    assert window.video_area.message_label.isVisible()
+
+    # The panel's button does the same.
+    window.video_area.message_label.hide()
+    feature.panel._actual_button.click()
+    assert window.video_area.message_label.isVisible()
+
+
+def test_actual_size_message_names_the_stored_size() -> None:
+    from tarkka.core.media_info import MediaInfo, VideoTrackInfo
+    from tarkka.features.picture.feature import actual_size_message
+
+    square = VideoTrackInfo(id=1, width=320, height=240, selected=True)
+    anamorphic = VideoTrackInfo(
+        id=1, width=720, height=576, display_width=768, display_height=576, selected=True
+    )
+    rotated = VideoTrackInfo(id=1, width=1920, height=1080, rotation=90, selected=True)
+    assert actual_size_message(None, None) == "1:1"
+    assert actual_size_message((320, 240), None) == "1:1 · 320 × 240"
+    assert actual_size_message((320, 240), MediaInfo(video_tracks=(square,))) == ("1:1 · 320 × 240")
+    assert actual_size_message((768, 576), MediaInfo(video_tracks=(anamorphic,))) == (
+        "1:1 · 768 × 576 (stored 720 × 576)"
+    )
+    assert actual_size_message((1080, 1920), MediaInfo(video_tracks=(rotated,))) == (
+        "1:1 · 1080 × 1920 (rotated 90°)"
+    )
+
+
+def test_actual_size_without_video_shows_nothing(qtbot, settings) -> None:
+    feature = PictureFeature()
+    player = FakePlayer()
+    window = MainWindow(
+        player, settings=settings, subtitles=SubtitleStore(player, tools=None), features=[feature]
+    )
+    qtbot.addWidget(window)
+    window.show()
+    feature.zoom.actual_size()
+    assert not window.video_area.message_label.isVisible()
+    window.close()

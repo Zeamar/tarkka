@@ -128,6 +128,13 @@ class ControlBar(QWidget):
         self.set_speed(NORMAL_SPEED)
         self.set_media_loaded(False)
 
+    def add_feature_widget(self, widget: QWidget) -> None:
+        """Add a feature's indicator after the volume slider (and earlier ones)."""
+        widget.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        layout = self.layout()
+        assert isinstance(layout, QHBoxLayout)
+        layout.insertWidget(layout.indexOf(self._subtitles_button), widget)
+
     @property
     def seek_slider(self) -> SeekSlider:
         return self._seek_slider

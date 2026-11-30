@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Release builds (docs/decisions/0017-release-builds.md): a portable Windows zip
+# Release builds (docs/decisions/0018-release-builds.md): a portable Windows zip
 # and a Linux AppImage, made by packaging/build.py.
 #
 # - A tag vX.Y.Z (matching src/tarkka/__init__.py) builds both and creates a

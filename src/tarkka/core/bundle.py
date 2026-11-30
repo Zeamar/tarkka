@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Running from a frozen release build.
 
-Release builds are made with PyInstaller as one folder (ADR 0017): the
+Release builds are made with PyInstaller as one folder (ADR 0018): the
 executable sits next to an ``_internal`` folder that holds Python, Qt,
 libmpv, the FFmpeg programs and their libraries. Nothing here is needed
 when Tarkka runs from source; every function then does nothing or returns

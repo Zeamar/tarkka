@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Build a Tarkka release package for this platform (docs/decisions/0017-release-builds.md).
+"""Build a Tarkka release package for this platform (docs/decisions/0018-release-builds.md).
 
     python packaging/build.py                     # build, check and package
     python packaging/build.py --expect-tag v0.4.0 # also require this version

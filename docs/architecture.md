@@ -9,7 +9,7 @@ phases plug in.
 ```
 ┌──────────────────────────── ui ─────────────────────────────┐
 │  MainWindow ── ControlBar (play/stop, SeekSlider, speed,     │
-│      │                     volume)                           │
+│      │                     volume, feature indicators)       │
 │      ├── VideoArea (hint, overlays, messages + video widget) │
 │      └── WindowFeatureContext ──► feature panels (docks)     │
 └──────────────┬──────────────────────────────┬────────────────┘
@@ -19,15 +19,18 @@ phases plug in.
                │                │  picture (zoom, adjustments) │
                │                │  loop (A–B)   screenshot     │
                │                │  bookmarks (panel, notes)    │
+               │                │  media_info   audio_meter    │
                │                └─────────────┬────────────────┘
 ┌──────────────▼──────────── core ────────────▼────────────────┐
-│  Player (abstract)   timefmt   media   view   picture  speed  │
+│  Player (abstract)   media_info   timefmt   media   view      │
+│  picture   speed                                              │
 │  subtitles: model, srt, ffmpeg, cache, SubtitleStore, search  │
 │  bookmarks: files next to the video, BookmarkStore            │
 └──────────────▲───────────────────────────────────────────────┘
                │ implements
 ┌──────────────┴──────────── backends ────────────────────────┐
-│  mpv: MpvPlayer (libmpv via python-mpv)                      │
+│  mpv: MpvPlayer (libmpv via python-mpv), media_info (mpv     │
+│       properties → MediaInfo, astats → AudioLevels)          │
 │       MpvVideoWidget (QOpenGLWidget + mpv render API)        │
 │  screenshot: ScreenshotWriter (PNG in a worker thread)       │
 └─────────────────────────────────────────────────────────────┘
@@ -37,9 +40,9 @@ Source layout (`src/tarkka/`):
 
 | Package | Responsibility | May import |
 |---------|----------------|------------|
-| `core/` | UI-independent logic: the `Player` interface, time formatting, media file classification, zoom and pan arithmetic (`view`), scaling, adjustment and screenshot types (`picture`), speed steps (`speed`), subtitles (model, FFmpeg extraction, cache, store, search), bookmarks (files, store), running from a release build (`bundle`). | Python stdlib, `PySide6.QtCore` only |
+| `core/` | UI-independent logic: the `Player` interface, media information and audio level types (`media_info`), time formatting, media file classification, zoom and pan arithmetic (`view`), scaling, adjustment and screenshot types (`picture`), speed steps (`speed`), subtitles (model, FFmpeg extraction, cache, store, search), bookmarks (files, store), running from a release build (`bundle`). | Python stdlib, `PySide6.QtCore` only |
 | `backends/` | Implementations of `Player`. Currently only mpv. A backend also provides the widget that shows its video. `backends/screenshot.py` writes screenshots for any backend. | `core`, any Qt module, its engine library |
-| `features/` | Feature modules and their interface (`features/api.py`). Built-in: `transcript`, `picture`, `loop`, `screenshot`, `bookmarks`. | `core`, Qt widgets, `features.api`; not `ui` or `backends` |
+| `features/` | Feature modules and their interface (`features/api.py`). Built-in: `transcript`, `picture`, `loop`, `screenshot`, `bookmarks`, `media_info`, `audio_meter`. | `core`, Qt widgets, `features.api`; not `ui` or `backends` |
 | `ui/` | Windows and controls; hosts the features (`ui/feature_host.py`). Talks to the engine only through `Player`. | `core`, `features`, Qt widgets, `backends` only through `backends.create_player()` |
 | `app.py` | Command line parsing, application setup. `system_info.py`: `--system-info`. | everything |
 
@@ -97,7 +100,9 @@ without video output.
 python-mpv runs an event thread. Property changes (`time-pos`, `duration`,
 `pause`, `volume`, `mute`, `eof-reached`, `track-list`, `sid`,
 `video-out-params`, `speed`, `ab-loop-a`, `ab-loop-b`, the four image
-adjustments) and events (`file-loaded`,
+adjustments, and `video-params`, `audio-params`, `aid`, `vid` and
+`current-ao`, which only trigger a fresh read of the media information)
+and events (`file-loaded`,
 `end-file`, `playback-restart`) arrive there. `MpvPlayer` does nothing on that thread except
 forward the raw value through an internal signal with a queued connection.
 In the GUI thread it then updates its state and emits the public `Player`
@@ -174,6 +179,36 @@ hidden for that one drawing
 `ScreenshotWriter` encodes and writes in a worker thread and reports
 `screenshot_saved` or `screenshot_failed` in the GUI thread.
 
+### Media information and audio levels
+
+`Player.media_info` is a `MediaInfo` snapshot (`core/media_info.py`): the
+container, size, duration and overall bitrate, each video track (stored
+and display size, rotation, frame rate, pixel format and bit depth, colour
+matrix, primaries, transfer, range), each audio track (codec, channels,
+sample rate, language, whether it plays and whether a decoder exists), the
+subtitle tracks and the audio output. `media_info_changed` reports changes;
+the information is valid from `file_loaded` on, and the picture format
+follows once decoding starts. `MediaInfo.audio_status` says whether the
+file has no audio track, audio that cannot be decoded, audio whose output
+device could not be opened, or audio that plays; `audio_problem()` puts
+that into words.
+
+The mpv backend reads `track-list`, `video-params`, `audio-params`,
+`file-format`, `file-size`, `current-ao` and (once) `decoder-list` afresh
+when one of the observed inputs changes, coalescing a burst into one
+update; `backends/mpv/media_info.py` translates them. A track mpv
+deselected has failed; `decoder-list` tells a missing decoder from a
+failing one, and mpv's log message about the audio device marks an output
+failure.
+
+`set_audio_metering(True)` puts FFmpeg's `astats` filter, labelled
+`@tarkka-level`, at the front of mpv's user audio filter chain, before
+volume and mute. While audio plays, the backend reads its per-channel peak
+and RMS every 10 ms (the property holds only the latest audio frame's
+result, and frames pass every 20–25 ms) and emits
+`audio_levels_changed(AudioLevels)` for each reading, delayed by mpv's
+`audio-buffer` (0.2 s), because the filter sees audio before it is heard ([ADR 0018](decisions/0017-media-information-and-audio-meter.md)).
+
 ## User interface
 
 - `MainWindow` owns the player, the `VideoArea` and the `ControlBar`, the
@@ -187,7 +222,9 @@ hidden for that one drawing
   `volume_changed`, `speed_requested`, …) and is updated through setters.
   It never calls the player itself. The position shows milliseconds while
   paused (for frame stepping) and whole seconds while playing; the speed
-  button shows the speed and offers the steps.
+  button shows the speed and offers the steps. Features add small
+  indicators (the level meter) after the volume slider
+  (`add_feature_widget()`); they take no keyboard focus.
 - `SeekSlider` jumps to the clicked position. During dragging it requests
   fast (keyframe) seeks; on release an exact seek. It takes clicks over the
   control bar's whole height (the bar has no vertical margin). The time
@@ -238,6 +275,7 @@ class FeatureContext(ABC):
     def set_seekbar_markers(self, times, *, group="", color=None, labels=None) -> None
     def set_seekbar_range(self, start, end, *, group="", color=None) -> None
     def show_message(self, text, *, timeout_ms=2000) -> None
+    def add_control_bar_widget(self, widget) -> None   # after the volume slider
     video: VideoSurface            # the video area (below)
 
 class VideoSurface(ABC):          # logical pixels; device_pixel_ratio() to output pixels
@@ -293,6 +331,25 @@ Phase 4 added three features
   a tab behind the transcript), the Bookmarks menu (`B`, `Shift+B` with a
   note, `PgDown`/`PgUp`, Export) and blue seek bar marks labelled with the
   notes. Jumps are exact. Storage is `tarkka.core.bookmarks` (below).
+
+Two more show what is in the file
+([ADR 0018](decisions/0017-media-information-and-audio-meter.md)):
+
+- **media_info** (`features/media_info/`) opens and closes the media
+  information window with `I` (View menu). `report.py` turns `MediaInfo`
+  into sections of labelled values (and plain text for Copy) without Qt;
+  `MediaInfoDialog` shows them as a tree, opens without taking the
+  keyboard and follows `media_info_changed`.
+- **audio_meter** (`features/audio_meter/`) puts a `LevelMeter` on the
+  control bar: per channel a bright RMS bar, a dim peak bar beyond it and a
+  mark at the highest peak, moved by `MeterBallistics` (instant rise,
+  20 dB/s fall, mark held 1.5 s, -60 to 0 dBFS), or a status text ("no
+  audio", "can't decode", "no output"). It announces the problem on the
+  video once per file, explains itself when clicked, and switches metering
+  off when hidden (View → Audio level meter).
+
+The picture feature shows the resolution when 1:1 is chosen
+(`ZoomController.actual_size_shown`).
 
 ## Bookmarks
 
@@ -377,7 +434,7 @@ is set before the `QApplication` is created. The window icon is
 
 `packaging/build.py` builds a PyInstaller one-folder bundle for the current
 platform and packages it as a Windows zip or a Linux AppImage
-([ADR 0017](decisions/0017-release-builds.md)); `.github/workflows/release-builds.yml`
+([ADR 0018](decisions/0018-release-builds.md)); `.github/workflows/release-builds.yml`
 runs it. Bundled native files are libmpv, `ffmpeg` and `ffprobe` (with their
 libraries on Linux). In a bundle:
 
@@ -420,5 +477,7 @@ folders; `tarkka --system-info` lists them.
 - The `offscreen` platform cannot composite a `QOpenGLWidget` into its window,
   so tests check rendering with `QOpenGLWidget.grabFramebuffer()`. Checking the
   composited window needs a real display (`QT_QPA_PLATFORM=xcb`).
-- `scripts/make_sample_media.py` generates longer sample videos with subtitle
-  tracks for manual testing.
+- `scripts/make_sample_media.py` generates longer sample videos for manual
+  testing: subtitle tracks, a dark frame for zoom and adjustments, and a 5.1
+  file whose channels play at levels 6 dB apart, so the level meter shows a
+  staircase in channel order.

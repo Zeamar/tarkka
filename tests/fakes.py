@@ -8,6 +8,7 @@ from pathlib import Path
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QWidget
 
+from tarkka.core.media_info import AudioLevels, AudioTrackInfo, MediaInfo, VideoTrackInfo
 from tarkka.core.picture import (
     ADJUSTMENT_NEUTRAL,
     Adjustment,
@@ -23,6 +24,32 @@ from tarkka.core.view import FIT, VideoView
 DEFAULT_VIDEO_SIZE = (1280, 720)
 #: Duration of one frame for :meth:`FakePlayer.step_frame` (25 frames per second).
 FRAME_SECONDS = 0.04
+#: Audio track reported by :meth:`FakePlayer.finish_loading` unless told otherwise.
+DEFAULT_AUDIO_TRACK = AudioTrackInfo(
+    id=1, codec="aac", channels=2, channel_layout="stereo", sample_rate=48000, selected=True
+)
+
+
+def default_media_info(
+    path: Path | None,
+    duration: float,
+    video_size: tuple[int, int] | None,
+    tracks: list[SubtitleTrackInfo],
+) -> MediaInfo:
+    """What :meth:`FakePlayer.finish_loading` reports: square pixels, one AAC track."""
+    video = ()
+    if video_size is not None:
+        width, height = video_size
+        video = (VideoTrackInfo(id=1, codec="h264", width=width, height=height, selected=True),)
+    return MediaInfo(
+        path=path,
+        container="Matroska",
+        duration=duration,
+        video_tracks=video,
+        audio_tracks=(DEFAULT_AUDIO_TRACK,),
+        subtitle_tracks=tuple(tracks),
+        audio_output="null",
+    )
 
 
 class FakePlayer(Player):
@@ -57,6 +84,8 @@ class FakePlayer(Player):
         self.screenshot_error: str | None = None
         self.views: list[VideoView] = []
         self.scaling_modes: list[ScalingMode] = []
+        self._media_info: MediaInfo | None = None
+        self._metering = False
         self.shut_down = False
 
     # -- test helpers ------------------------------------------------------------
@@ -69,13 +98,18 @@ class FakePlayer(Player):
         tracks: list[SubtitleTrackInfo] | None = None,
         start_time: float = 0.0,
         video_size: tuple[int, int] | None = DEFAULT_VIDEO_SIZE,
+        media_info: MediaInfo | None = None,
     ) -> None:
+        """Complete loading. ``media_info`` defaults to :func:`default_media_info`."""
         if path is not None:
             self._path = path
         self._has_media = True
         self.report_video_size(video_size)
         self._start_time = start_time
         self._tracks = list(tracks or [])
+        if media_info is None:
+            media_info = default_media_info(self._path, duration, video_size, self._tracks)
+        self.report_media_info(media_info)
         self.subtitle_tracks_changed.emit(list(self._tracks))
         self.file_loaded.emit(str(self._path))
         self._duration = duration
@@ -90,6 +124,16 @@ class FakePlayer(Player):
             self._video_size = size
             self.video_size_changed.emit(size)
 
+    def report_media_info(self, info: MediaInfo | None) -> None:
+        if info != self._media_info:
+            self._media_info = info
+            self.media_info_changed.emit()
+
+    def report_audio_levels(self, levels: AudioLevels) -> None:
+        """As if the engine had measured these levels (only while metering is on)."""
+        if self._metering:
+            self.audio_levels_changed.emit(levels)
+
     def report_position(self, seconds: float) -> None:
         """As if playback had reached this position."""
         self._position = seconds
@@ -102,6 +146,7 @@ class FakePlayer(Player):
         self._has_media = False
         self._tracks = []
         self.report_video_size(None)
+        self.report_media_info(None)
         self.set_ab_loop(None, None)
 
     def add_subtitle_file(self, path: Path) -> None:
@@ -133,6 +178,10 @@ class FakePlayer(Player):
     @property
     def video_size(self) -> tuple[int, int] | None:
         return self._video_size
+
+    @property
+    def media_info(self) -> MediaInfo | None:
+        return self._media_info
 
     @property
     def video_view(self) -> VideoView:
@@ -248,6 +297,13 @@ class FakePlayer(Player):
     def set_muted(self, muted: bool) -> None:
         self._muted = bool(muted)
         self.muted_changed.emit(self._muted)
+
+    @property
+    def audio_metering(self) -> bool:
+        return self._metering
+
+    def set_audio_metering(self, enabled: bool) -> None:
+        self._metering = bool(enabled)
 
     def create_video_widget(self, parent: QWidget | None = None) -> QWidget:
         widget = QWidget(parent)

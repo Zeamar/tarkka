@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import math
+import time
 from collections.abc import Iterator
 from itertools import pairwise
 from pathlib import Path
@@ -356,3 +358,204 @@ def test_held_frame_step_key_builds_no_backlog(qtbot, player: MpvPlayer, video_c
         lambda: abs(player.position - (1.0 + 2 * FRAME)) < 0.005 and player.paused,
         timeout=TIMEOUT_MS,
     )
+
+
+# -- media information and audio levels ------------------------------------------
+
+
+def media_info(qtbot, player: MpvPlayer, ready=lambda info: True):
+    """The player's media information, once ``ready(info)`` holds."""
+    qtbot.waitUntil(
+        lambda: player.media_info is not None and bool(ready(player.media_info)),
+        timeout=TIMEOUT_MS,
+    )
+    return player.media_info
+
+
+def picture_known(info) -> bool:
+    return info.video is not None and bool(info.video.pixel_format)
+
+
+def test_media_info_of_a_video_with_audio(qtbot, player: MpvPlayer, video_clip: Path) -> None:
+    from tarkka.core.media_info import AudioStatus
+
+    assert player.media_info is None
+    load(qtbot, player, video_clip)
+    # Valid when the file is reported loaded; the picture format follows.
+    assert player.media_info is not None
+    info = media_info(qtbot, player, picture_known)
+    assert info.path == video_clip
+    assert info.container == "Matroska"
+    assert info.file_size == video_clip.stat().st_size
+    assert info.duration == pytest.approx(CLIP_SECONDS, abs=0.1)
+    assert info.bitrate == pytest.approx(info.file_size * 8 / info.duration)
+    video = info.video
+    assert (video.codec, video.stored_size, video.display_size) == ("mpeg4", (320, 240), (320, 240))
+    assert video.fps == 25.0
+    assert (video.pixel_format, video.bit_depth) == ("yuv420p", 8)
+    assert video.color_matrix and video.primaries and video.transfer
+    assert video.decodable
+    info = media_info(qtbot, player, lambda i: i.audio is not None and i.audio.channel_layout)
+    audio = info.audio
+    assert (audio.codec, audio.channels, audio.sample_rate) == ("flac", 1, 44100)
+    assert audio.channel_layout == "mono"
+    assert audio.decodable
+    assert info.audio_status is AudioStatus.PLAYING
+    assert info.audio_output == "null"
+
+
+def test_media_info_of_anamorphic_10_bit_video(
+    qtbot, player: MpvPlayer, anamorphic_clip: Path
+) -> None:
+    from tests.conftest import ANAMORPHIC_DISPLAY_SIZE, ANAMORPHIC_SIZE
+
+    load(qtbot, player, anamorphic_clip)
+    info = media_info(qtbot, player, picture_known)
+    assert info.container == "MP4"
+    video = info.video
+    assert video.codec == "h264"
+    assert video.stored_size == ANAMORPHIC_SIZE
+    assert video.display_size == ANAMORPHIC_DISPLAY_SIZE
+    assert video.bit_depth == 10
+    audio = media_info(qtbot, player, lambda i: i.audio is not None).audio
+    assert (audio.codec, audio.channels, audio.sample_rate) == ("aac", 2, 48000)
+
+
+def test_media_info_without_audio(qtbot, player: MpvPlayer, no_audio_clip: Path) -> None:
+    from tarkka.core.media_info import AudioStatus
+
+    load(qtbot, player, no_audio_clip)
+    info = media_info(qtbot, player, picture_known)
+    assert info.audio_tracks == ()
+    assert info.audio_status is AudioStatus.NO_TRACK
+
+
+def test_media_info_with_undecodable_audio(
+    qtbot, player: MpvPlayer, undecodable_audio_clip: Path
+) -> None:
+    from tarkka.core.media_info import AudioStatus
+
+    load(qtbot, player, undecodable_audio_clip)
+    info = media_info(qtbot, player, picture_known)
+    assert info.audio_status is AudioStatus.CANNOT_DECODE
+    (track,) = info.audio_tracks
+    assert track.decodable is False
+    assert not track.selected
+    assert track.sample_rate == 44100
+
+
+def test_media_info_is_cleared_and_renewed_on_load(
+    qtbot, player: MpvPlayer, video_clip: Path, no_audio_clip: Path
+) -> None:
+    load(qtbot, player, video_clip)
+    media_info(qtbot, player, picture_known)
+    with qtbot.waitSignal(player.media_info_changed, timeout=TIMEOUT_MS):
+        player.load(no_audio_clip)
+    load(qtbot, player, no_audio_clip)
+    info = media_info(qtbot, player, picture_known)
+    assert info.path == no_audio_clip
+    assert info.audio_tracks == ()
+
+
+def test_failed_audio_device_is_reported(qtbot, player: MpvPlayer, video_clip: Path) -> None:
+    load(qtbot, player, video_clip)
+    media_info(qtbot, player)
+    # What mpv logs when it cannot open the audio device (it then deselects
+    # the audio track, which a null output never does).
+    player._on_log("error", "cplayer", "Could not open/initialize audio device -> no sound.")
+    info = media_info(qtbot, player, lambda i: i.audio_output_failed)
+    assert info.audio_output_failed
+
+
+def collect_levels(qtbot, player: MpvPlayer, seconds: float) -> list:
+    levels: list = []
+    player.audio_levels_changed.connect(levels.append)
+    qtbot.wait(round(seconds * 1000))
+    player.audio_levels_changed.disconnect(levels.append)
+    return levels
+
+
+def test_levels_are_measured_before_volume_and_mute(
+    qtbot, player: MpvPlayer, left_tone_clip: Path
+) -> None:
+    player.set_volume(0)
+    player.set_muted(True)
+    player.set_audio_metering(True)
+    assert player.audio_metering
+    load(qtbot, player, left_tone_clip)
+    player.play()
+    levels = collect_levels(qtbot, player, 1.0)
+    assert len(levels) >= 3
+    latest = levels[-1]
+    left, right = latest.channels
+    assert left.peak_db == pytest.approx(-6.0, abs=0.5)
+    assert left.rms_db == pytest.approx(-9.0, abs=0.5)
+    assert right.peak_db == -math.inf
+
+
+def test_surround_levels_arrive_in_channel_order(
+    qtbot, player: MpvPlayer, surround_clip: Path
+) -> None:
+    """Six channels, each at its own level, in FFmpeg's 5.1 order (L R C LFE Ls Rs)."""
+    from tests.conftest import SURROUND_PEAKS
+
+    player.set_audio_metering(True)
+    load(qtbot, player, surround_clip)
+    player.play()
+    levels = collect_levels(qtbot, player, 1.0)
+    assert levels
+    latest = levels[-1]
+    assert len(latest.channels) == 6
+    for channel, peak in zip(latest.channels, SURROUND_PEAKS, strict=True):
+        assert channel.peak_db == pytest.approx(peak, abs=0.5)
+        assert channel.rms_db == pytest.approx(peak - 3.0, abs=0.5)
+    info = media_info(qtbot, player, lambda i: i.audio is not None)
+    assert info.audio.channels == 6
+    assert info.audio.channel_layout.startswith("5.1")
+    assert info.audio.codec == "ac3"
+
+
+def test_every_due_level_reading_is_passed_on(player: MpvPlayer) -> None:
+    """A late timer must not drop readings: each audio frame's levels are emitted."""
+    from tarkka.core.media_info import AudioLevels, ChannelLevel
+
+    readings = [AudioLevels((ChannelLevel(-float(db), -float(db) - 3),)) for db in (30, 20, 30)]
+    old = time.monotonic() - 10.0
+    player._level_queue.extend((old, reading) for reading in readings)
+    emitted: list = []
+    player.audio_levels_changed.connect(emitted.append)
+    player._poll_levels()
+    assert emitted == readings
+    assert not player._level_queue
+
+
+def test_no_levels_while_paused_or_without_audio(
+    qtbot, player: MpvPlayer, left_tone_clip: Path, no_audio_clip: Path
+) -> None:
+    player.set_audio_metering(True)
+    load(qtbot, player, left_tone_clip)
+    player.play()
+    qtbot.waitSignal(player.audio_levels_changed, timeout=TIMEOUT_MS).wait()
+    player.pause()
+    qtbot.waitUntil(lambda: player.paused, timeout=TIMEOUT_MS)
+    assert collect_levels(qtbot, player, 0.4) == []
+
+    load(qtbot, player, no_audio_clip)
+    player.play()
+    assert collect_levels(qtbot, player, 0.6) == []
+
+
+def test_metering_can_be_switched_off(qtbot, player: MpvPlayer, left_tone_clip: Path) -> None:
+    from tarkka.backends.mpv.player import LEVEL_FILTER_LABEL
+
+    def labels() -> list:
+        return [entry.get("label") for entry in player._get_property("af", [])]
+
+    player.set_audio_metering(True)
+    load(qtbot, player, left_tone_clip)
+    player.play()
+    qtbot.waitSignal(player.audio_levels_changed, timeout=TIMEOUT_MS).wait()
+    assert LEVEL_FILTER_LABEL in labels()
+    player.set_audio_metering(False)
+    assert LEVEL_FILTER_LABEL not in labels()
+    assert collect_levels(qtbot, player, 0.4) == []

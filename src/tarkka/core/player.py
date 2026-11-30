@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, Signal
 
+from tarkka.core.media_info import MediaInfo
 from tarkka.core.picture import Adjustment, ScalingMode, ScreenshotKind
 from tarkka.core.view import FIT, VideoView
 
@@ -88,6 +89,13 @@ class Player(QObject):
     #: A screenshot could not be taken or written. Arguments: the intended
     #: path, a human-readable reason.
     screenshot_failed = Signal(str, str)
+    #: :attr:`media_info` changed (a file was opened, a track was selected or
+    #: could not be played, the picture format became known).
+    media_info_changed = Signal()
+    #: New audio levels while metering is on (see :meth:`set_audio_metering`).
+    #: Argument: :class:`~tarkka.core.media_info.AudioLevels`. Nothing is
+    #: reported while no audio is being played (paused, no audio track).
+    audio_levels_changed = Signal(object)
 
     # -- media -----------------------------------------------------------
 
@@ -131,6 +139,16 @@ class Player(QObject):
 
         This is the size the frame is shown at 1:1: after aspect ratio
         correction (non-square pixels) and rotation.
+        """
+        return None
+
+    @property
+    def media_info(self) -> MediaInfo | None:
+        """The open file's container, tracks and audio state; None when nothing is loaded.
+
+        Valid from :attr:`file_loaded` on; details that become known later
+        (the picture format once decoding starts, an audio track that cannot
+        be played) are reported with :attr:`media_info_changed`.
         """
         return None
 
@@ -270,6 +288,18 @@ class Player(QObject):
         raise NotImplementedError
 
     def set_muted(self, muted: bool) -> None:
+        raise NotImplementedError
+
+    @property
+    def audio_metering(self) -> bool:
+        return False
+
+    def set_audio_metering(self, enabled: bool) -> None:
+        """Measure the audio's level and report it with :attr:`audio_levels_changed`.
+
+        The levels are those of the decoded audio, before volume and mute,
+        timed to match what is being heard. Metering stays on across files.
+        """
         raise NotImplementedError
 
     # -- lifecycle -------------------------------------------------------
