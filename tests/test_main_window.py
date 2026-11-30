@@ -279,6 +279,48 @@ def test_zoom_renders_exact_pixels(qtbot, window: MainWindow, checker_clip: Path
     assert _grey_pixels(image, 64) > 100
 
 
+@pytest.mark.parametrize(
+    "renderer", [None, "llvmpipe (LLVM 20.1.2, 256 bits)", "NVIDIA GeForce RTX 5060 Ti/PCIe/SSE2"]
+)
+def test_scalers_follow_the_renderer(
+    qtbot, c_numeric_locale, tmp_path: Path, monkeypatch, renderer: str | None
+) -> None:
+    """Bilinear scaling with a software renderer and an affected libmpv (ADR 0019).
+
+    None keeps the real renderer; the other names pretend to be that renderer.
+    """
+    from tarkka.backends.mpv.player import LUT_FREE_SCALER, needs_lut_free_scalers
+    from tarkka.backends.mpv.video_widget import MpvVideoWidget
+    from tarkka.core.picture import ScalingMode
+
+    if renderer is not None:
+        monkeypatch.setattr(MpvVideoWidget, "_read_renderer", lambda self: renderer)
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    player = MpvPlayer(audio_output="null")
+    defaults = (player._mpv.scale, player._mpv.dscale)
+    win = MainWindow(player, settings=settings)
+    qtbot.addWidget(win)
+    win.resize(640, 480)
+    win.show()
+    try:
+        widget = win.video_area.video_widget
+        qtbot.waitUntil(lambda: widget.has_render_context, timeout=TIMEOUT_MS)
+        assert widget.renderer
+        if renderer is not None:
+            assert widget.renderer == renderer
+        if needs_lut_free_scalers(widget.renderer, player._mpv.mpv_version):
+            expected = (LUT_FREE_SCALER, LUT_FREE_SCALER)
+        else:
+            expected = defaults
+        assert (player._mpv.scale, player._mpv.dscale) == expected
+        player.set_scaling_mode(ScalingMode.SHARP)
+        assert player._mpv.scale == "nearest"
+        player.set_scaling_mode(ScalingMode.SMOOTH)
+        assert player._mpv.scale == expected[0]
+    finally:
+        win.close()
+
+
 # -- screenshots (phase 4) -----------------------------------------------------
 
 

@@ -235,6 +235,86 @@ def test_scaling_mode_changes_only_the_upscaler(c_numeric_locale, hwdec: str, ch
         instance.shutdown()
 
 
+# -- software OpenGL renderers (ADR 0019) ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("renderer", "software"),
+    [
+        ("llvmpipe (LLVM 20.1.2, 256 bits)", True),
+        ("softpipe", True),
+        ("Software Rasterizer", True),
+        ("D3D12 (Microsoft Basic Render Driver)", True),
+        (None, True),
+        ("", True),
+        ("NVIDIA GeForce RTX 5060 Ti/PCIe/SSE2", False),
+        ("AMD Radeon RX 7600 (radeonsi, navi33, LLVM 19.1.1, DRM 3.61)", False),
+        ("Mesa Intel(R) UHD Graphics 630 (CFL GT2)", False),
+        ("virgl (NVIDIA GeForce RTX 5060 Ti)", False),
+    ],
+)
+def test_software_renderer_detection(renderer: str | None, software: bool) -> None:
+    from tarkka.backends.mpv.player import is_software_renderer
+
+    assert is_software_renderer(renderer) is software
+
+
+@pytest.mark.parametrize(
+    ("text", "version"),
+    [
+        ("mpv 0.37.0", (0, 37)),
+        ("mpv v0.42.0", (0, 42)),
+        ("mpv v0.41.0-305-g72d43dc9c9", (0, 41)),
+        ("mpv 1.0.0", (1, 0)),
+        ("", (0, 0)),
+        ("mpv", (0, 0)),
+    ],
+)
+def test_libmpv_version(text: str, version: tuple[int, int]) -> None:
+    from tarkka.backends.mpv.player import libmpv_version
+
+    assert libmpv_version(text) == version
+
+
+@pytest.mark.parametrize(
+    ("renderer", "mpv_version", "needed"),
+    [
+        ("llvmpipe (LLVM 20.1.2, 256 bits)", "mpv 0.37.0", True),
+        ("llvmpipe (LLVM 20.1.2, 256 bits)", "mpv v0.41.0-305-g72d43dc9c9", True),
+        ("llvmpipe (LLVM 20.1.2, 256 bits)", "mpv v0.42.0", False),
+        ("NVIDIA GeForce RTX 5060 Ti/PCIe/SSE2", "mpv 0.37.0", False),
+        (None, "", True),
+    ],
+)
+def test_lut_free_scalers_only_where_needed(
+    renderer: str | None, mpv_version: str, needed: bool
+) -> None:
+    from tarkka.backends.mpv.player import needs_lut_free_scalers
+
+    assert needs_lut_free_scalers(renderer, mpv_version) is needed
+
+
+@pytest.mark.parametrize("hwdec", ["no", "auto-safe"])
+def test_lut_free_scalers_keep_sharp_nearest(c_numeric_locale, hwdec: str) -> None:
+    from tarkka.core.picture import ScalingMode
+
+    instance = MpvPlayer(video_output="null", audio_output="null", hardware_decoding=hwdec)
+    try:
+        chroma = instance._mpv.cscale
+        instance.set_scaling_mode(ScalingMode.SHARP)
+        instance._use_lut_free_scalers()
+        assert instance._mpv.scale == "nearest"
+        assert instance._mpv.dscale == "bilinear"
+        instance.set_scaling_mode(ScalingMode.SMOOTH)
+        assert instance._mpv.scale == "bilinear"
+        # Chroma still follows the upscaler, or stays bilinear (ADR 0010).
+        assert instance._mpv.cscale == chroma
+        instance.set_scaling_mode(ScalingMode.SHARP)
+        assert instance._mpv.scale == "nearest"
+    finally:
+        instance.shutdown()
+
+
 def test_adjustments(qtbot, player: MpvPlayer) -> None:
     from tarkka.core.picture import Adjustment
 

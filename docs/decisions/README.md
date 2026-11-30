@@ -24,6 +24,7 @@ be appended as a dated follow-up section.
 | [0015](0015-inspection-tool-defaults.md) | Inspection tools: controls and defaults | accepted |
 | [0016](0016-bookmarks-next-to-the-video.md) | Bookmarks stored next to the video | accepted |
 | [0017](0017-media-information-and-audio-meter.md) | Media information and the audio level meter | accepted |
+| [0019](0019-bilinear-scaling-with-software-opengl.md) | Bilinear scaling with software OpenGL and libmpv before 0.42 | accepted |
 
 Template for a new record:
 

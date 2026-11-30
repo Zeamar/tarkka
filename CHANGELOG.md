@@ -118,6 +118,12 @@ All notable changes are documented here. The format follows
 
 ### Fixed
 
+- Without a GPU driver (Mesa's llvmpipe software renderer, for example in a
+  virtual machine) the video and the full-frame screenshots could be black
+  or striped with black lines, differently on each start. libmpv before 0.42
+  leaves part of its scaler weight table uninitialised, which software
+  renderers do not ignore. With a software renderer and such a libmpv,
+  smooth scaling is now bilinear (ADR 0019).
 - A file opened at once after start (for example from the command line)
   could be opened before the video widget was ready; a video without an
   audio track then failed with "the file contains no audio or video". The
