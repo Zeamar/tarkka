@@ -143,6 +143,68 @@ def checker_clip(media_dir: Path) -> Path:
 
 
 @pytest.fixture(scope="session")
+def no_audio_clip(media_dir: Path) -> Path:
+    """An H.264 MP4 video without an audio track."""
+    path = media_dir / "no-audio.mp4"
+    _run_ffmpeg(
+        "-f", "lavfi", "-i", f"testsrc2=size=320x240:rate=25:duration={CLIP_SECONDS}",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p",
+        str(path),
+    )  # fmt: skip
+    return path
+
+
+@pytest.fixture(scope="session")
+def undecodable_audio_clip(video_clip: Path, media_dir: Path) -> Path:
+    """Like :func:`video_clip`, but the audio track's codec is unknown to every decoder.
+
+    The Matroska codec id ``A_FLAC`` is replaced by a made-up id of the same
+    length, so the file stays valid and only the audio cannot be decoded.
+    """
+    data = video_clip.read_bytes()
+    assert data.count(b"A_FLAC") == 1
+    path = media_dir / "undecodable-audio.mkv"
+    path.write_bytes(data.replace(b"A_FLAC", b"A_QQQQ"))
+    return path
+
+
+#: Stored and display size of :func:`anamorphic_clip` (pixel aspect ratio 16:15).
+ANAMORPHIC_SIZE = (720, 576)
+ANAMORPHIC_DISPLAY_SIZE = (768, 576)
+
+
+@pytest.fixture(scope="session")
+def anamorphic_clip(media_dir: Path) -> Path:
+    """10-bit H.264 with non-square pixels in MP4, and stereo AAC audio."""
+    path = media_dir / "anamorphic.mp4"
+    _run_ffmpeg(
+        "-f", "lavfi", "-i", f"testsrc2=size=720x576:rate=25:duration={CLIP_SECONDS}",
+        "-f", "lavfi", "-i", f"sine=frequency=440:sample_rate=48000:duration={CLIP_SECONDS}",
+        "-vf", "setsar=16/15", "-c:v", "libx264", "-pix_fmt", "yuv420p10le",
+        "-c:a", "aac", "-ac", "2",
+        str(path),
+    )  # fmt: skip
+    return path
+
+
+@pytest.fixture(scope="session")
+def left_tone_clip(media_dir: Path) -> Path:
+    """Stereo audio: a sine at half of full scale on the left, silence on the right.
+
+    Peak -6 dBFS and RMS -9 dBFS on the left channel.
+    """
+    path = media_dir / "left-tone.mkv"
+    _run_ffmpeg(
+        "-f", "lavfi", "-i", f"testsrc2=size=320x240:rate=25:duration={CLIP_SECONDS}",
+        "-f", "lavfi", "-i",
+        f"aevalsrc='0.5*sin(2*PI*440*t)|0':s=48000:d={CLIP_SECONDS}",
+        "-c:v", "mpeg4", "-q:v", "5", "-c:a", "flac",
+        str(path),
+    )  # fmt: skip
+    return path
+
+
+@pytest.fixture(scope="session")
 def not_media_file(media_dir: Path) -> Path:
     """A file that no engine can play."""
     path = media_dir / "notes.mkv"

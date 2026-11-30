@@ -8,8 +8,9 @@ interface is exercised by real features from the start.
 A feature gets a :class:`FeatureContext` when it is activated. Through it the
 feature controls playback, reads subtitles, stores settings, adds menu
 actions with keyboard shortcuts, adds panels (dock widgets), marks times and
-ranges on the seek bar, shows short messages on the video, and works on the
-video area (mouse input, overlays, cursor; see :class:`VideoSurface`). A
+ranges on the seek bar, shows short messages on the video, puts small
+indicators on the control bar, and works on the video area (mouse input,
+overlays, cursor; see :class:`VideoSurface`). A
 feature should not reach into the main window or other features by any other
 route.
 """
@@ -207,6 +208,17 @@ class FeatureContext(ABC):
         """Shade the seek bar from ``start`` to ``end`` (seconds); None clears it.
 
         Each ``group`` has one range, replacing its earlier one.
+        """
+
+    @abstractmethod
+    def add_control_bar_widget(self, widget: QWidget) -> None:
+        """Show a small widget on the control bar, to the right of the volume slider.
+
+        For indicators such as a level meter. The widget keeps its size hint
+        and is set not to take keyboard focus. It is visible whenever the
+        controls are, also in fullscreen. Draw any text in the widget itself:
+        tooltips over the control bar cover the cursor near the screen's
+        bottom edge.
         """
 
     @abstractmethod

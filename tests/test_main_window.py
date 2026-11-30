@@ -462,3 +462,41 @@ def test_frame_screenshot_with_hardware_decoding_matches_software(
     software = shots("no")
     for number, (first, second) in enumerate(zip(hardware, software, strict=True)):
         assert _max_difference(first, second) <= 2, number
+
+
+def test_audio_meter_and_media_information(
+    qtbot, c_numeric_locale, tmp_path: Path, left_tone_clip: Path, no_audio_clip: Path
+) -> None:
+    from tarkka.features.audio_meter import AudioMeterFeature
+    from tarkka.features.media_info import MediaInfoFeature
+
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    meter_feature, info_feature = AudioMeterFeature(), MediaInfoFeature()
+    window = MainWindow(
+        MpvPlayer(audio_output="null"), settings=settings, features=[meter_feature, info_feature]
+    )
+    qtbot.addWidget(window)
+    window.resize(640, 480)
+    window.show()
+    qtbot.waitExposed(window)
+    player = window._player
+    meter = meter_feature.meter
+    message = window.video_area.message_label
+
+    with qtbot.waitSignal(player.file_loaded, timeout=TIMEOUT_MS):
+        window.open_path(left_tone_clip)
+    player.set_muted(True)
+    player.play()
+    # Two channels: the tone on the left, silence on the right, although muted.
+    qtbot.waitUntil(lambda: len(meter.channels) == 2, timeout=TIMEOUT_MS)
+    qtbot.waitUntil(lambda: meter.channels[0].rms_db > -12, timeout=TIMEOUT_MS)
+    assert meter.channels[1].rms_db == -60.0
+    info_feature.show()
+    qtbot.waitUntil(lambda: "320 × 240" in info_feature.dialog.text(), timeout=TIMEOUT_MS)
+
+    with qtbot.waitSignal(player.file_loaded, timeout=TIMEOUT_MS):
+        window.open_path(no_audio_clip)
+    qtbot.waitUntil(lambda: meter.status == "no audio", timeout=TIMEOUT_MS)
+    assert message.isVisible() and message.text() == "No audio track"
+    assert "No audio track" in info_feature.dialog.text()
+    window.close()

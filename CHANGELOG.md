@@ -8,6 +8,26 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- Media information and audio diagnostics (phase 4):
+  - Media information window (`I`, View menu): the file (container, size,
+    duration, overall bitrate), each video track (codec, stored and display
+    size, frame rate, pixel format and bit depth, colour matrix, primaries,
+    transfer, range), each audio track (codec, channels, sample rate,
+    language, audio output) and the subtitle tracks. "No audio track", audio
+    that cannot be decoded and an audio device that could not be opened are
+    marked. Copy puts the information on the clipboard as text.
+  - 1:1 shows the video's resolution on screen, for example
+    "1:1 · 1280 × 720", with the stored size when pixels are not square.
+  - Audio level meter on the control bar, one bar per channel (RMS as a
+    bright bar, the peak as a dim bar beyond it, and a mark held at the
+    highest peak). It measures the file's audio before
+    Tarkka's volume and mute, so a silent file can be told from a muted
+    system. Without audible audio it says "no audio", "can't decode" or
+    "no output", and the reason appears on the video when the file opens;
+    clicking the meter reads out the levels. View → Audio level meter hides
+    it.
+  - Feature interface: `Player.media_info`, audio level metering, and a
+    place for small widgets on the control bar.
 - Inspection tools (phase 4):
   - Frame step forward and back (`.` / `,`), which pauses. While paused the
     time shows milliseconds (`01:23.040`). Holding `.` shows one frame after

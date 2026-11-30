@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from PySide6.QtGui import QAction, QActionGroup
 
+from tarkka.core.media_info import MediaInfo
 from tarkka.features.api import Corner, Feature, FeatureContext, PanelArea
 from tarkka.features.picture.overview import OverviewInset
 from tarkka.features.picture.panel import PicturePanel
@@ -17,6 +18,25 @@ SCALING_LABELS = {
     ScalingChoice.SMOOTH: "S&mooth scaling",
     ScalingChoice.SHARP: "S&harp pixels",
 }
+
+
+def actual_size_message(size: tuple[int, int] | None, info: MediaInfo | None) -> str:
+    """The on-screen message for 1:1: the size shown, and the stored size if different.
+
+    ``size`` is the player's video size (aspect ratio and rotation applied).
+    """
+    if size is None:
+        return "1:1"
+    text = f"1:1 · {size[0]} × {size[1]}"
+    video = info.video if info is not None else None
+    if video is None:
+        return text
+    details = []
+    if video.stored_size is not None and video.display_size != video.stored_size:
+        details.append(f"stored {video.stored_size[0]} × {video.stored_size[1]}")
+    if video.rotation:
+        details.append(f"rotated {video.rotation}°")
+    return f"{text} ({', '.join(details)})" if details else text
 
 
 class PictureFeature(Feature):
@@ -55,6 +75,10 @@ class PictureFeature(Feature):
             )
 
         zoom.view_changed.connect(show_overview)
+        # The resolution, so 1:1 doubles as a quick way to see it.
+        zoom.actual_size_shown.connect(
+            lambda: context.show_message(actual_size_message(player.video_size, player.media_info))
+        )
 
         panel = PicturePanel(player, zoom, lambda choice: self._choose_scaling(context, choice))
         self.panel = panel

@@ -47,6 +47,8 @@ class ZoomController(QObject):
     view_changed = Signal(object)
     #: The scaling choice changed. Argument: :class:`ScalingChoice`.
     scaling_choice_changed = Signal(object)
+    #: The picture was set to 1:1 on request (not when 1:1 is kept on resize).
+    actual_size_shown = Signal()
 
     def __init__(self, player: Player, surface: VideoSurface, parent: QObject | None = None):
         super().__init__(parent)
@@ -114,6 +116,7 @@ class ZoomController(QObject):
             return
         self._actual_size = True
         self._set_view(geometry.with_scale(self._view, 1.0), geometry)
+        self.actual_size_shown.emit()
 
     def pan_by(self, dx: float, dy: float) -> None:
         """Move the picture by (dx, dy) logical pixels."""
