@@ -109,3 +109,11 @@ with libmpv 0.42 in the Windows build job).
   time, up to `video-timing-offset` (50 ms), on the GUI thread. That is
   unchanged and the same on every version; it is the next thing to look at
   if sliders still feel slow.
+
+## Verification
+
+Checked by hand with the Windows zip built from this change, on a Windows 11
+machine with a slower CPU and integrated graphics: the picture follows the
+adjustment sliders smoothly during playback, and the audio no longer drops
+out while adjusting or zooming. The render thread tests pass with the
+bundled libmpv 0.42 in the Windows build job.

@@ -162,4 +162,5 @@ folder names with ä and ö show correctly in PowerShell.
 Retested on two Windows 11 machines with the fix: no more crashes; picture
 adjustments and zoom are smoother than before but still less smooth than on
 Linux, with occasional audio underruns while a slider moves. That is
-followed up separately (property changes from the render thread).
+followed up separately (property changes from the render thread) and
+fixed by [ADR 0021](0021-renderer-options-without-waiting.md).
