@@ -75,9 +75,28 @@ Planned (see [docs/requirements.md](docs/requirements.md)):
 
 - Speech recognition for videos without subtitles, OCR for image subtitles
 
-## Requirements
+## Installation (test builds)
 
-- Linux (Windows and macOS are planned)
+Test builds (versions 0.x) are attached to the releases of this repository.
+They include everything Tarkka needs, libmpv and FFmpeg too.
+
+- **Windows (64-bit):** unzip `tarkka-<version>-windows-x64.zip` anywhere
+  and run `tarkka.exe` in the unzipped folder. The build is not signed, so
+  Windows SmartScreen may warn before the first start ("More info" → "Run
+  anyway").
+- **Linux (x86-64):** make `Tarkka-<version>-x86_64.AppImage` executable
+  (`chmod +x`) and run it. It needs glibc 2.39 or newer (Ubuntu 24.04,
+  Linux Mint 22, Debian 13, Fedora 40 or later) and FUSE (`fusermount`,
+  from the `fuse3` or `fuse` package); without FUSE, start it with
+  `--appimage-extract-and-run`.
+
+`tarkka --system-info` shows the version and where Tarkka keeps its log,
+cache and settings. Each package has a `LICENSES` folder and
+`THIRD-PARTY-NOTICES.txt` for the software it includes.
+
+## Requirements (from source)
+
+- Linux (the Windows build is a test build; macOS is planned)
 - Python 3.11 or newer
 - libmpv (Debian/Ubuntu/Mint: `sudo apt install libmpv2`)
 - FFmpeg (`sudo apt install ffmpeg`), for reading subtitles inside videos,
@@ -105,6 +124,7 @@ or `.venv/bin/python -m tarkka`. Options:
 |--------|---------|
 | `--hwdec MODE` | Hardware decoding mode for mpv, e.g. `auto-safe`. Default `no` (software decoding, most reliable frames; see [ADR 0005](docs/decisions/0005-software-decoding-by-default.md)). With hardware decoding, colour is scaled bilinearly to avoid a rendering fault ([ADR 0010](docs/decisions/0010-bilinear-chroma-with-hardware-decoding.md)). |
 | `--debug` | Verbose logging |
+| `--system-info` | Show versions, where libmpv and FFmpeg were found and where Tarkka keeps its files |
 | `--version` | Show the version |
 
 ### Keyboard shortcuts
@@ -153,6 +173,9 @@ one.
 
 ## Troubleshooting
 
+The paths below are for Linux; on Windows, `tarkka --system-info` shows
+where the same files are.
+
 - **Subtitle cache.** Text extracted from videos is kept in
   `~/.cache/tarkka/subtitles/` (at most 100 MB). It is safe to delete.
 - **Bookmark files.** A video's bookmarks are in `<video name>.tarkka.json`
@@ -167,8 +190,8 @@ one.
   `tarkka.log.1` … `.3`). Use `--debug` for more detail.
 - **Crashes.** If the program crashes, the stacks of all threads are written to
   `~/.local/state/tarkka/crash.log`.
-- **Hangs.** If the program stops responding, write its stacks to `crash.log`
-  without stopping it, then include that file in a bug report:
+- **Hangs** (Linux). If the program stops responding, write its stacks to
+  `crash.log` without stopping it, then include that file in a bug report:
 
   ```bash
   pkill -USR1 -f tarkka
@@ -186,6 +209,21 @@ one.
 .venv/bin/python scripts/make_sample_media.py   # sample videos into samples/
 python3 scripts/privacy_check.py --install-hook  # check for secrets/personal data before each push
 ```
+
+Release builds (see [ADR 0018](docs/decisions/0018-release-builds.md)) are made
+by GitHub Actions on version tags and on demand. To build the package for the
+current platform locally (on Linux, with `libmpv2` and `ffmpeg` installed):
+
+```bash
+uv venv --python 3.12 build/venv
+uv pip install --python build/venv/bin/python --require-hashes -r packaging/requirements.txt
+uv pip install --python build/venv/bin/python --no-deps .
+build/venv/bin/python packaging/build.py      # → dist/Tarkka-<version>-x86_64.AppImage
+```
+
+A release: set the version in `src/tarkka/__init__.py`, date its section in
+`CHANGELOG.md`, commit, and push a tag `v<version>`; the workflow then creates
+a draft release with both packages.
 
 The privacy check scans the commits about to be pushed for secrets, e-mail
 addresses, home directory paths and any personal patterns listed in an

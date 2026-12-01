@@ -6,8 +6,30 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-30
+
+The first test build, after phases 1–4.
+
 ### Added
 
+- Test release builds: a portable Windows zip and a Linux AppImage, both
+  with libmpv and FFmpeg included, built by GitHub Actions. A version tag
+  creates a draft release; each package lists its third-party components,
+  their licences and where their source is (ADR 0018). Windows: libmpv
+  0.42.0 (mpv's own build), FFmpeg 9.1 (gyan.dev essentials). Linux: mpv
+  0.37 and FFmpeg 6.1 from Ubuntu 24.04; needs glibc 2.39 or newer.
+- `--system-info` shows the versions, where libmpv and FFmpeg were found
+  and where Tarkka keeps its log, cache and settings; it exits with status
+  1 when libmpv or FFmpeg is missing.
+- An application icon.
+- FFmpeg is looked for next to the program before `PATH`, and its output is
+  read in a way that also works on Windows, where it runs without a
+  console window.
+- mpv's built-in Lua scripts (on-screen controller, stats, console, …) are
+  no longer loaded; Tarkka uses none of them. On Windows their LuaJIT
+  errors, though handled, made the crash reporter dump all threads while
+  they ran, which stalled playback and crashed the first Windows test
+  build. Windows crash logs now record only real crashes (ADR 0018).
 - Media information and audio diagnostics (phase 4):
   - Media information window (`I`, View menu): the file (container, size,
     duration, overall bitrate), each video track (codec, stored and display

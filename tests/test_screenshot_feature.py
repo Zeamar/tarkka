@@ -151,4 +151,4 @@ def test_open_folder_creates_it(setup, tmp_path: Path, monkeypatch) -> None:
     )
     feature.open_folder()
     assert (tmp_path / "shots").is_dir()
-    assert opened == [str(tmp_path / "shots")]
+    assert [Path(path) for path in opened] == [tmp_path / "shots"]

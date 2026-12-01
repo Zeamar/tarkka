@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Tarkka
+GenericName=Video Player
+Comment=Video player for close inspection: subtitle search, synced transcript, zoom
+Exec=tarkka %f
+Icon=tarkka
+Terminal=false
+Categories=AudioVideo;Video;Player;Qt;
+MimeType=video/mp4;video/x-matroska;video/webm;video/x-msvideo;video/quicktime;video/mpeg;video/ogg;video/x-flv;video/mp2t;
+Keywords=video;player;subtitles;transcript;search;zoom;

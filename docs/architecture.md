@@ -40,11 +40,11 @@ Source layout (`src/tarkka/`):
 
 | Package | Responsibility | May import |
 |---------|----------------|------------|
-| `core/` | UI-independent logic: the `Player` interface, media information and audio level types (`media_info`), time formatting, media file classification, zoom and pan arithmetic (`view`), scaling, adjustment and screenshot types (`picture`), speed steps (`speed`), subtitles (model, FFmpeg extraction, cache, store, search), bookmarks (files, store). | Python stdlib, `PySide6.QtCore` only |
+| `core/` | UI-independent logic: the `Player` interface, media information and audio level types (`media_info`), time formatting, media file classification, zoom and pan arithmetic (`view`), scaling, adjustment and screenshot types (`picture`), speed steps (`speed`), subtitles (model, FFmpeg extraction, cache, store, search), bookmarks (files, store), running from a release build (`bundle`). | Python stdlib, `PySide6.QtCore` only |
 | `backends/` | Implementations of `Player`. Currently only mpv. A backend also provides the widget that shows its video. `backends/screenshot.py` writes screenshots for any backend. | `core`, any Qt module, its engine library |
 | `features/` | Feature modules and their interface (`features/api.py`). Built-in: `transcript`, `picture`, `loop`, `screenshot`, `bookmarks`, `media_info`, `audio_meter`. | `core`, Qt widgets, `features.api`; not `ui` or `backends` |
 | `ui/` | Windows and controls; hosts the features (`ui/feature_host.py`). Talks to the engine only through `Player`. | `core`, `features`, Qt widgets, `backends` only through `backends.create_player()` |
-| `app.py` | Command line parsing, application setup. | everything |
+| `app.py` | Command line parsing, application setup. `system_info.py`: `--system-info`. | everything |
 
 ### Dependency rules
 
@@ -207,7 +207,7 @@ volume and mute. While audio plays, the backend reads its per-channel peak
 and RMS every 10 ms (the property holds only the latest audio frame's
 result, and frames pass every 20–25 ms) and emits
 `audio_levels_changed(AudioLevels)` for each reading, delayed by mpv's
-`audio-buffer` (0.2 s), because the filter sees audio before it is heard ([ADR 0017](decisions/0017-media-information-and-audio-meter.md)).
+`audio-buffer` (0.2 s), because the filter sees audio before it is heard ([ADR 0018](decisions/0017-media-information-and-audio-meter.md)).
 
 ## User interface
 
@@ -333,7 +333,7 @@ Phase 4 added three features
   notes. Jumps are exact. Storage is `tarkka.core.bookmarks` (below).
 
 Two more show what is in the file
-([ADR 0017](decisions/0017-media-information-and-audio-meter.md)):
+([ADR 0018](decisions/0017-media-information-and-audio-meter.md)):
 
 - **media_info** (`features/media_info/`) opens and closes the media
   information window with `I` (View menu). `report.py` turns `MediaInfo`
@@ -414,7 +414,12 @@ own messages and uncaught exceptions (also from Qt slots) to the terminal and
 to a rotating log file. `faulthandler` writes the stacks of all threads to a
 crash file on a hard crash, and on demand with `kill -USR1 <pid>` when the
 program hangs. Problems can then be investigated even after the terminal is
-closed.
+closed. On Windows an unhandled-exception filter writes the crash file
+instead of `faulthandler`, whose handler also fires on exceptions that
+libraries raise and handle themselves ([ADR 0018](decisions/0018-release-builds.md)).
+
+mpv's built-in Lua scripts (OSC, stats, console, …) are not loaded; the
+Qt interface replaces them.
 
 Ctrl+C in the terminal closes the window cleanly (a second Ctrl+C kills the
 process). The signal handler only schedules the close: Python runs signal
@@ -425,10 +430,36 @@ middle of painting a frame, and shutting mpv down there crashes.
 
 `QGuiApplication.setDesktopFileName()` is not called yet. When it is set, Qt
 registers the application with the desktop portal, which fails with a warning
-unless a matching `tarkka.desktop` file is installed. Packaging will install
-one, and then the name is set before the `QApplication` is created.
+unless a matching `tarkka.desktop` file is installed. The AppImage carries a
+desktop file but does not install it; once a package installs one, the name
+is set before the `QApplication` is created. The window icon is
+`tarkka/resources/tarkka.svg`.
+
+## Release builds
+
+`packaging/build.py` builds a PyInstaller one-folder bundle for the current
+platform and packages it as a Windows zip or a Linux AppImage
+([ADR 0018](decisions/0018-release-builds.md)); `.github/workflows/release-builds.yml`
+runs it. Bundled native files are libmpv, `ffmpeg` and `ffprobe` (with their
+libraries on Linux). In a bundle:
+
+- `tarkka.core.bundle` knows the bundle folders (the executable's folder and
+  PyInstaller's `_internal`). `FfmpegTools.find()` looks there before `PATH`.
+- `tarkka.backends.mpv.library` makes python-mpv load the bundled libmpv; the
+  `tarkka.backends.mpv` package imports it before anything imports `mpv`.
+- On Linux the launcher sets `LD_LIBRARY_PATH` to the bundle and restarts
+  itself. `app.main()` restores the user's value at once (the loader has
+  already read it), so programs Tarkka starts see the user's environment;
+  bundled programs get the bundle's library folder explicitly
+  (`bundle.program_env()`).
+- `tarkka --system-info` reports versions and where libmpv, the FFmpeg
+  libraries and programs and Tarkka's files are; the build runs it as a
+  check.
 
 ## Settings and data locations
+
+Locations come from `QStandardPaths`, so other platforms use their own
+folders; `tarkka --system-info` lists them.
 
 | What | Where (Linux) |
 |------|---------------|
