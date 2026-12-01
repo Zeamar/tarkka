@@ -158,3 +158,8 @@ Two changes, both keeping the decision above:
 
 Also: `--system-info` writes in the console's code page on Windows, so
 folder names with ä and ö show correctly in PowerShell.
+
+Retested on two Windows 11 machines with the fix: no more crashes; picture
+adjustments and zoom are smoother than before but still less smooth than on
+Linux, with occasional audio underruns while a slider moves. That is
+followed up separately (property changes from the render thread).

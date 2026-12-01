@@ -23,6 +23,8 @@ on:
       - "src/tarkka/core/bundle.py"
       - "src/tarkka/backends/mpv/library.py"
       - "src/tarkka/system_info.py"
+      - "src/tarkka/diagnostics.py"
+      - "src/tarkka/app.py"
 
 permissions:
   contents: read

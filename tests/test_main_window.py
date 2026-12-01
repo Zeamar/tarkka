@@ -24,6 +24,10 @@ from tarkka.backends.mpv import MpvPlayer  # noqa: E402
 from tarkka.ui.main_window import KEY_VOLUME, MainWindow  # noqa: E402
 
 TIMEOUT_MS = 8000
+#: Waiting for a freshly opened file's first frame. Without a GPU (CI runs on
+#: Mesa's llvmpipe) mpv compiles its shaders on the CPU first, which has taken
+#: longer than TIMEOUT_MS; a passing test does not wait longer for it.
+FIRST_FRAME_TIMEOUT_MS = 30000
 
 
 @pytest.fixture
@@ -62,7 +66,7 @@ def test_open_file_renders_video(qtbot, window: MainWindow, video_clip: Path) ->
     def frame_is_drawn() -> bool:
         return colourful_pixels(video_widget.grabFramebuffer()) > 50
 
-    qtbot.waitUntil(frame_is_drawn, timeout=TIMEOUT_MS)
+    qtbot.waitUntil(frame_is_drawn, timeout=FIRST_FRAME_TIMEOUT_MS)
 
 
 def test_file_opened_right_after_show_gets_video(
@@ -92,7 +96,10 @@ def test_file_opened_right_after_show_gets_video(
         player.pause()
         player.seek(1.0)
         widget = win.video_area.video_widget
-        qtbot.waitUntil(lambda: colourful_pixels(widget.grabFramebuffer()) > 50, timeout=TIMEOUT_MS)
+        qtbot.waitUntil(
+            lambda: colourful_pixels(widget.grabFramebuffer()) > 50,
+            timeout=FIRST_FRAME_TIMEOUT_MS,
+        )
         assert errors == []
     finally:
         win.close()
