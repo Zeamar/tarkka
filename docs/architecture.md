@@ -114,6 +114,18 @@ by future plugins, never run on an engine thread and need no locks. (An
 earlier version emitted the public signals directly from the mpv thread; late
 queued calls to already-deleted receivers then caused intermittent crashes.)
 
+The GUI thread is also mpv's **render thread**, and it must not wait for mpv
+while mpv waits for a frame to be rendered. Since mpv 0.38 a change of a
+renderer option (the image adjustments, the scaler) makes mpv's core wait for
+the video output thread, which waits for the render thread; a synchronous
+change then stalls playback for 200 ms. `MpvPlayer` therefore changes these
+options asynchronously through `AsyncPropertySetter`
+(`backends/mpv/async_setter.py`): one change at a time, a newer value
+replacing a waiting one. While a change is under way, work that needs
+synchronous calls (zoom and pan, screenshots, level meter readings, media
+information) waits until mpv has answered. See
+[ADR 0021](decisions/0021-renderer-options-without-waiting.md).
+
 ### Locale
 
 libmpv refuses to start unless `LC_NUMERIC` is `C`. `QApplication` resets the

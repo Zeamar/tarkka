@@ -6,6 +6,16 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Picture adjustments and zooming no longer stall playback with libmpv 0.38
+  and newer (the Windows build has 0.42): a moved slider updated the picture
+  late and at a low frame rate, and adjusting or zooming could make the
+  audio drop out ("Audio device underrun detected"). Since mpv 0.38 a
+  renderer option change makes mpv wait for the GUI thread, which draws the
+  video; Tarkka now changes these options without waiting for mpv, one at a
+  time (ADR 0021).
+
 ## [0.4.0] - 2026-11-30
 
 The first test build, after phases 1–4.

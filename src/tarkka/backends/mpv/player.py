@@ -6,6 +6,11 @@ thread. They do nothing but forward the raw value through the internal
 ``_backend_event`` signal, which is queued to the GUI thread. All state
 changes and all public signals happen in the GUI thread, so receivers (also
 plain Python callables, e.g. in future plugins) never run on an mpv thread.
+
+The GUI thread is also mpv's render thread. Renderer options (image
+adjustments, the scaler) are therefore changed without waiting for mpv, and
+no synchronous call is made while such a change is under way
+(docs/decisions/0021, :mod:`tarkka.backends.mpv.async_setter`).
 """
 
 from __future__ import annotations
@@ -20,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 import mpv
 from PySide6.QtCore import Qt, QTimer, Signal, Slot
 
+from tarkka.backends.mpv.async_setter import AsyncPropertySetter
 from tarkka.backends.mpv.library import BUILTIN_SCRIPT_OPTIONS, supported_options
 from tarkka.backends.mpv.media_info import (
     audio_levels_from_metadata,
@@ -40,6 +46,8 @@ from tarkka.core.speed import NORMAL_SPEED, clamp_speed
 from tarkka.core.view import FIT, VideoView
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from PySide6.QtGui import QImage
     from PySide6.QtWidgets import QWidget
 
@@ -136,6 +144,13 @@ RENDER_CONTEXT_WAIT_MS = 3000
 #: A forward frame step not reported finished by then no longer blocks the next.
 FRAME_STEP_TIMEOUT_MS = 1000
 
+# Keys of work that waits while a renderer option change is under way; a
+# newer request with the same key replaces the waiting one.
+_IDLE_VIDEO_VIEW = "video-view"
+_IDLE_MEDIA_INFO = "media-info"
+_IDLE_LEVELS = "levels"
+_IDLE_VIDEO_OUT_PARAMS = "video-out-params"
+
 
 def subtitle_tracks_from_track_list(track_list: Any) -> list[SubtitleTrackInfo]:
     """Convert mpv's ``track-list`` property into engine-neutral subtitle track infos."""
@@ -204,6 +219,11 @@ class MpvPlayer(Player):
     Zoom and pan map to ``video-unscaled``, ``video-zoom`` and
     ``video-pan-x/y`` (docs/decisions/0011). Screenshots are drawn through
     the render API by the video widget (docs/decisions/0014).
+
+    Image adjustments and the scaler are set asynchronously: the setters
+    return before mpv has applied the value, and quick successive values
+    are merged (docs/decisions/0021). The new values are reported through
+    ``adjustment_changed`` as before.
     """
 
     #: Internal: (name, value) forwarded from mpv's threads to the GUI thread.
@@ -318,10 +338,12 @@ class MpvPlayer(Player):
         self._media_info_timer = QTimer(self)
         self._media_info_timer.setSingleShot(True)
         self._media_info_timer.setInterval(0)
-        self._media_info_timer.timeout.connect(self._update_media_info)
+        self._media_info_timer.timeout.connect(self._request_media_info_update)
         self._level_timer = QTimer(self)
         self._level_timer.setInterval(LEVEL_POLL_MS)
         self._level_timer.timeout.connect(self._poll_levels)
+        #: Renderer options: changed asynchronously, one at a time (ADR 0021).
+        self._render_options = AsyncPropertySetter(self._send_property_async, self)
 
         self._mpv = mpv.MPV(log_handler=self._on_log, loglevel="warn", **options)
         # ScalingMode.SMOOTH restores mpv's own default upscaler.
@@ -405,7 +427,13 @@ class MpvPlayer(Player):
 
     def set_video_view(self, view: VideoView) -> None:
         self._video_view = view
-        self._apply_video_view(view)
+        # Synchronous, so that no frame is drawn half-way, and therefore not
+        # while a renderer option change is under way (ADR 0021). Only the
+        # latest view waits.
+        self._render_options.when_idle(self._apply_current_video_view, _IDLE_VIDEO_VIEW)
+
+    def _apply_current_video_view(self) -> None:
+        self._apply_video_view(self._video_view)
 
     def _apply_video_view(self, view: VideoView) -> None:
         # mpv only draws when the video widget asks it to, in the GUI thread,
@@ -432,15 +460,19 @@ class MpvPlayer(Player):
     def set_scaling_mode(self, mode: ScalingMode) -> None:
         self._scaling_mode = mode
         scaler = SHARP_SCALER if mode is ScalingMode.SHARP else self._smooth_scaler
-        self._set_property("scale", scaler)
+        self._render_options.set("scale", scaler)
 
     def adjustment(self, kind: Adjustment) -> float:
         return self._adjustments[kind]
 
     def set_adjustment(self, kind: Adjustment, value: float) -> None:
-        self._set_property(kind.value, clamp_adjustment(value))
+        self._render_options.set(kind.value, clamp_adjustment(value))
 
     def save_screenshot(self, path: Path, kind: ScreenshotKind) -> None:
+        # Drawn once the adjustments and the view set before have been applied.
+        self._render_options.when_idle(lambda: self._save_screenshot_now(path, kind))
+
+    def _save_screenshot_now(self, path: Path, kind: ScreenshotKind) -> None:
         image, reason = self._draw_screenshot(kind)
         if image is None:
             log.warning("Screenshot %s failed: %s", path, reason)
@@ -603,6 +635,8 @@ class MpvPlayer(Player):
     def shutdown(self) -> None:
         if self._shut_down:
             return
+        # Changes not sent yet no longer matter.
+        self._render_options.close()
         # Pause first: tearing down the renderer stalls the playback loop for
         # a moment, and audio still playing then runs dry ("Audio device
         # underrun detected"). Setting the property returns once mpv applied it.
@@ -642,6 +676,26 @@ class MpvPlayer(Player):
             setattr(self._mpv, name, value)
         except (SystemError, RuntimeError, ValueError, TypeError) as exc:
             log.debug("Setting mpv property %s=%r failed: %s", name, value, exc)
+
+    def _send_property_async(self, name: str, value: Any, done: Callable[[], None]) -> bool:
+        """Start setting a property without waiting; ``done()`` follows from mpv's thread."""
+        if self._shut_down:
+            return False
+
+        # Runs on mpv's event thread.
+        def finished(error: BaseException | None, _result: Any) -> None:
+            if error is not None:
+                log.debug("Setting mpv property %s=%r failed: %s", name, value, error)
+            done()
+
+        try:
+            # The "set" command is the same as mpv_set_property_async(); both
+            # are safe on the render thread. python-mpv offers only commands.
+            self._mpv.command_async("set", name, value, callback=finished)
+        except (SystemError, RuntimeError, ValueError, TypeError) as exc:
+            log.debug("Setting mpv property %s=%r failed: %s", name, value, exc)
+            return False
+        return True
 
     def _get_property(self, name: str, default: Any = None) -> Any:
         if self._shut_down:
@@ -777,9 +831,12 @@ class MpvPlayer(Player):
         # mpv does not report video-out-params again when a newly opened file
         # has the same parameters as the previous one; by the time playback
         # (re)starts they are set, so read them here too.
-        self._on_video_out_params(self._get_property("video_out_params"))
+        self._render_options.when_idle(self._read_video_out_params, _IDLE_VIDEO_OUT_PARAMS)
         # Levels measured before a seek are not going to be heard.
         self._level_queue.clear()
+
+    def _read_video_out_params(self) -> None:
+        self._on_video_out_params(self._get_property("video_out_params"))
 
     def _on_adjustment(self, kind: Adjustment, value: Any) -> None:
         if value is None:
@@ -793,7 +850,7 @@ class MpvPlayer(Player):
         self._has_media = True
         self._eof = False
         self._start_time = self._read_start_time()
-        self._update_media_info()
+        self._request_media_info_update()
         self._update_level_timer()
         self.file_loaded.emit(str(self._current_path or ""))
 
@@ -806,6 +863,9 @@ class MpvPlayer(Player):
     def _schedule_media_info_update(self, _value: Any = None) -> None:
         if self._has_media:
             self._media_info_timer.start()
+
+    def _request_media_info_update(self) -> None:
+        self._render_options.when_idle(self._update_media_info, _IDLE_MEDIA_INFO)
 
     def _update_media_info(self) -> None:
         """Read the media information afresh; report it when it changed."""
@@ -842,7 +902,16 @@ class MpvPlayer(Player):
             # Paused audio is heard only after playback resumes, if at all.
             self._level_queue.clear()
 
+    def _poll_levels_if_metering(self) -> None:
+        if self._level_timer.isActive():
+            self._poll_levels()
+
     def _poll_levels(self) -> None:
+        if self._render_options.busy:
+            # Read when the change has finished, if still metering: a level
+            # reading is not worth a stall, and a long drag must not stop the meter.
+            self._render_options.when_idle(self._poll_levels_if_metering, _IDLE_LEVELS)
+            return
         now = time.monotonic()
         raw = self._get_property(LEVEL_PROPERTY)
         # The result stays the same while no new audio passes the filter
