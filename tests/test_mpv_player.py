@@ -529,7 +529,13 @@ def test_media_info_of_a_video_with_audio(qtbot, player: MpvPlayer, video_clip: 
     assert (video.pixel_format, video.bit_depth) == ("yuv420p", 8)
     assert video.color_matrix and video.primaries and video.transfer
     assert video.decodable
-    info = media_info(qtbot, player, lambda i: i.audio is not None and i.audio.channel_layout)
+    # mpv may report the audio format before it names the audio output; the
+    # information is updated again when the output is known.
+    info = media_info(
+        qtbot,
+        player,
+        lambda i: i.audio is not None and i.audio.channel_layout and i.audio_output,
+    )
     audio = info.audio
     assert (audio.codec, audio.channels, audio.sample_rate) == ("flac", 1, 44100)
     assert audio.channel_layout == "mono"
