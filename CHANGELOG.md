@@ -6,6 +6,14 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A click on the video plays or pauses, as in web video players. Dragging
+  still pans a zoomed picture: a press that moves further than a few pixels
+  is no click. A double-click still toggles fullscreen and leaves playback
+  as it was. "Play / pause with a click on the video" in the Playback menu
+  turns it off; the choice is remembered.
+
 ### Fixed
 
 - Picture adjustments and zooming no longer stall playback with libmpv 0.38

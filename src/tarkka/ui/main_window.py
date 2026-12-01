@@ -78,6 +78,7 @@ KEY_LAST_DIR = "files/last_directory"
 KEY_DIALOG_STATE = "files/dialog_state"
 KEY_DIALOG_GEOMETRY = "files/dialog_geometry"
 KEY_RESIZE_TO_VIDEO = "window/resize_to_video"
+KEY_CLICK_TO_PAUSE = "video/click_to_pause"
 #: Object names of the panels that the saved dock layout (KEY_WINDOW_STATE) knows.
 KEY_PANELS = "window/panels"
 
@@ -154,6 +155,9 @@ class MainWindow(QMainWindow):
         self._default_layout_applied = False
         self._subtitle_track_actions: list[QAction] = []
         self._features: list[Feature] = []
+        #: Whether the player was paused before the last click on the video
+        #: played or paused it; None when that click did not.
+        self._paused_before_click: bool | None = None
         self._resize_to_video_pending = False
 
         self.setWindowTitle(APP_NAME)
@@ -246,6 +250,23 @@ class MainWindow(QMainWindow):
             return
         self._player.set_speed(speed)
         self._video_area.show_message(f"Speed {format_speed(speed)}")
+
+    def _on_video_clicked(self) -> None:
+        self._paused_before_click = None
+        if not self._click_to_pause_action.isChecked() or not self._player.has_media:
+            return
+        self._paused_before_click = self._player.paused
+        self._player.toggle_pause()
+
+    def _on_video_double_clicked(self) -> None:
+        # Its first click has already played or paused: undo that, so that a
+        # double-click only toggles fullscreen.
+        paused, self._paused_before_click = self._paused_before_click, None
+        if paused is True:
+            self._player.pause()
+        elif paused is False:
+            self._player.play()
+        self.toggle_fullscreen()
 
     def toggle_fullscreen(self) -> None:
         if self.isFullScreen():
@@ -364,6 +385,15 @@ class MainWindow(QMainWindow):
         playback = menu_bar.addMenu("&Playback")
         self._menus["playback"] = playback
         self._add_action(playback, "&Play / Pause", ["Space"], self._player.toggle_pause)
+        self._click_to_pause_action = self._add_action(
+            playback, "Play / pause with a &click on the video", [], lambda: None
+        )
+        self._click_to_pause_action.setCheckable(True)
+        self._click_to_pause_action.setChecked(True)
+        self._click_to_pause_action.setToolTip(
+            "A click on the video plays or pauses. Dragging still pans a zoomed picture, "
+            "and a double-click toggles fullscreen."
+        )
         self._add_action(playback, "&Stop", ["S"], self._player.stop)
         playback.addSeparator()
         for label, keys, step in (
@@ -473,7 +503,8 @@ class MainWindow(QMainWindow):
         controls.fullscreen_clicked.connect(self.toggle_fullscreen)
         controls.speed_requested.connect(self.set_speed)
 
-        self._video_area.double_clicked.connect(self.toggle_fullscreen)
+        self._video_area.clicked.connect(self._on_video_clicked)
+        self._video_area.double_clicked.connect(self._on_video_double_clicked)
         self._video_area.mouse_moved.connect(self._on_user_activity)
 
     def _activate_features(self, features: Iterable[Feature]) -> None:
@@ -505,6 +536,9 @@ class MainWindow(QMainWindow):
                 self._place_new_tabbed_panels()
         self._resize_to_video_action.setChecked(
             self._settings.value(KEY_RESIZE_TO_VIDEO, False, type=bool)
+        )
+        self._click_to_pause_action.setChecked(
+            self._settings.value(KEY_CLICK_TO_PAUSE, True, type=bool)
         )
         volume = self._settings.value(KEY_VOLUME, DEFAULT_VOLUME, type=int)
         muted = self._settings.value(KEY_MUTED, False, type=bool)
@@ -539,6 +573,7 @@ class MainWindow(QMainWindow):
         self._settings.setValue(KEY_VOLUME, round(self._player.volume))
         self._settings.setValue(KEY_MUTED, self._player.muted)
         self._settings.setValue(KEY_RESIZE_TO_VIDEO, self._resize_to_video_action.isChecked())
+        self._settings.setValue(KEY_CLICK_TO_PAUSE, self._click_to_pause_action.isChecked())
         self._settings.sync()
 
     # -- slots ---------------------------------------------------------------

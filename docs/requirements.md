@@ -54,6 +54,7 @@ Requirement IDs are stable; status is updated as work progresses.
 | P1.7 | Keyboard shortcuts for the basic actions (see README). | done |
 | P1.8 | Window size and position are the user's: remembered between sessions and **not** changed when a video is opened. The video is scaled to fit its area, keeping the aspect ratio. | done |
 | P1.9 | Subtitle files next to the video with the same base name (`video.srt`, `video.fi.srt`, …) are shown automatically. | done (mpv `sub-auto`) |
+| P1.10 | A click on the video plays or pauses; it can be turned off in the Playback menu. Dragging is not a click (it pans a zoomed picture), and a double-click toggles fullscreen without changing whether the video plays. | done |
 
 ### Phase 2 – Subtitles as a searchable transcript
 
