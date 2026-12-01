@@ -3,10 +3,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
+import shiboken6
 
 from tarkka.backends.mpv import async_setter
 from tarkka.backends.mpv.async_setter import AsyncPropertySetter
@@ -41,8 +42,32 @@ def fake() -> FakeMpv:
 
 
 @pytest.fixture
-def setter(qtbot, fake: FakeMpv) -> AsyncPropertySetter:
-    return AsyncPropertySetter(fake.send)
+def new_setter(qtbot, fake: FakeMpv) -> Iterator[Callable[[], AsyncPropertySetter]]:
+    """Makes setters and deletes them after the test.
+
+    A change left under way keeps a setter in a reference cycle with the fake,
+    its reply timer running. Python's cycle collector would delete it at some
+    later moment, from whichever thread happens to run it; deleting a QObject
+    with a running timer from another thread can crash Qt's event loop in a
+    later test. So they are deleted here, now, in the GUI thread.
+    """
+    made: list[AsyncPropertySetter] = []
+
+    def new() -> AsyncPropertySetter:
+        setter = AsyncPropertySetter(fake.send)
+        made.append(setter)
+        return setter
+
+    yield new
+    fake.replies.clear()
+    for setter in made:
+        setter.close()
+        shiboken6.delete(setter)
+
+
+@pytest.fixture
+def setter(new_setter: Callable[[], AsyncPropertySetter]) -> AsyncPropertySetter:
+    return new_setter()
 
 
 def test_a_change_goes_out_at_once_when_idle(qtbot, fake: FakeMpv, setter) -> None:
@@ -108,9 +133,11 @@ def test_a_change_that_could_not_be_sent_is_not_waited_for(qtbot, fake: FakeMpv,
     assert fake.log == [("refused", "gamma", 1.0), ("gamma", 2.0)]
 
 
-def test_a_lost_reply_ends_after_the_timeout(qtbot, monkeypatch, fake: FakeMpv) -> None:
+def test_a_lost_reply_ends_after_the_timeout(
+    qtbot, monkeypatch, fake: FakeMpv, new_setter: Callable[[], AsyncPropertySetter]
+) -> None:
     monkeypatch.setattr(async_setter, "REPLY_TIMEOUT_MS", 50)
-    setter = AsyncPropertySetter(fake.send)
+    setter = new_setter()
     setter.set("gamma", 1.0)
     setter.set("gamma", 2.0)
     qtbot.waitUntil(lambda: len(fake.log) == 2, timeout=2000)
