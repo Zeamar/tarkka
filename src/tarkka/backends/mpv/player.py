@@ -891,9 +891,14 @@ class MpvPlayer(Player):
             self.video_size_changed.emit(size)
 
     def _relayout_video_view(self) -> None:
-        """Lay the current view out again after the video or widget size changed."""
+        """Lay the current view out again after the video or widget size changed.
+
+        Like :meth:`set_video_view`, this waits while a renderer option change
+        is under way (ADR 0021). Called from ``paintGL``, the frame being drawn
+        then still has the previous layout; the next one has the new.
+        """
         if self._video_view.scale is not None:
-            self._apply_video_view(self._video_view)
+            self._render_options.when_idle(self._apply_current_video_view, _IDLE_VIDEO_VIEW)
 
     def _on_speed(self, value: Any) -> None:
         if value is None:
