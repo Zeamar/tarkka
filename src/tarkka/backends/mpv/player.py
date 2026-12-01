@@ -16,7 +16,6 @@ no synchronous call is made while such a change is under way
 from __future__ import annotations
 
 import logging
-import math
 import re
 import time
 from collections import deque
@@ -27,6 +26,7 @@ import mpv
 from PySide6.QtCore import Qt, QTimer, Signal, Slot
 
 from tarkka.backends.mpv.async_setter import AsyncPropertySetter
+from tarkka.backends.mpv.layout import FIT_LAYOUT, RenderLayout, render_layout
 from tarkka.backends.mpv.library import BUILTIN_SCRIPT_OPTIONS, supported_options
 from tarkka.backends.mpv.media_info import (
     audio_levels_from_metadata,
@@ -93,12 +93,6 @@ SCALER_LUT_FIXED_IN = (0, 42)
 #: video/out/opengl/common.c), and Windows' WARP. Exact names, then parts.
 SOFTWARE_RENDERER_NAMES = ("Software Rasterizer", "Mesa X11", "Apple Software Renderer")
 SOFTWARE_RENDERER_PARTS = ("llvmpipe", "softpipe", "Microsoft Basic Render Driver")
-
-#: Added to ``video-zoom`` (a power of two). mpv multiplies the video size by
-#: 2**zoom in single precision and truncates to whole pixels, so a scale such
-#: as 3:1 could come out one pixel short. Widths measured at 1.1 to 3 times
-#: were exact without it; it is a safeguard, far below one pixel even for 8K.
-ZOOM_EPSILON = 1e-5
 
 # Names of forwarded mpv events (property changes use the property name).
 EVENT_FILE_LOADED = "event:file-loaded"
@@ -265,10 +259,11 @@ class MpvPlayer(Player):
     chroma is scaled bilinearly (docs/decisions/0010).
 
     Zoom and pan map to ``video-unscaled``, ``video-zoom`` and
-    ``video-pan-x/y`` (docs/decisions/0011). Screenshots are drawn through
-    the render API by the video widget (docs/decisions/0014). With a
-    software OpenGL renderer and libmpv before 0.42 the scalers are bilinear
-    (docs/decisions/0019).
+    ``video-pan-x/y`` (docs/decisions/0011), laid out for the video widget's
+    size so that the scale is exact (docs/decisions/0020). Screenshots are
+    drawn through the render API by the video widget (docs/decisions/0014).
+    With a software OpenGL renderer and libmpv before 0.42 the scalers are
+    bilinear (docs/decisions/0019).
 
     Image adjustments and the scaler are set asynchronously: the setters
     return before mpv has applied the value, and quick successive values
@@ -488,22 +483,24 @@ class MpvPlayer(Player):
         self._apply_video_view(self._video_view)
 
     def _apply_video_view(self, view: VideoView) -> None:
+        """Lay the view out for the video widget's current size (ADR 0020)."""
+        widget = self._video_widget
+        output_size = widget.output_size() if widget is not None else None
+        layout = render_layout(view, self._video_size, output_size)
+        self._set_layout_options(layout)
+        if widget is not None:
+            widget.set_render_target(layout.target)
+
+    def _set_layout_options(self, layout: RenderLayout) -> None:
         # mpv only draws when the video widget asks it to, in the GUI thread,
         # so no frame is drawn with some of these set and others not.
-        if view.scale is None:
-            # mpv's own fit, exact to the pixel.
-            self._set_property("video_unscaled", False)
-            self._set_property("video_zoom", 0.0)
-            self._set_property("video_pan_x", 0.0)
-            self._set_property("video_pan_y", 0.0)
-        else:
-            # Unscaled is one video pixel per output pixel; zoom multiplies it.
-            self._set_property("video_unscaled", True)
-            self._set_property("video_zoom", math.log2(view.scale) + ZOOM_EPSILON)
-            # mpv's pan moves the picture's centre away from the view's
-            # centre, in units of the magnified picture's size.
-            self._set_property("video_pan_x", 0.5 - view.center_x)
-            self._set_property("video_pan_y", 0.5 - view.center_y)
+        # Unscaled is one video pixel per output pixel; zoom multiplies it.
+        self._set_property("video_unscaled", layout.unscaled)
+        self._set_property("video_zoom", layout.zoom)
+        self._set_property("video_pan_x", layout.pan_x)
+        self._set_property("video_pan_y", layout.pan_y)
+        self._set_property("sub_scale", layout.subtitle_scale)
+        self._set_property("sub_pos", layout.subtitle_position)
 
     @property
     def scaling_mode(self) -> ScalingMode:
@@ -544,7 +541,7 @@ class MpvPlayer(Player):
             # offscreen drawing: the widget is not repainted in between.
             view = self._video_view
             subtitles_visible = bool(self._get_property("sub_visibility", True))
-            self._apply_video_view(FIT)
+            self._set_layout_options(FIT_LAYOUT)
             self._set_property("sub_visibility", False)
             try:
                 image = widget.render_offscreen(*self._video_size)
@@ -684,6 +681,8 @@ class MpvPlayer(Player):
         self._video_widget.render_context_ready.connect(
             self._open_pending_file, Qt.ConnectionType.QueuedConnection
         )
+        # Direct: the widget is drawn right after with the new layout.
+        self._video_widget.output_size_changed.connect(self._relayout_video_view)
         return self._video_widget
 
     def shutdown(self) -> None:
@@ -888,7 +887,18 @@ class MpvPlayer(Player):
         size = display_size_from_video_params(value)
         if size != self._video_size:
             self._video_size = size
+            self._relayout_video_view()
             self.video_size_changed.emit(size)
+
+    def _relayout_video_view(self) -> None:
+        """Lay the current view out again after the video or widget size changed.
+
+        Like :meth:`set_video_view`, this waits while a renderer option change
+        is under way (ADR 0021). Called from ``paintGL``, the frame being drawn
+        then still has the previous layout; the next one has the new.
+        """
+        if self._video_view.scale is not None:
+            self._render_options.when_idle(self._apply_current_video_view, _IDLE_VIDEO_VIEW)
 
     def _on_speed(self, value: Any) -> None:
         if value is None:

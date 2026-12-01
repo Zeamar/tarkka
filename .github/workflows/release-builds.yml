@@ -70,14 +70,10 @@ jobs:
           path: build/downloads
           key: downloads-linux-${{ hashFiles('packaging/dependencies.toml') }}
 
-      # Xvfb renders with Mesa's llvmpipe. Two pixel-exact checks fail there
-      # until Zeamar/tarkka#2 (software renderer scaling) and #3 (exact integer
-      # zoom) are merged; remove these --deselect lines then.
+      # Xvfb renders with Mesa's llvmpipe (no GPU), as a machine without a
+      # graphics driver would (ADR 0019).
       - name: Test
-        run: >-
-          xvfb-run -a python -m pytest -q
-          --deselect tests/test_main_window.py::test_zoom_renders_exact_pixels
-          --deselect tests/test_main_window.py::test_frame_screenshot_has_video_size_and_adjustments
+        run: xvfb-run -a python -m pytest -q
 
       - name: Build and check the AppImage
         run: python packaging/build.py ${{ env.EXPECT_TAG }}

@@ -103,6 +103,12 @@ as if it were public already; Git history is permanent.
   widget's OpenGL context during the first show. `MpvPlayer.load()`
   therefore waits for `render_context_ready`; keep that when changing the
   widget or the load path.
+- mpv crops a zoomed picture to whole video pixels and stretches the crop
+  over the render target, so a target of the view's size gives an inexact
+  scale. `backends/mpv/layout.py` mirrors mpv 0.37's layout arithmetic
+  (`aspect.c`) and `MpvVideoWidget` draws cropped views into an aligned
+  offscreen target (ADR 0020). Check exactness on every pixel at several
+  widget sizes; one size can pass by luck.
 - The GUI thread is mpv's render thread. Never set renderer options
   (adjustments, `scale`/`dscale`/`cscale`, other GPU renderer options)
   synchronously: since mpv 0.38 the core then waits for the render thread,

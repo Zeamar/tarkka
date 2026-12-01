@@ -200,7 +200,7 @@ def test_video_size_is_reported(qtbot, player: MpvPlayer, video_clip: Path) -> N
 def test_video_view_maps_to_mpv_properties(c_numeric_locale, player: MpvPlayer) -> None:
     import math
 
-    from tarkka.backends.mpv.player import ZOOM_EPSILON
+    from tarkka.backends.mpv.layout import ZOOM_EPSILON
     from tarkka.core.view import FIT, VideoView
 
     player.set_video_view(VideoView(4.0, 0.25, 0.75))
@@ -380,6 +380,30 @@ def test_view_waits_for_a_renderer_option_change(qtbot, player: MpvPlayer) -> No
     assert player._mpv.video_unscaled is True
     assert player._mpv.video_zoom == pytest.approx(2.0, abs=1e-3)
     assert player._mpv.video_pan_x == pytest.approx(0.25)
+
+
+def test_relayout_waits_for_a_renderer_option_change(qtbot, player: MpvPlayer, monkeypatch) -> None:
+    """A new video or widget size lays the view out again, but not during a scaler change."""
+    from tarkka.core.picture import ScalingMode
+    from tarkka.core.view import VideoView
+
+    player.set_video_view(VideoView(2.0, 0.5, 0.5))
+    busy_when_applied: list[bool] = []
+    set_layout_options = player._set_layout_options
+
+    def record(layout) -> None:
+        busy_when_applied.append(player._render_options.busy)
+        set_layout_options(layout)
+
+    monkeypatch.setattr(player, "_set_layout_options", record)
+    player.set_scaling_mode(ScalingMode.SHARP)
+    assert player._render_options.busy
+    # As from paintGL when the widget's size changed, twice before mpv answers.
+    player._relayout_video_view()
+    player._relayout_video_view()
+    assert busy_when_applied == []
+    qtbot.waitUntil(lambda: not player._render_options.busy, timeout=TIMEOUT_MS)
+    assert busy_when_applied == [False]
 
 
 def test_subtitles_keep_their_size_when_zoomed(player: MpvPlayer) -> None:
