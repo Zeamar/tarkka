@@ -181,7 +181,12 @@ class Player(QObject):
         raise NotImplementedError
 
     def set_adjustment(self, kind: Adjustment, value: float) -> None:
-        """Set an image adjustment; the value is clamped to its range. Applies live."""
+        """Set an image adjustment; the value is clamped to its range. Applies live.
+
+        The engine may apply the value a moment later, and may skip values
+        that a newer one replaces before they are applied; each applied value
+        is reported with :attr:`adjustment_changed`.
+        """
         raise NotImplementedError
 
     def save_screenshot(self, path: Path, kind: ScreenshotKind) -> None:

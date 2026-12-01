@@ -88,9 +88,9 @@ Requirement IDs are stable; status is updated as work progresses.
 | P4.3 | A–B loop. | done (`L`: set A, set B, clear; shown on the seek bar) |
 | P4.4 | Screenshot, including of the zoomed and adjusted region. | done (the view, or the whole frame at full size with adjustments; PNG in `~/Pictures/Tarkka`, [ADR 0014](decisions/0014-screenshots-through-the-render-api.md)) |
 | P4.5 | Bookmarks / notes with timestamps. | done (`B`, `Shift+B`; Bookmarks panel, marks on the seek bar, stored next to the video, [ADR 0016](decisions/0016-bookmarks-next-to-the-video.md)) |
-| P4.6 | Media information, comparable to other players' codec information: the file (name, container, size, duration, overall bitrate); video (codec, stored size and the display size when it differs, frame rate, pixel format and bit depth, colour matrix and primaries); each audio track (codec, channels, sample rate, language); the subtitle tracks. A file without audio says "No audio track", and an audio track that exists but cannot be decoded is pointed out. | done (window, `I`; Copy as text; [ADR 0017](decisions/0017-media-information-and-audio-meter.md)) |
+| P4.6 | Media information, comparable to other players' codec information: the file (name, container, size, duration, overall bitrate); video (codec, stored size and the display size when it differs, frame rate, pixel format and bit depth, colour matrix and primaries); each audio track (codec, channels, sample rate, language); the subtitle tracks. A file without audio says "No audio track", and an audio track that exists but cannot be decoded is pointed out. | done (window, `I`; Copy as text; [ADR 0018](decisions/0017-media-information-and-audio-meter.md)) |
 | P4.7 | Pressing 1:1 (button or key) briefly shows the video's resolution on screen, for example "1:1 · 320 × 240". | done (with the stored size when pixels are not square) |
-| P4.8 | Audio level meter that shows whether the file's audio carries a signal, independent of Tarkka's volume and mute, so a silent file can be told from a muted or misrouted system. | done (control bar, per channel RMS and peak; "no audio" / "can't decode" / "no output" with a message on opening; [ADR 0017](decisions/0017-media-information-and-audio-meter.md)) |
+| P4.8 | Audio level meter that shows whether the file's audio carries a signal, independent of Tarkka's volume and mute, so a silent file can be told from a muted or misrouted system. | done (control bar, per channel RMS and peak; "no audio" / "can't decode" / "no output" with a message on opening; [ADR 0018](decisions/0017-media-information-and-audio-meter.md)) |
 
 ### Phase 5 – Extensions
 
@@ -105,8 +105,19 @@ Requirement IDs are stable; status is updated as work progresses.
 
 ### Packaging
 
-Once phase 2 works: an AppImage for Linux (single file, no installation),
-later a portable zip for Windows. macOS is possible but needs code signing.
+Test builds come first, while the repository is private, so that the effect
+of heavy phase 5 dependencies on package size and Windows support shows
+early. Versions stay 0.x until the public 1.0
+([ADR 0018](decisions/0018-release-builds.md)).
+
+| ID | Requirement | Status |
+|----|-------------|--------|
+| PK.1 | Linux AppImage: a single file, nothing to install, libmpv and FFmpeg included. | done (needs glibc 2.39+: Ubuntu 24.04, Mint 22, Debian 13, Fedora 40 or newer) |
+| PK.2 | Windows portable zip: unzip and run, libmpv and FFmpeg included. | done (tested on two Windows 11 machines; picture adjustments and zoom smooth since ADR 0021) |
+| PK.3 | Built by GitHub Actions: version tags create a draft release, manual runs keep the files as workflow artifacts. | done |
+| PK.4 | Each package carries the licence texts of its components and says where their source code is. | done |
+| PK.5 | Before 1.0: decide whether to mirror the source of bundled GPL binaries next to releases; Windows code signing; an AppImage for older distributions. | open |
+| PK.6 | macOS build (needs code signing). | idea |
 
 ## Open questions
 
@@ -119,4 +130,4 @@ Zoom keys are in [ADR 0013](decisions/0013-picture-feature-defaults.md), the
 keys of the inspection tools in
 [ADR 0015](decisions/0015-inspection-tool-defaults.md), the media
 information window and the level meter in
-[ADR 0017](decisions/0017-media-information-and-audio-meter.md).
+[ADR 0018](decisions/0017-media-information-and-audio-meter.md).

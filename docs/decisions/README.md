@@ -24,7 +24,10 @@ be appended as a dated follow-up section.
 | [0015](0015-inspection-tool-defaults.md) | Inspection tools: controls and defaults | accepted |
 | [0016](0016-bookmarks-next-to-the-video.md) | Bookmarks stored next to the video | accepted |
 | [0017](0017-media-information-and-audio-meter.md) | Media information and the audio level meter | accepted |
+| [0018](0018-release-builds.md) | Release builds: PyInstaller, a Windows zip and a Linux AppImage | accepted |
+| [0019](0019-bilinear-scaling-with-software-opengl.md) | Bilinear scaling with software OpenGL and libmpv before 0.42 | accepted |
 | [0020](0020-exact-zoom-with-an-aligned-render-target.md) | Exact zoom with a render target aligned to video pixels | accepted |
+| [0021](0021-renderer-options-without-waiting.md) | Renderer options are changed without waiting for mpv | accepted |
 
 Template for a new record:
 

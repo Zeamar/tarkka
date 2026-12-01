@@ -6,11 +6,17 @@ thread. They do nothing but forward the raw value through the internal
 ``_backend_event`` signal, which is queued to the GUI thread. All state
 changes and all public signals happen in the GUI thread, so receivers (also
 plain Python callables, e.g. in future plugins) never run on an mpv thread.
+
+The GUI thread is also mpv's render thread. Renderer options (image
+adjustments, the scaler) are therefore changed without waiting for mpv, and
+no synchronous call is made while such a change is under way
+(docs/decisions/0021, :mod:`tarkka.backends.mpv.async_setter`).
 """
 
 from __future__ import annotations
 
 import logging
+import re
 import time
 from collections import deque
 from pathlib import Path
@@ -19,7 +25,9 @@ from typing import TYPE_CHECKING, Any
 import mpv
 from PySide6.QtCore import Qt, QTimer, Signal, Slot
 
+from tarkka.backends.mpv.async_setter import AsyncPropertySetter
 from tarkka.backends.mpv.layout import FIT_LAYOUT, RenderLayout, render_layout
+from tarkka.backends.mpv.library import BUILTIN_SCRIPT_OPTIONS, supported_options
 from tarkka.backends.mpv.media_info import (
     audio_levels_from_metadata,
     decoder_codecs,
@@ -39,6 +47,8 @@ from tarkka.core.speed import NORMAL_SPEED, clamp_speed
 from tarkka.core.view import FIT, VideoView
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from PySide6.QtGui import QImage
     from PySide6.QtWidgets import QWidget
 
@@ -72,6 +82,17 @@ HARDWARE_DECODING_CHROMA_SCALER = "bilinear"
 #: ``cscale`` follows it with software decoding and stays bilinear with
 #: hardware decoding (ADR 0010).
 SHARP_SCALER = "nearest"
+
+#: ``scale`` for ScalingMode.SMOOTH and ``dscale`` where mpv's weight-table
+#: scalers would draw garbage (see :func:`needs_lut_free_scalers`). Bilinear
+#: uses the texture's own filtering and no weight table; so does SHARP_SCALER.
+LUT_FREE_SCALER = "bilinear"
+#: First libmpv version whose scaler weight table has no uninitialised padding.
+SCALER_LUT_FIXED_IN = (0, 42)
+#: GL_RENDERER of software rasterizers: mpv's own list (``is_software_gl`` in
+#: video/out/opengl/common.c), and Windows' WARP. Exact names, then parts.
+SOFTWARE_RENDERER_NAMES = ("Software Rasterizer", "Mesa X11", "Apple Software Renderer")
+SOFTWARE_RENDERER_PARTS = ("llvmpipe", "softpipe", "Microsoft Basic Render Driver")
 
 # Names of forwarded mpv events (property changes use the property name).
 EVENT_FILE_LOADED = "event:file-loaded"
@@ -128,6 +149,49 @@ SCREENSHOT_WRITE_TIMEOUT_MS = 10_000
 RENDER_CONTEXT_WAIT_MS = 3000
 #: A forward frame step not reported finished by then no longer blocks the next.
 FRAME_STEP_TIMEOUT_MS = 1000
+
+# Keys of work that waits while a renderer option change is under way; a
+# newer request with the same key replaces the waiting one.
+_IDLE_VIDEO_VIEW = "video-view"
+_IDLE_MEDIA_INFO = "media-info"
+_IDLE_LEVELS = "levels"
+_IDLE_VIDEO_OUT_PARAMS = "video-out-params"
+
+
+def is_software_renderer(renderer: str | None) -> bool:
+    """Whether an OpenGL renderer (its GL_RENDERER string) draws on the CPU.
+
+    An unknown renderer counts as software, as in mpv.
+    """
+    if not renderer:
+        return True
+    return renderer in SOFTWARE_RENDERER_NAMES or any(
+        part in renderer for part in SOFTWARE_RENDERER_PARTS
+    )
+
+
+def libmpv_version(mpv_version: str) -> tuple[int, int]:
+    """(major, minor) from mpv's ``mpv-version``; (0, 0) when it cannot be read.
+
+    Releases read "mpv 0.37.0" or "mpv v0.42.0", builds from Git
+    "mpv v0.41.0-305-g72d43dc9c9" (the release they build on).
+    """
+    match = re.search(r"(\d+)\.(\d+)", mpv_version)
+    return (int(match[1]), int(match[2])) if match else (0, 0)
+
+
+def needs_lut_free_scalers(renderer: str | None, mpv_version: str) -> bool:
+    """Whether mpv's weight-table scalers would draw garbage (docs/decisions/0019).
+
+    Separable scalers such as ``lanczos`` (mpv's ``scale``) and ``hermite``
+    (``dscale``) read their weights from a table texture with RGBA texels.
+    Before libmpv 0.42 the padding of a row of 6 weights (two texels) is left
+    uninitialised. The shader never uses it, but with a software rasterizer
+    such as Mesa's llvmpipe a NaN or Inf there spoils the weights the shader
+    does use: rows and columns of the picture, or all of it, come out black,
+    differently on each run. A GPU draws correctly whatever the padding holds.
+    """
+    return is_software_renderer(renderer) and libmpv_version(mpv_version) < SCALER_LUT_FIXED_IN
 
 
 def subtitle_tracks_from_track_list(track_list: Any) -> list[SubtitleTrackInfo]:
@@ -198,6 +262,13 @@ class MpvPlayer(Player):
     ``video-pan-x/y`` (docs/decisions/0011), laid out for the video widget's
     size so that the scale is exact (docs/decisions/0020). Screenshots are
     drawn through the render API by the video widget (docs/decisions/0014).
+    With a software OpenGL renderer and libmpv before 0.42 the scalers are
+    bilinear (docs/decisions/0019).
+
+    Image adjustments and the scaler are set asynchronously: the setters
+    return before mpv has applied the value, and quick successive values
+    are merged (docs/decisions/0021). The new values are reported through
+    ``adjustment_changed`` as before.
     """
 
     #: Internal: (name, value) forwarded from mpv's threads to the GUI thread.
@@ -221,8 +292,9 @@ class MpvPlayer(Player):
             "idle": "yes",
             "input_default_bindings": False,
             "input_vo_keyboard": False,
-            "osc": False,
-            "ytdl": False,
+            # No user scripts, and none of mpv's built-in ones (ADR 0018).
+            "load_scripts": False,
+            **dict.fromkeys(supported_options(BUILTIN_SCRIPT_OPTIONS), False),
             # Show subtitle files next to the video with the same base name.
             "sub_auto": "exact",
             # Size text subtitles relative to the fitted picture. mpv's default
@@ -251,6 +323,8 @@ class MpvPlayer(Player):
         self._video_size: tuple[int, int] | None = None
         self._video_view = FIT
         self._scaling_mode = ScalingMode.SMOOTH
+        #: Bilinear instead of weight-table scalers (see needs_lut_free_scalers).
+        self._lut_free_scalers = False
         self._adjustments = dict.fromkeys(Adjustment, ADJUSTMENT_NEUTRAL)
         self._speed = NORMAL_SPEED
         self._ab_loop: tuple[float | None, float | None] = (None, None)
@@ -311,10 +385,12 @@ class MpvPlayer(Player):
         self._media_info_timer = QTimer(self)
         self._media_info_timer.setSingleShot(True)
         self._media_info_timer.setInterval(0)
-        self._media_info_timer.timeout.connect(self._update_media_info)
+        self._media_info_timer.timeout.connect(self._request_media_info_update)
         self._level_timer = QTimer(self)
         self._level_timer.setInterval(LEVEL_POLL_MS)
         self._level_timer.timeout.connect(self._poll_levels)
+        #: Renderer options: changed asynchronously, one at a time (ADR 0021).
+        self._render_options = AsyncPropertySetter(self._send_property_async, self)
 
         self._mpv = mpv.MPV(log_handler=self._on_log, loglevel="warn", **options)
         # ScalingMode.SMOOTH restores mpv's own default upscaler.
@@ -398,7 +474,13 @@ class MpvPlayer(Player):
 
     def set_video_view(self, view: VideoView) -> None:
         self._video_view = view
-        self._apply_video_view(view)
+        # Synchronous, so that no frame is drawn half-way, and therefore not
+        # while a renderer option change is under way (ADR 0021). Only the
+        # latest view waits.
+        self._render_options.when_idle(self._apply_current_video_view, _IDLE_VIDEO_VIEW)
+
+    def _apply_current_video_view(self) -> None:
+        self._apply_video_view(self._video_view)
 
     def _apply_video_view(self, view: VideoView) -> None:
         """Lay the view out for the video widget's current size (ADR 0020)."""
@@ -427,15 +509,19 @@ class MpvPlayer(Player):
     def set_scaling_mode(self, mode: ScalingMode) -> None:
         self._scaling_mode = mode
         scaler = SHARP_SCALER if mode is ScalingMode.SHARP else self._smooth_scaler
-        self._set_property("scale", scaler)
+        self._render_options.set("scale", scaler)
 
     def adjustment(self, kind: Adjustment) -> float:
         return self._adjustments[kind]
 
     def set_adjustment(self, kind: Adjustment, value: float) -> None:
-        self._set_property(kind.value, clamp_adjustment(value))
+        self._render_options.set(kind.value, clamp_adjustment(value))
 
     def save_screenshot(self, path: Path, kind: ScreenshotKind) -> None:
+        # Drawn once the adjustments and the view set before have been applied.
+        self._render_options.when_idle(lambda: self._save_screenshot_now(path, kind))
+
+    def _save_screenshot_now(self, path: Path, kind: ScreenshotKind) -> None:
         image, reason = self._draw_screenshot(kind)
         if image is None:
             log.warning("Screenshot %s failed: %s", path, reason)
@@ -589,6 +675,8 @@ class MpvPlayer(Player):
         from tarkka.backends.mpv.video_widget import MpvVideoWidget
 
         self._video_widget = MpvVideoWidget(self._mpv, parent)
+        # Direct: choose the scalers before mpv draws anything.
+        self._video_widget.render_context_ready.connect(self._check_renderer)
         # Queued: open the file after initializeGL has returned.
         self._video_widget.render_context_ready.connect(
             self._open_pending_file, Qt.ConnectionType.QueuedConnection
@@ -600,6 +688,8 @@ class MpvPlayer(Player):
     def shutdown(self) -> None:
         if self._shut_down:
             return
+        # Changes not sent yet no longer matter.
+        self._render_options.close()
         # Pause first: tearing down the renderer stalls the playback loop for
         # a moment, and audio still playing then runs dry ("Audio device
         # underrun detected"). Setting the property returns once mpv applied it.
@@ -640,6 +730,26 @@ class MpvPlayer(Player):
         except (SystemError, RuntimeError, ValueError, TypeError) as exc:
             log.debug("Setting mpv property %s=%r failed: %s", name, value, exc)
 
+    def _send_property_async(self, name: str, value: Any, done: Callable[[], None]) -> bool:
+        """Start setting a property without waiting; ``done()`` follows from mpv's thread."""
+        if self._shut_down:
+            return False
+
+        # Runs on mpv's event thread.
+        def finished(error: BaseException | None, _result: Any) -> None:
+            if error is not None:
+                log.debug("Setting mpv property %s=%r failed: %s", name, value, error)
+            done()
+
+        try:
+            # The "set" command is the same as mpv_set_property_async(); both
+            # are safe on the render thread. python-mpv offers only commands.
+            self._mpv.command_async("set", name, value, callback=finished)
+        except (SystemError, RuntimeError, ValueError, TypeError) as exc:
+            log.debug("Setting mpv property %s=%r failed: %s", name, value, exc)
+            return False
+        return True
+
     def _get_property(self, name: str, default: Any = None) -> Any:
         if self._shut_down:
             return default
@@ -649,6 +759,31 @@ class MpvPlayer(Player):
             log.debug("Reading mpv property %s failed: %s", name, exc)
             return default
         return default if value is None else value
+
+    @Slot()
+    def _check_renderer(self) -> None:
+        widget = self._video_widget
+        if widget is None or self._lut_free_scalers:
+            return
+        version = str(self._get_property("mpv_version", ""))
+        if needs_lut_free_scalers(widget.renderer, version):
+            log.info(
+                "%s with the software OpenGL renderer %r: scaling bilinearly (docs/decisions/0019)",
+                version or "libmpv",
+                widget.renderer,
+            )
+            self._use_lut_free_scalers()
+
+    def _use_lut_free_scalers(self) -> None:
+        # Set synchronously, not through _render_options (docs/decisions/0021):
+        # this runs when the render context first appears, before a file is
+        # opened, so no video output is active that mpv's core could wait for.
+        self._lut_free_scalers = True
+        self._smooth_scaler = LUT_FREE_SCALER
+        self._set_property("dscale", LUT_FREE_SCALER)
+        if self._scaling_mode is ScalingMode.SMOOTH:
+            self._set_property("scale", LUT_FREE_SCALER)
+        # cscale follows scale (nearest or bilinear) or is bilinear (ADR 0010).
 
     @Slot()
     def _open_pending_file(self) -> None:
@@ -780,9 +915,12 @@ class MpvPlayer(Player):
         # mpv does not report video-out-params again when a newly opened file
         # has the same parameters as the previous one; by the time playback
         # (re)starts they are set, so read them here too.
-        self._on_video_out_params(self._get_property("video_out_params"))
+        self._render_options.when_idle(self._read_video_out_params, _IDLE_VIDEO_OUT_PARAMS)
         # Levels measured before a seek are not going to be heard.
         self._level_queue.clear()
+
+    def _read_video_out_params(self) -> None:
+        self._on_video_out_params(self._get_property("video_out_params"))
 
     def _on_adjustment(self, kind: Adjustment, value: Any) -> None:
         if value is None:
@@ -796,7 +934,7 @@ class MpvPlayer(Player):
         self._has_media = True
         self._eof = False
         self._start_time = self._read_start_time()
-        self._update_media_info()
+        self._request_media_info_update()
         self._update_level_timer()
         self.file_loaded.emit(str(self._current_path or ""))
 
@@ -809,6 +947,9 @@ class MpvPlayer(Player):
     def _schedule_media_info_update(self, _value: Any = None) -> None:
         if self._has_media:
             self._media_info_timer.start()
+
+    def _request_media_info_update(self) -> None:
+        self._render_options.when_idle(self._update_media_info, _IDLE_MEDIA_INFO)
 
     def _update_media_info(self) -> None:
         """Read the media information afresh; report it when it changed."""
@@ -845,7 +986,16 @@ class MpvPlayer(Player):
             # Paused audio is heard only after playback resumes, if at all.
             self._level_queue.clear()
 
+    def _poll_levels_if_metering(self) -> None:
+        if self._level_timer.isActive():
+            self._poll_levels()
+
     def _poll_levels(self) -> None:
+        if self._render_options.busy:
+            # Read when the change has finished, if still metering: a level
+            # reading is not worth a stall, and a long drag must not stop the meter.
+            self._render_options.when_idle(self._poll_levels_if_metering, _IDLE_LEVELS)
+            return
         now = time.monotonic()
         raw = self._get_property(LEVEL_PROPERTY)
         # The result stays the same while no new audio passes the filter

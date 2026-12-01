@@ -6,8 +6,48 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Picture adjustments and zooming no longer stall playback with libmpv 0.38
+  and newer (the Windows build has 0.42): a moved slider updated the picture
+  late and at a low frame rate, and adjusting or zooming could make the
+  audio drop out ("Audio device underrun detected"). Since mpv 0.38 a
+  renderer option change makes mpv wait for the GUI thread, which draws the
+  video; Tarkka now changes these options without waiting for mpv, one at a
+  time (ADR 0021).
+- Zoomed views are exact at any size of the video area. When the magnified
+  picture was cropped, mpv stretched it by up to a pixel over the view, so
+  sharp 4:1 showed blocks three or four pixels high with grey rows in
+  between, and 3:1 was uneven at every size. A cropped picture is now drawn
+  into an offscreen target aligned to video pixels and copied pixel for
+  pixel; text subtitles keep their size and place. With a fractional display
+  scale (such as 150 %), mpv no longer leaves the last row or column of the
+  video area undrawn (ADR 0020).
+
+## [0.4.0] - 2026-11-30
+
+The first test build, after phases 1–4.
+
 ### Added
 
+- Test release builds: a portable Windows zip and a Linux AppImage, both
+  with libmpv and FFmpeg included, built by GitHub Actions. A version tag
+  creates a draft release; each package lists its third-party components,
+  their licences and where their source is (ADR 0018). Windows: libmpv
+  0.42.0 (mpv's own build), FFmpeg 9.1 (gyan.dev essentials). Linux: mpv
+  0.37 and FFmpeg 6.1 from Ubuntu 24.04; needs glibc 2.39 or newer.
+- `--system-info` shows the versions, where libmpv and FFmpeg were found
+  and where Tarkka keeps its log, cache and settings; it exits with status
+  1 when libmpv or FFmpeg is missing.
+- An application icon.
+- FFmpeg is looked for next to the program before `PATH`, and its output is
+  read in a way that also works on Windows, where it runs without a
+  console window.
+- mpv's built-in Lua scripts (on-screen controller, stats, console, …) are
+  no longer loaded; Tarkka uses none of them. On Windows their LuaJIT
+  errors, though handled, made the crash reporter dump all threads while
+  they ran, which stalled playback and crashed the first Windows test
+  build. Windows crash logs now record only real crashes (ADR 0018).
 - Media information and audio diagnostics (phase 4):
   - Media information window (`I`, View menu): the file (container, size,
     duration, overall bitrate), each video track (codec, stored and display
@@ -118,14 +158,12 @@ All notable changes are documented here. The format follows
 
 ### Fixed
 
-- Zoomed views are exact at any size of the video area. When the magnified
-  picture was cropped, mpv stretched it by up to a pixel over the view, so
-  sharp 4:1 showed blocks three or four pixels high with grey rows in
-  between, and 3:1 was uneven at every size. A cropped picture is now drawn
-  into an offscreen target aligned to video pixels and copied pixel for
-  pixel; text subtitles keep their size and place. With a fractional display
-  scale (such as 150 %), mpv no longer leaves the last row or column of the
-  video area undrawn.
+- Without a GPU driver (Mesa's llvmpipe software renderer, for example in a
+  virtual machine) the video and the full-frame screenshots could be black
+  or striped with black lines, differently on each start. libmpv before 0.42
+  leaves part of its scaler weight table uninitialised, which software
+  renderers do not ignore. With a software renderer and such a libmpv,
+  smooth scaling is now bilinear (ADR 0019).
 - A file opened at once after start (for example from the command line)
   could be opened before the video widget was ready; a video without an
   audio track then failed with "the file contains no audio or video". The

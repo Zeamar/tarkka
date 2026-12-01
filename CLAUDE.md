@@ -109,6 +109,22 @@ as if it were public already; Git history is permanent.
   (`aspect.c`) and `MpvVideoWidget` draws cropped views into an aligned
   offscreen target (ADR 0020). Check exactness on every pixel at several
   widget sizes; one size can pass by luck.
+- The GUI thread is mpv's render thread. Never set renderer options
+  (adjustments, `scale`/`dscale`/`cscale`, other GPU renderer options)
+  synchronously: since mpv 0.38 the core then waits for the render thread,
+  which stalls playback for 200 ms and starves the audio. Use
+  `MpvPlayer._render_options` (`AsyncPropertySetter`), and make no
+  synchronous call while it is busy; such work goes through `when_idle()`
+  (ADR 0021). `tests/test_render_thread.py` reproduces stalls without a GPU.
 - Do not use `QToolTip` over the control bar: near the screen's bottom edge
   it covers the cursor and swallows clicks (see `HoverTimeLabel`).
+- With a software OpenGL renderer (llvmpipe, as on CI under Xvfb) and
+  libmpv before 0.42, mpv's weight-table scalers (`lanczos`, `hermite`) draw
+  random black lines or a black picture; `MpvPlayer` then scales bilinearly
+  (ADR 0019). On the NVIDIA dev machine, llvmpipe is reached with
+  `__GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1` (plus
+  `__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json`).
+- At a zoom, mpv shows whole source pixels stretched over the widget, so
+  "4:1" is exactly 4:1 only for some widget sizes (ADR 0019, consequences);
+  pixel tests depend on the widget size.
 - Logs: `~/.local/state/tarkka/tarkka.log` and `crash.log`.

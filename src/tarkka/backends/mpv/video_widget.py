@@ -23,6 +23,7 @@ GL_SCISSOR_TEST = 0x0C11
 GL_FRAMEBUFFER = 0x8D40
 GL_READ_FRAMEBUFFER = 0x8CA8
 GL_DRAW_FRAMEBUFFER = 0x8CA9
+GL_RENDERER = 0x1F01
 #: Upper bound for draining errors; a lost context can report errors forever.
 MAX_STALE_GL_ERRORS = 16
 
@@ -62,6 +63,7 @@ class MpvVideoWidget(QOpenGLWidget):
         super().__init__(parent)
         self._mpv = mpv_handle
         self._render_context: mpv.MpvRenderContext | None = None
+        self._renderer: str | None = None
         # Keep a reference: mpv holds only a raw pointer to this callback.
         self._proc_address_fn = mpv.MpvGlGetProcAddressFn(_get_proc_address)
         self._frame_ready.connect(self.update, Qt.ConnectionType.QueuedConnection)
@@ -73,6 +75,7 @@ class MpvVideoWidget(QOpenGLWidget):
 
     def initializeGL(self) -> None:
         self._discard_stale_gl_errors()
+        self._renderer = self._read_renderer()
         self._render_context = mpv.MpvRenderContext(
             self._mpv,
             "opengl",
@@ -100,6 +103,22 @@ class MpvVideoWidget(QOpenGLWidget):
         if target != self._target:
             self._target = target
             self.update()
+
+    @property
+    def renderer(self) -> str | None:
+        """The OpenGL renderer (GL_RENDERER), once the widget has been shown."""
+        return self._renderer
+
+    def _read_renderer(self) -> str | None:
+        context = self.context()
+        if context is None:
+            return None
+        try:
+            renderer = context.functions().glGetString(GL_RENDERER)
+        except (RuntimeError, TypeError, ValueError) as exc:
+            log.debug("Could not read GL_RENDERER: %s", exc)
+            return None
+        return str(renderer) if renderer else None
 
     def paintGL(self) -> None:
         if self._render_context is None:

@@ -24,6 +24,10 @@ from tarkka.backends.mpv import MpvPlayer  # noqa: E402
 from tarkka.ui.main_window import KEY_VOLUME, MainWindow  # noqa: E402
 
 TIMEOUT_MS = 8000
+#: Waiting for a freshly opened file's first frame. Without a GPU (CI runs on
+#: Mesa's llvmpipe) mpv compiles its shaders on the CPU first, which has taken
+#: longer than TIMEOUT_MS; a passing test does not wait longer for it.
+FIRST_FRAME_TIMEOUT_MS = 30000
 
 
 @pytest.fixture
@@ -62,7 +66,7 @@ def test_open_file_renders_video(qtbot, window: MainWindow, video_clip: Path) ->
     def frame_is_drawn() -> bool:
         return colourful_pixels(video_widget.grabFramebuffer()) > 50
 
-    qtbot.waitUntil(frame_is_drawn, timeout=TIMEOUT_MS)
+    qtbot.waitUntil(frame_is_drawn, timeout=FIRST_FRAME_TIMEOUT_MS)
 
 
 def test_file_opened_right_after_show_gets_video(
@@ -92,7 +96,10 @@ def test_file_opened_right_after_show_gets_video(
         player.pause()
         player.seek(1.0)
         widget = win.video_area.video_widget
-        qtbot.waitUntil(lambda: colourful_pixels(widget.grabFramebuffer()) > 50, timeout=TIMEOUT_MS)
+        qtbot.waitUntil(
+            lambda: colourful_pixels(widget.grabFramebuffer()) > 50,
+            timeout=FIRST_FRAME_TIMEOUT_MS,
+        )
         assert errors == []
     finally:
         win.close()
@@ -403,6 +410,55 @@ def test_subtitles_keep_size_and_place_while_zoomed(
         assert abs((box[2] - box[0]) - (right - left)) <= 2, (view, box)
         # Centred to within a quarter block (four pixels at 16:1).
         assert abs((box[0] + box[2]) / 2 - (left + right) / 2) <= view.scale / 4 + 1, (view, box)
+
+
+@pytest.mark.parametrize(
+    "renderer", [None, "llvmpipe (LLVM 20.1.2, 256 bits)", "NVIDIA GeForce RTX 5060 Ti/PCIe/SSE2"]
+)
+def test_scalers_follow_the_renderer(
+    qtbot, c_numeric_locale, tmp_path: Path, monkeypatch, renderer: str | None
+) -> None:
+    """Bilinear scaling with a software renderer and an affected libmpv (ADR 0019).
+
+    None keeps the real renderer; the other names pretend to be that renderer.
+    """
+    from tarkka.backends.mpv.player import LUT_FREE_SCALER, needs_lut_free_scalers
+    from tarkka.backends.mpv.video_widget import MpvVideoWidget
+    from tarkka.core.picture import ScalingMode
+
+    if renderer is not None:
+        monkeypatch.setattr(MpvVideoWidget, "_read_renderer", lambda self: renderer)
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    player = MpvPlayer(audio_output="null")
+    defaults = (player._mpv.scale, player._mpv.dscale)
+    win = MainWindow(player, settings=settings)
+    qtbot.addWidget(win)
+    win.resize(640, 480)
+    win.show()
+    try:
+        widget = win.video_area.video_widget
+        qtbot.waitUntil(lambda: widget.has_render_context, timeout=TIMEOUT_MS)
+        assert widget.renderer
+        if renderer is not None:
+            assert widget.renderer == renderer
+        if needs_lut_free_scalers(widget.renderer, player._mpv.mpv_version):
+            expected = (LUT_FREE_SCALER, LUT_FREE_SCALER)
+        else:
+            expected = defaults
+        assert (player._mpv.scale, player._mpv.dscale) == expected
+
+        def settled() -> bool:
+            # The scaler is set asynchronously (docs/decisions/0021).
+            return not player._render_options.busy
+
+        player.set_scaling_mode(ScalingMode.SHARP)
+        qtbot.waitUntil(settled, timeout=TIMEOUT_MS)
+        assert player._mpv.scale == "nearest"
+        player.set_scaling_mode(ScalingMode.SMOOTH)
+        qtbot.waitUntil(settled, timeout=TIMEOUT_MS)
+        assert player._mpv.scale == expected[0]
+    finally:
+        win.close()
 
 
 # -- screenshots (phase 4) -----------------------------------------------------

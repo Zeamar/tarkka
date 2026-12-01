@@ -164,6 +164,9 @@ def test_save_and_remove(tmp_path: Path) -> None:
 
 
 @needs_permissions
+@pytest.mark.skipif(
+    os.name == "nt", reason="a read-only folder attribute does not stop writing on Windows"
+)
 def test_read_only_folder_saves_to_the_data_folder(tmp_path: Path) -> None:
     folder = tmp_path / "videos"
     video = make_video(folder)

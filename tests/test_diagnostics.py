@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import logging
+import os
+import subprocess
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -73,3 +75,61 @@ def test_unwritable_log_dir_is_not_fatal(qapp, tmp_path: Path) -> None:
 
 def test_default_log_dir_ends_with_app_name() -> None:
     assert default_log_dir().name == APP_DIR_NAME
+
+
+windows_only = pytest.mark.skipif(os.name != "nt", reason="Windows exception handling")
+
+# Runs in a child process, so that a real crash can be tested.
+_CRASH_CHILD = r"""
+import ctypes, sys
+from pathlib import Path
+from tarkka.diagnostics import setup_diagnostics
+
+diagnostics = setup_diagnostics(log_dir=Path(sys.argv[1]))
+kernel32 = ctypes.WinDLL("kernel32")
+kernel32.SetErrorMode(0x0002)  # SEM_NOGPFAULTERRORBOX: no crash dialog
+# An exception that is raised and handled, as LuaJIT does for every script
+# error (ctypes handles exceptions in the functions it calls).
+try:
+    kernel32.RaiseException(0xE24C4A02, 0, 0, None)
+except OSError:
+    pass
+if sys.argv[2] == "crash":
+    kernel32.CreateThread.restype = ctypes.c_void_p
+    kernel32.CreateThread.argtypes = [
+        ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.c_uint32, ctypes.c_void_p,
+    ]
+    kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    # A thread that starts at an invalid address: nobody handles that.
+    thread = kernel32.CreateThread(None, 0, 16, None, 0, None)
+    kernel32.WaitForSingleObject(thread, 20000)
+diagnostics.close()
+"""
+
+
+def _run_crash_child(tmp_path: Path, mode: str) -> tuple[int, str]:
+    result = subprocess.run(
+        [sys.executable, "-c", _CRASH_CHILD, str(tmp_path), mode],
+        capture_output=True,
+        timeout=120,
+        check=False,
+    )
+    return result.returncode, (tmp_path / "crash.log").read_text(encoding="utf-8")
+
+
+@windows_only
+def test_handled_windows_exceptions_are_not_crashes(tmp_path: Path) -> None:
+    status, crash_log = _run_crash_child(tmp_path, "handled")
+    assert status == 0
+    assert "fatal exception" not in crash_log
+    assert crash_log.startswith("=== Tarkka started")
+
+
+@windows_only
+def test_unhandled_windows_exception_writes_tracebacks(tmp_path: Path) -> None:
+    status, crash_log = _run_crash_child(tmp_path, "crash")
+    assert status != 0
+    assert crash_log.count("Windows fatal exception") == 1
+    assert "Windows fatal exception: access violation" in crash_log
+    assert "most recent call first" in crash_log
