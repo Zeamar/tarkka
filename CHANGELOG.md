@@ -25,6 +25,11 @@ The first test build, after phases 1–4.
 - FFmpeg is looked for next to the program before `PATH`, and its output is
   read in a way that also works on Windows, where it runs without a
   console window.
+- mpv's built-in Lua scripts (on-screen controller, stats, console, …) are
+  no longer loaded; Tarkka uses none of them. On Windows their LuaJIT
+  errors, though handled, made the crash reporter dump all threads while
+  they ran, which stalled playback and crashed the first Windows test
+  build. Windows crash logs now record only real crashes (ADR 0018).
 - Media information and audio diagnostics (phase 4):
   - Media information window (`I`, View menu): the file (container, size,
     duration, overall bitrate), each video track (codec, stored and display

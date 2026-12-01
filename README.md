@@ -190,8 +190,8 @@ where the same files are.
   `tarkka.log.1` … `.3`). Use `--debug` for more detail.
 - **Crashes.** If the program crashes, the stacks of all threads are written to
   `~/.local/state/tarkka/crash.log`.
-- **Hangs.** If the program stops responding, write its stacks to `crash.log`
-  without stopping it, then include that file in a bug report:
+- **Hangs** (Linux). If the program stops responding, write its stacks to
+  `crash.log` without stopping it, then include that file in a bug report:
 
   ```bash
   pkill -USR1 -f tarkka

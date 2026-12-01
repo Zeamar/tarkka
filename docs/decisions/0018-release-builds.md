@@ -126,3 +126,35 @@ and where its corresponding source code is.
   distributor stays responsible for it remaining available). Before 1.0,
   decide whether to mirror the corresponding source next to each release.
   Code signing for Windows (SmartScreen warnings) is also open.
+
+## Follow-up 2026-12-01: Windows crashes in the first test build
+
+The first Windows test build crashed after a few seeks, transcript clicks
+or file drops, on two different machines; brightness changes stuttered and
+zooming made the audio drop out. The Linux build had none of this.
+
+The crash log explained it. mpv's Windows build runs its built-in Lua
+scripts on LuaJIT, which reports every script error as a Windows exception
+and catches it again. `faulthandler`'s Windows handler sees such exceptions
+before they are caught, logs them as fatal and dumps the stacks of all
+threads, while those threads keep running. There were over a hundred such
+dumps in one afternoon, each one stalling the thread that raised it (hence
+the stutter and audio underruns), and every one of the 13 crashes happened
+inside a dump, while it was reading another thread's stack. Ubuntu's mpv
+uses plain Lua, which raises no Windows exceptions.
+
+Two changes, both keeping the decision above:
+
+- mpv's built-in scripts are not loaded (`osc`, `ytdl`, stats, console,
+  auto profiles and the newer select, positioning, commands and context
+  menu scripts), nor user scripts. Tarkka draws its own interface and uses
+  none of them. The option names vary between mpv versions, so they are
+  first tried on a throwaway handle and unknown ones skipped.
+- On Windows `faulthandler` is no longer enabled. An unhandled-exception
+  filter writes the tracebacks of all threads to `crash.log` only when an
+  exception is about to end the program. The Windows CI job tests both: a
+  handled exception leaves the crash log empty, a real crash in a native
+  thread is written to it.
+
+Also: `--system-info` writes in the console's code page on Windows, so
+folder names with ä and ö show correctly in PowerShell.

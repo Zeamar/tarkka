@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import locale
 import logging
 import os
@@ -72,8 +73,23 @@ def attach_parent_console(argv: list[str]) -> None:
     attach_parent_process = -1
     if not ctypes.windll.kernel32.AttachConsole(attach_parent_process):  # type: ignore[attr-defined]
         return
-    console = open("CONOUT$", "w", encoding="utf-8", errors="replace")  # noqa: SIM115
+    encoding = windows_console_encoding() or "utf-8"
+    console = open("CONOUT$", "w", encoding=encoding, errors="replace")  # noqa: SIM115
     sys.stdout = sys.stderr = console
+
+
+def windows_console_encoding() -> str | None:
+    """The code page a Windows terminal reads Tarkka's output with; None elsewhere.
+
+    Python writes to a pipe in the ANSI code page, but PowerShell and the
+    console decode with the console's (OEM) code page, which garbles ä and ö.
+    """
+    if os.name != "nt":
+        return None
+    import ctypes
+
+    kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+    return f"cp{kernel32.GetConsoleOutputCP() or kernel32.GetOEMCP()}"
 
 
 def install_interrupt_handler(app: QApplication, window: MainWindow) -> None:
@@ -147,6 +163,9 @@ def print_system_info() -> int:
     # No window is needed, so this works without a display (release build checks).
     app = QCoreApplication(sys.argv[:1])  # noqa: F841 (must exist while reporting)
     locale.setlocale(locale.LC_NUMERIC, "C")
+    encoding = windows_console_encoding()
+    if encoding is not None and isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(encoding=encoding, errors="replace")
     return system_info.write_report(sys.stdout)
 
 

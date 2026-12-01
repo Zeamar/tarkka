@@ -145,3 +145,13 @@ def test_python_mpv_loads_the_bundled_libmpv(frozen: Path, monkeypatch: pytest.M
     monkeypatch.delitem(sys.modules, "mpv")
     module = library.import_mpv()
     assert library.loaded_library(module) == bundled
+
+
+@pytest.mark.integration
+def test_unknown_mpv_options_are_left_out() -> None:
+    from tarkka.backends.mpv import library
+
+    supported = library.supported_options(("osc", "no-such-option", "load-auto-profiles"))
+    assert supported == ["osc", "load-auto-profiles"]
+    # mpv's on-screen controller is one of the built-in scripts every version has.
+    assert "osc" in library.supported_options(library.BUILTIN_SCRIPT_OPTIONS)

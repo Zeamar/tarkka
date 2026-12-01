@@ -14,6 +14,7 @@ from __future__ import annotations
 import ctypes.util
 import importlib
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 from types import ModuleType
 
@@ -21,6 +22,25 @@ from tarkka.core import bundle
 
 #: File names of libmpv in a release build: Windows, then Linux.
 BUNDLED_NAMES = ("libmpv-2.dll", "libmpv.so.2", "libmpv.so.1")
+
+#: Options that load mpv's built-in Lua scripts (on-screen controller,
+#: youtube-dl hook, stats, console, …). Tarkka uses none of them. They are
+#: turned off because on Windows mpv's Lua is LuaJIT, which reports every
+#: script error as a Windows exception; even caught ones cost time and alarm
+#: crash reporters (ADR 0018). The names differ between mpv versions; names
+#: a libmpv does not know are skipped (:func:`supported_options`).
+BUILTIN_SCRIPT_OPTIONS = (
+    "osc",
+    "ytdl",
+    "load-stats-overlay",
+    "load-console",
+    "load-osd-console",
+    "load-auto-profiles",
+    "load-select",
+    "load-positioning",
+    "load-commands",
+    "load-context-menu",
+)
 
 
 def import_mpv() -> ModuleType:
@@ -46,6 +66,29 @@ def loaded_library(module: ModuleType) -> Path | None:
     """The libmpv file python-mpv has loaded, if it reports one."""
     name = getattr(getattr(module, "backend", None), "_name", None)
     return Path(name) if name else None
+
+
+def supported_options(names: Iterable[str]) -> list[str]:
+    """Those of the given yes/no options that this libmpv knows.
+
+    Tried on a separate, never initialised mpv handle: setting an unknown
+    option while creating the real player would fail.
+    """
+    module = import_mpv()
+    handle = module._mpv_create()
+    if not handle:
+        return []
+    supported = []
+    try:
+        for name in names:
+            try:
+                module._mpv_set_option_string(handle, name.encode(), b"no")
+            except AttributeError:  # MPV_ERROR_OPTION_NOT_FOUND
+                continue
+            supported.append(name)
+    finally:
+        module._mpv_terminate_destroy(handle)
+    return supported
 
 
 def describe() -> list[tuple[str, str]]:

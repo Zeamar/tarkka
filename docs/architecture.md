@@ -414,7 +414,12 @@ own messages and uncaught exceptions (also from Qt slots) to the terminal and
 to a rotating log file. `faulthandler` writes the stacks of all threads to a
 crash file on a hard crash, and on demand with `kill -USR1 <pid>` when the
 program hangs. Problems can then be investigated even after the terminal is
-closed.
+closed. On Windows an unhandled-exception filter writes the crash file
+instead of `faulthandler`, whose handler also fires on exceptions that
+libraries raise and handle themselves ([ADR 0018](decisions/0018-release-builds.md)).
+
+mpv's built-in Lua scripts (OSC, stats, console, …) are not loaded; the
+Qt interface replaces them.
 
 Ctrl+C in the terminal closes the window cleanly (a second Ctrl+C kills the
 process). The signal handler only schedules the close: Python runs signal
