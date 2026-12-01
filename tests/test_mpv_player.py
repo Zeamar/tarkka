@@ -216,19 +216,24 @@ def test_video_view_maps_to_mpv_properties(c_numeric_locale, player: MpvPlayer) 
 
 
 @pytest.mark.parametrize(("hwdec", "chroma"), [("no", ""), ("auto-safe", "bilinear")])
-def test_scaling_mode_changes_only_the_upscaler(c_numeric_locale, hwdec: str, chroma: str) -> None:
+def test_scaling_mode_changes_only_the_upscaler(
+    qtbot, c_numeric_locale, hwdec: str, chroma: str
+) -> None:
     from tarkka.core.picture import ScalingMode
 
     instance = MpvPlayer(video_output="null", audio_output="null", hardware_decoding=hwdec)
     try:
         default_scaler = instance._mpv.scale
+        # The scaler is set asynchronously (ADR 0021).
         instance.set_scaling_mode(ScalingMode.SHARP)
         assert instance.scaling_mode is ScalingMode.SHARP
+        qtbot.waitUntil(lambda: not instance._render_options.busy, timeout=TIMEOUT_MS)
         assert instance._mpv.scale == "nearest"
         # Chroma follows the upscaler with software decoding and must stay
         # bilinear with hardware decoding (ADR 0010).
         assert instance._mpv.cscale == chroma
         instance.set_scaling_mode(ScalingMode.SMOOTH)
+        qtbot.waitUntil(lambda: not instance._render_options.busy, timeout=TIMEOUT_MS)
         assert instance._mpv.scale == default_scaler
         assert instance._mpv.cscale == chroma
     finally:
@@ -295,21 +300,27 @@ def test_lut_free_scalers_only_where_needed(
 
 
 @pytest.mark.parametrize("hwdec", ["no", "auto-safe"])
-def test_lut_free_scalers_keep_sharp_nearest(c_numeric_locale, hwdec: str) -> None:
+def test_lut_free_scalers_keep_sharp_nearest(qtbot, c_numeric_locale, hwdec: str) -> None:
     from tarkka.core.picture import ScalingMode
 
     instance = MpvPlayer(video_output="null", audio_output="null", hardware_decoding=hwdec)
+
+    def set_scaling_mode(mode: ScalingMode) -> None:
+        # The scaler is set asynchronously (docs/decisions/0021).
+        instance.set_scaling_mode(mode)
+        qtbot.waitUntil(lambda: not instance._render_options.busy, timeout=TIMEOUT_MS)
+
     try:
         chroma = instance._mpv.cscale
-        instance.set_scaling_mode(ScalingMode.SHARP)
+        set_scaling_mode(ScalingMode.SHARP)
         instance._use_lut_free_scalers()
         assert instance._mpv.scale == "nearest"
         assert instance._mpv.dscale == "bilinear"
-        instance.set_scaling_mode(ScalingMode.SMOOTH)
+        set_scaling_mode(ScalingMode.SMOOTH)
         assert instance._mpv.scale == "bilinear"
         # Chroma still follows the upscaler, or stays bilinear (ADR 0010).
         assert instance._mpv.cscale == chroma
-        instance.set_scaling_mode(ScalingMode.SHARP)
+        set_scaling_mode(ScalingMode.SHARP)
         assert instance._mpv.scale == "nearest"
     finally:
         instance.shutdown()
@@ -326,6 +337,49 @@ def test_adjustments(qtbot, player: MpvPlayer) -> None:
     player.set_adjustment(Adjustment.BRIGHTNESS, -250)  # clamped
     qtbot.waitUntil(lambda: player.adjustment(Adjustment.BRIGHTNESS) == -100, timeout=TIMEOUT_MS)
     assert player.adjustment(Adjustment.CONTRAST) == 0.0
+
+
+def test_quick_adjustments_are_merged(qtbot, monkeypatch, player: MpvPlayer) -> None:
+    """A dragged slider sends one change at a time, and the latest value wins (ADR 0021)."""
+    from tarkka.core.picture import Adjustment
+
+    sent: list[tuple[str, ...]] = []
+    command_async = mpv.MPV.command_async
+
+    def counting(self, name, *args, **kwargs):
+        sent.append((name, *map(str, args)))
+        return command_async(self, name, *args, **kwargs)
+
+    monkeypatch.setattr(mpv.MPV, "command_async", counting)
+    for value in range(1, 51):
+        player.set_adjustment(Adjustment.SATURATION, value)
+    player.set_adjustment(Adjustment.CONTRAST, -10)
+    # Nothing waits for mpv: only the first change has gone out yet.
+    assert sent == [("set", "saturation", "1.0")]
+    qtbot.waitUntil(lambda: player.adjustment(Adjustment.CONTRAST) == -10, timeout=TIMEOUT_MS)
+    qtbot.waitUntil(lambda: player.adjustment(Adjustment.SATURATION) == 50, timeout=TIMEOUT_MS)
+    assert sent == [
+        ("set", "saturation", "1.0"),
+        ("set", "saturation", "50.0"),
+        ("set", "contrast", "-10.0"),
+    ]
+
+
+def test_view_waits_for_a_renderer_option_change(qtbot, player: MpvPlayer) -> None:
+    """Zoom and pan are set synchronously, so never while a scaler change is under way."""
+    from tarkka.core.picture import ScalingMode
+    from tarkka.core.view import VideoView
+
+    player.set_scaling_mode(ScalingMode.SHARP)
+    assert player._render_options.busy
+    player.set_video_view(VideoView(2.0, 0.5, 0.5))
+    player.set_video_view(VideoView(4.0, 0.25, 0.75))
+    assert player.video_view == VideoView(4.0, 0.25, 0.75)
+    qtbot.waitUntil(lambda: not player._render_options.busy, timeout=TIMEOUT_MS)
+    assert player._mpv.scale == "nearest"
+    assert player._mpv.video_unscaled is True
+    assert player._mpv.video_zoom == pytest.approx(2.0, abs=1e-3)
+    assert player._mpv.video_pan_x == pytest.approx(0.25)
 
 
 def test_subtitles_keep_their_size_when_zoomed(player: MpvPlayer) -> None:
@@ -475,7 +529,13 @@ def test_media_info_of_a_video_with_audio(qtbot, player: MpvPlayer, video_clip: 
     assert (video.pixel_format, video.bit_depth) == ("yuv420p", 8)
     assert video.color_matrix and video.primaries and video.transfer
     assert video.decodable
-    info = media_info(qtbot, player, lambda i: i.audio is not None and i.audio.channel_layout)
+    # mpv may report the audio format before it names the audio output; the
+    # information is updated again when the output is known.
+    info = media_info(
+        qtbot,
+        player,
+        lambda i: i.audio is not None and i.audio.channel_layout and i.audio_output,
+    )
     audio = info.audio
     assert (audio.codec, audio.channels, audio.sample_rate) == ("flac", 1, 44100)
     assert audio.channel_layout == "mono"

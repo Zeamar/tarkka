@@ -103,6 +103,13 @@ as if it were public already; Git history is permanent.
   widget's OpenGL context during the first show. `MpvPlayer.load()`
   therefore waits for `render_context_ready`; keep that when changing the
   widget or the load path.
+- The GUI thread is mpv's render thread. Never set renderer options
+  (adjustments, `scale`/`dscale`/`cscale`, other GPU renderer options)
+  synchronously: since mpv 0.38 the core then waits for the render thread,
+  which stalls playback for 200 ms and starves the audio. Use
+  `MpvPlayer._render_options` (`AsyncPropertySetter`), and make no
+  synchronous call while it is busy; such work goes through `when_idle()`
+  (ADR 0021). `tests/test_render_thread.py` reproduces stalls without a GPU.
 - Do not use `QToolTip` over the control bar: near the screen's bottom edge
   it covers the cursor and swallows clicks (see `HoverTimeLabel`).
 - With a software OpenGL renderer (llvmpipe, as on CI under Xvfb) and

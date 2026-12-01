@@ -320,9 +320,16 @@ def test_scalers_follow_the_renderer(
         else:
             expected = defaults
         assert (player._mpv.scale, player._mpv.dscale) == expected
+
+        def settled() -> bool:
+            # The scaler is set asynchronously (docs/decisions/0021).
+            return not player._render_options.busy
+
         player.set_scaling_mode(ScalingMode.SHARP)
+        qtbot.waitUntil(settled, timeout=TIMEOUT_MS)
         assert player._mpv.scale == "nearest"
         player.set_scaling_mode(ScalingMode.SMOOTH)
+        qtbot.waitUntil(settled, timeout=TIMEOUT_MS)
         assert player._mpv.scale == expected[0]
     finally:
         win.close()

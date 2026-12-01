@@ -148,6 +148,17 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+      # The bundled libmpv driven from the GUI thread, as in the application,
+      # through mpv's software renderer (no GPU needed): playback must not
+      # stall when options change (ADR 0021). After the upload, so that a
+      # failure here still leaves a zip to test by hand.
+      - name: Render thread tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $env:PATH = "$PWD\build\native;$env:PATH"
+          python -m pytest -q -m integration tests/test_render_thread.py
+
   release:
     name: Draft release
     if: startsWith(github.ref, 'refs/tags/v')
