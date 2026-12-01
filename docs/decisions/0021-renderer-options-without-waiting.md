@@ -96,10 +96,12 @@ with libmpv 0.42 in the Windows build job).
   `Player` interface documents this; tests wait for the value.
 - At the Auto threshold a frame may show the new zoom with the previous
   scaler.
-- New renderer options set at runtime (for example the bilinear scalers for
-  software OpenGL, a deband or shader switch) must go through
-  `AsyncPropertySetter`, and new synchronous calls on busy paths must wait
-  with `when_idle()`.
+- New renderer options set at runtime (for example a deband or shader
+  switch) must go through `AsyncPropertySetter`, and new synchronous calls
+  on busy paths must wait with `when_idle()`. The bilinear scalers for
+  software OpenGL ([ADR 0019](0019-bilinear-scaling-with-software-opengl.md))
+  are set synchronously: that happens when the render context first
+  appears, before a file is opened, so no video output is active yet.
 - The GUI thread still makes synchronous calls elsewhere. Following
   `render.h` fully would need every call to be asynchronous, or rendering on
   a thread of its own (`QOpenGLWidget` renders in the GUI thread). If stalls

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 import time
 from collections import deque
 from pathlib import Path
@@ -81,6 +82,17 @@ HARDWARE_DECODING_CHROMA_SCALER = "bilinear"
 #: ``cscale`` follows it with software decoding and stays bilinear with
 #: hardware decoding (ADR 0010).
 SHARP_SCALER = "nearest"
+
+#: ``scale`` for ScalingMode.SMOOTH and ``dscale`` where mpv's weight-table
+#: scalers would draw garbage (see :func:`needs_lut_free_scalers`). Bilinear
+#: uses the texture's own filtering and no weight table; so does SHARP_SCALER.
+LUT_FREE_SCALER = "bilinear"
+#: First libmpv version whose scaler weight table has no uninitialised padding.
+SCALER_LUT_FIXED_IN = (0, 42)
+#: GL_RENDERER of software rasterizers: mpv's own list (``is_software_gl`` in
+#: video/out/opengl/common.c), and Windows' WARP. Exact names, then parts.
+SOFTWARE_RENDERER_NAMES = ("Software Rasterizer", "Mesa X11", "Apple Software Renderer")
+SOFTWARE_RENDERER_PARTS = ("llvmpipe", "softpipe", "Microsoft Basic Render Driver")
 
 #: Added to ``video-zoom`` (a power of two). mpv multiplies the video size by
 #: 2**zoom in single precision and truncates to whole pixels, so a scale such
@@ -152,6 +164,42 @@ _IDLE_LEVELS = "levels"
 _IDLE_VIDEO_OUT_PARAMS = "video-out-params"
 
 
+def is_software_renderer(renderer: str | None) -> bool:
+    """Whether an OpenGL renderer (its GL_RENDERER string) draws on the CPU.
+
+    An unknown renderer counts as software, as in mpv.
+    """
+    if not renderer:
+        return True
+    return renderer in SOFTWARE_RENDERER_NAMES or any(
+        part in renderer for part in SOFTWARE_RENDERER_PARTS
+    )
+
+
+def libmpv_version(mpv_version: str) -> tuple[int, int]:
+    """(major, minor) from mpv's ``mpv-version``; (0, 0) when it cannot be read.
+
+    Releases read "mpv 0.37.0" or "mpv v0.42.0", builds from Git
+    "mpv v0.41.0-305-g72d43dc9c9" (the release they build on).
+    """
+    match = re.search(r"(\d+)\.(\d+)", mpv_version)
+    return (int(match[1]), int(match[2])) if match else (0, 0)
+
+
+def needs_lut_free_scalers(renderer: str | None, mpv_version: str) -> bool:
+    """Whether mpv's weight-table scalers would draw garbage (docs/decisions/0019).
+
+    Separable scalers such as ``lanczos`` (mpv's ``scale``) and ``hermite``
+    (``dscale``) read their weights from a table texture with RGBA texels.
+    Before libmpv 0.42 the padding of a row of 6 weights (two texels) is left
+    uninitialised. The shader never uses it, but with a software rasterizer
+    such as Mesa's llvmpipe a NaN or Inf there spoils the weights the shader
+    does use: rows and columns of the picture, or all of it, come out black,
+    differently on each run. A GPU draws correctly whatever the padding holds.
+    """
+    return is_software_renderer(renderer) and libmpv_version(mpv_version) < SCALER_LUT_FIXED_IN
+
+
 def subtitle_tracks_from_track_list(track_list: Any) -> list[SubtitleTrackInfo]:
     """Convert mpv's ``track-list`` property into engine-neutral subtitle track infos."""
     tracks: list[SubtitleTrackInfo] = []
@@ -218,7 +266,9 @@ class MpvPlayer(Player):
 
     Zoom and pan map to ``video-unscaled``, ``video-zoom`` and
     ``video-pan-x/y`` (docs/decisions/0011). Screenshots are drawn through
-    the render API by the video widget (docs/decisions/0014).
+    the render API by the video widget (docs/decisions/0014). With a
+    software OpenGL renderer and libmpv before 0.42 the scalers are bilinear
+    (docs/decisions/0019).
 
     Image adjustments and the scaler are set asynchronously: the setters
     return before mpv has applied the value, and quick successive values
@@ -278,6 +328,8 @@ class MpvPlayer(Player):
         self._video_size: tuple[int, int] | None = None
         self._video_view = FIT
         self._scaling_mode = ScalingMode.SMOOTH
+        #: Bilinear instead of weight-table scalers (see needs_lut_free_scalers).
+        self._lut_free_scalers = False
         self._adjustments = dict.fromkeys(Adjustment, ADJUSTMENT_NEUTRAL)
         self._speed = NORMAL_SPEED
         self._ab_loop: tuple[float | None, float | None] = (None, None)
@@ -626,6 +678,8 @@ class MpvPlayer(Player):
         from tarkka.backends.mpv.video_widget import MpvVideoWidget
 
         self._video_widget = MpvVideoWidget(self._mpv, parent)
+        # Direct: choose the scalers before mpv draws anything.
+        self._video_widget.render_context_ready.connect(self._check_renderer)
         # Queued: open the file after initializeGL has returned.
         self._video_widget.render_context_ready.connect(
             self._open_pending_file, Qt.ConnectionType.QueuedConnection
@@ -706,6 +760,31 @@ class MpvPlayer(Player):
             log.debug("Reading mpv property %s failed: %s", name, exc)
             return default
         return default if value is None else value
+
+    @Slot()
+    def _check_renderer(self) -> None:
+        widget = self._video_widget
+        if widget is None or self._lut_free_scalers:
+            return
+        version = str(self._get_property("mpv_version", ""))
+        if needs_lut_free_scalers(widget.renderer, version):
+            log.info(
+                "%s with the software OpenGL renderer %r: scaling bilinearly (docs/decisions/0019)",
+                version or "libmpv",
+                widget.renderer,
+            )
+            self._use_lut_free_scalers()
+
+    def _use_lut_free_scalers(self) -> None:
+        # Set synchronously, not through _render_options (docs/decisions/0021):
+        # this runs when the render context first appears, before a file is
+        # opened, so no video output is active that mpv's core could wait for.
+        self._lut_free_scalers = True
+        self._smooth_scaler = LUT_FREE_SCALER
+        self._set_property("dscale", LUT_FREE_SCALER)
+        if self._scaling_mode is ScalingMode.SMOOTH:
+            self._set_property("scale", LUT_FREE_SCALER)
+        # cscale follows scale (nearest or bilinear) or is bilinear (ADR 0010).
 
     @Slot()
     def _open_pending_file(self) -> None:
