@@ -1,6 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-from PySide6.QtCore import QPoint, Qt
-from PySide6.QtWidgets import QVBoxLayout, QWidget
+from PySide6.QtCore import QPoint, QRect, Qt
+from PySide6.QtWidgets import (
+    QProxyStyle,
+    QSlider,
+    QStyle,
+    QStyleFactory,
+    QStyleOptionSlider,
+    QVBoxLayout,
+    QWidget,
+)
 
 from tarkka.ui.seek_slider import MIN_HEIGHT, SeekSlider
 
@@ -87,3 +95,53 @@ def test_hover_time_is_shown_above_and_lets_clicks_through(qtbot) -> None:
 
     slider.setEnabled(False)
     assert not label.isVisible()
+
+
+class TopAlignedSliderStyle(QProxyStyle):
+    """Puts the slider at the top of the widget, as Windows 11's style does."""
+
+    def __init__(self) -> None:
+        super().__init__(QStyleFactory.create("Fusion"))
+        self.drawn_rects: list[QRect] = []
+
+    def subControlRect(self, control, option, sub_control, widget=None) -> QRect:
+        rect = super().subControlRect(control, option, sub_control, widget)
+        if control == QStyle.ComplexControl.CC_Slider:
+            # Fusion centres the parts on the widget's middle; move them all
+            # up together so that they are centred 8 px below the top.
+            rect.translate(0, option.rect.top() + 8 - option.rect.center().y())
+        return rect
+
+    def drawComplexControl(self, control, option, painter, widget=None) -> None:
+        if control == QStyle.ComplexControl.CC_Slider:
+            self.drawn_rects.append(QRect(option.rect))
+        super().drawComplexControl(control, option, painter, widget)
+
+
+def test_the_slider_is_centred_in_the_tall_bar_with_any_style(qtbot) -> None:
+    """The bar is tall to be easy to hit; the slider is drawn in its middle."""
+    style = TopAlignedSliderStyle()
+    slider = make_slider(qtbot)
+    slider.setStyle(style)
+    plain = QSlider(Qt.Orientation.Horizontal)
+    plain.setStyle(style)
+    plain.resize(400, MIN_HEIGHT)
+    option = QStyleOptionSlider()
+    plain.initStyleOption(option)
+    top_groove = style.subControlRect(
+        QStyle.ComplexControl.CC_Slider, option, QStyle.SubControl.SC_SliderGroove, plain
+    )
+    assert top_groove.center().y() < MIN_HEIGHT // 2 - 2  # the style really is top-aligned
+
+    _option, groove, handle = slider._geometry()
+    middle = slider.rect().center().y()
+    assert abs(groove.center().y() - middle) <= 1
+    assert abs(handle.center().y() - middle) <= 1
+    style.drawn_rects.clear()
+    slider.grab()
+    assert style.drawn_rects
+    shift = style.drawn_rects[-1].top() - slider.rect().top()
+    assert abs(top_groove.center().y() + shift - middle) <= 1
+    # Clicks still map along the whole width.
+    qtbot.mouseClick(slider, Qt.MouseButton.LeftButton, pos=QPoint(200, 2))
+    assert 40_000 < slider.value() < 60_000

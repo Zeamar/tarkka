@@ -31,6 +31,11 @@ All notable changes are documented here. The format follows
   pixel; text subtitles keep their size and place. With a fractional display
   scale (such as 150 %), mpv no longer leaves the last row or column of the
   video area undrawn (ADR 0020).
+- On Windows the seek bar sat near the top of the control bar instead of in
+  its middle, close to the video, so a click just above it could hit the
+  video. The bar is taller than the slider so that it is easy to hit;
+  Windows' style drew the slider at its top. It is now drawn in the middle
+  with every style.
 
 ## [0.4.0] - 2026-11-30
 
