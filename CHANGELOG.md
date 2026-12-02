@@ -6,44 +6,13 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
-### Added
+## [0.4.0] - 2026-12-02
 
-- A click on the video plays or pauses, as in web video players. Dragging
-  still pans a zoomed picture: a press that moves further than a few pixels
-  is no click. A double-click still toggles fullscreen and leaves playback
-  as it was. "Play / pause with a click on the video" in the Playback menu
-  turns it off; the choice is remembered.
-
-### Fixed
-
-- Picture adjustments and zooming no longer stall playback with libmpv 0.38
-  and newer (the Windows build has 0.42): a moved slider updated the picture
-  late and at a low frame rate, and adjusting or zooming could make the
-  audio drop out ("Audio device underrun detected"). Since mpv 0.38 a
-  renderer option change makes mpv wait for the GUI thread, which draws the
-  video; Tarkka now changes these options without waiting for mpv, one at a
-  time (ADR 0021).
-- Zoomed views are exact at any size of the video area. When the magnified
-  picture was cropped, mpv stretched it by up to a pixel over the view, so
-  sharp 4:1 showed blocks three or four pixels high with grey rows in
-  between, and 3:1 was uneven at every size. A cropped picture is now drawn
-  into an offscreen target aligned to video pixels and copied pixel for
-  pixel; text subtitles keep their size and place. With a fractional display
-  scale (such as 150 %), mpv no longer leaves the last row or column of the
-  video area undrawn (ADR 0020).
-- On Windows the seek bar sat near the top of the control bar instead of in
-  its middle, close to the video, so a click just above it could hit the
-  video. The bar is taller than the slider so that it is easy to hit;
-  Windows' style drew the slider at its top. It is now drawn in the middle
-  with every style.
-
-## [0.4.0] - 2026-11-30
-
-The first test build, after phases 1–4.
+The first release, after phases 1–4.
 
 ### Added
 
-- Test release builds: a portable Windows zip and a Linux AppImage, both
+- Release builds: a portable Windows zip and a Linux AppImage, both
   with libmpv and FFmpeg included, built by GitHub Actions. A version tag
   creates a draft release; each package lists its third-party components,
   their licences and where their source is (ADR 0018). Windows: libmpv
@@ -168,6 +137,11 @@ The first test build, after phases 1–4.
 - Ctrl+C in the terminal closes the window cleanly.
 - `scripts/privacy_check.py`: pre-push check for secrets and personal data in
   commits.
+- A click on the video plays or pauses, as in web video players. Dragging
+  still pans a zoomed picture: a press that moves further than a few pixels
+  is no click. A double-click still toggles fullscreen and leaves playback
+  as it was. "Play / pause with a click on the video" in the Playback menu
+  turns it off; the choice is remembered.
 
 ### Fixed
 
@@ -202,3 +176,23 @@ The first test build, after phases 1–4.
   during playback: playback is paused before mpv is shut down.
 - No more misleading "OpenGL error INVALID_ENUM" messages from mpv: errors
   left in the OpenGL context by Qt are cleared before mpv renders.
+- Picture adjustments and zooming no longer stall playback with libmpv 0.38
+  and newer (the Windows build has 0.42): a moved slider updated the picture
+  late and at a low frame rate, and adjusting or zooming could make the
+  audio drop out ("Audio device underrun detected"). Since mpv 0.38 a
+  renderer option change makes mpv wait for the GUI thread, which draws the
+  video; Tarkka now changes these options without waiting for mpv, one at a
+  time (ADR 0021).
+- Zoomed views are exact at any size of the video area. When the magnified
+  picture was cropped, mpv stretched it by up to a pixel over the view, so
+  sharp 4:1 showed blocks three or four pixels high with grey rows in
+  between, and 3:1 was uneven at every size. A cropped picture is now drawn
+  into an offscreen target aligned to video pixels and copied pixel for
+  pixel; text subtitles keep their size and place. With a fractional display
+  scale (such as 150 %), mpv no longer leaves the last row or column of the
+  video area undrawn (ADR 0020).
+- On Windows the seek bar sat near the top of the control bar instead of in
+  its middle, close to the video, so a click just above it could hit the
+  video. The bar is taller than the slider so that it is easy to hit;
+  Windows' style drew the slider at its top. It is now drawn in the middle
+  with every style.

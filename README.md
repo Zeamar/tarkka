@@ -75,10 +75,11 @@ Planned (see [docs/requirements.md](docs/requirements.md)):
 
 - Speech recognition for videos without subtitles, OCR for image subtitles
 
-## Installation (test builds)
+## Installation
 
-Test builds (versions 0.x) are attached to the releases of this repository.
-They include everything Tarkka needs, libmpv and FFmpeg too.
+Builds for Windows and Linux are attached to the releases of this
+repository. They include everything Tarkka needs, libmpv and FFmpeg too.
+Versions stay below 1.0 while the planned features are still being added.
 
 - **Windows (64-bit):** unzip `tarkka-<version>-windows-x64.zip` anywhere
   and run `tarkka.exe` in the unzipped folder. The build is not signed, so
