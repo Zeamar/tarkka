@@ -5,9 +5,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import QMouseEvent, QResizeEvent
-from PySide6.QtWidgets import QLabel, QStackedLayout, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QStackedLayout, QWidget
 
 from tarkka.features.api import Corner
 
@@ -51,6 +51,11 @@ class _Overlay:
 class VideoArea(QWidget):
     """Holds the video widget and reports mouse activity on it.
 
+    A left click is a press and release without moving further than the
+    platform's drag distance; moving further is a drag (which pans a zoomed
+    picture) and is not a click. A double-click reports its first click as
+    ``clicked`` and then ``double_clicked``.
+
     The video widget comes from the backend, so this class only relies on it
     being a ``QWidget``. Features reach this class through the
     :class:`~tarkka.features.api.VideoSurface` the window gives them: they
@@ -58,6 +63,8 @@ class VideoArea(QWidget):
     and set its cursor.
     """
 
+    #: The video was clicked with the left button, without dragging.
+    clicked = Signal()
     double_clicked = Signal()
     mouse_moved = Signal()
 
@@ -72,6 +79,8 @@ class VideoArea(QWidget):
         self._overlays: list[_Overlay] = []
         self._cursor_hidden = False
         self._cursor_shape: Qt.CursorShape | None = None
+        #: Where the left button went down, while it may still become a click.
+        self._press_position: QPointF | None = None
 
         self._hint = QLabel(HINT_TEXT)
         self._hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -150,12 +159,29 @@ class VideoArea(QWidget):
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if watched is self._video:
-            if event.type() == QEvent.Type.MouseButtonDblClick:
+            kind = event.type()
+            if kind == QEvent.Type.MouseButtonDblClick:
                 assert isinstance(event, QMouseEvent)
                 if event.button() == Qt.MouseButton.LeftButton:
+                    # Its second press is no click of its own.
+                    self._press_position = None
                     self.double_clicked.emit()
                     return True
-            elif event.type() == QEvent.Type.MouseMove:
+            elif kind == QEvent.Type.MouseButtonPress:
+                assert isinstance(event, QMouseEvent)
+                if event.button() == Qt.MouseButton.LeftButton:
+                    self._press_position = event.position()
+            elif kind == QEvent.Type.MouseButtonRelease:
+                assert isinstance(event, QMouseEvent)
+                if event.button() == Qt.MouseButton.LeftButton and self._press_position is not None:
+                    self._press_position = None
+                    self.clicked.emit()
+            elif kind == QEvent.Type.MouseMove:
+                assert isinstance(event, QMouseEvent)
+                if self._press_position is not None:
+                    moved = (event.position() - self._press_position).manhattanLength()
+                    if moved >= QApplication.startDragDistance():
+                        self._press_position = None  # a drag, not a click
                 self.mouse_moved.emit()
         elif event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
             for overlay in self._overlays:

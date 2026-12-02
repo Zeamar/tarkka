@@ -6,6 +6,14 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A click on the video plays or pauses, as in web video players. Dragging
+  still pans a zoomed picture: a press that moves further than a few pixels
+  is no click. A double-click still toggles fullscreen and leaves playback
+  as it was. "Play / pause with a click on the video" in the Playback menu
+  turns it off; the choice is remembered.
+
 ### Fixed
 
 - Picture adjustments and zooming no longer stall playback with libmpv 0.38
@@ -23,6 +31,11 @@ All notable changes are documented here. The format follows
   pixel; text subtitles keep their size and place. With a fractional display
   scale (such as 150 %), mpv no longer leaves the last row or column of the
   video area undrawn (ADR 0020).
+- On Windows the seek bar sat near the top of the control bar instead of in
+  its middle, close to the video, so a click just above it could hit the
+  video. The bar is taller than the slider so that it is easy to hit;
+  Windows' style drew the slider at its top. It is now drawn in the middle
+  with every style.
 
 ## [0.4.0] - 2026-11-30
 

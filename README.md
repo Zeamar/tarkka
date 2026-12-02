@@ -165,9 +165,10 @@ In the search field, `Enter` (or `↓`) goes to the next hit, `Shift+Enter` (or
 `↑`) to the previous one, and `Esc` clears the search and returns the keys
 to the player.
 
-Mouse on the video: the wheel zooms towards the cursor, dragging with the
-left button pans while zoomed, the middle button fits the whole frame again,
-and a double-click toggles fullscreen. Over the seek bar, the time under the
+Mouse on the video: a click plays or pauses (Playback menu: "Play / pause
+with a click on the video" turns this off), the wheel zooms towards the
+cursor, dragging with the left button pans while zoomed, the middle button
+fits the whole frame again, and a double-click toggles fullscreen. Over the seek bar, the time under the
 cursor is shown above it, with the note of a bookmark when the cursor is on
 one.
 

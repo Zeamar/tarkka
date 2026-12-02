@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QSlider,
     QStyle,
     QStyleOptionSlider,
+    QStylePainter,
     QWidget,
 )
 
@@ -168,9 +169,27 @@ class SeekSlider(QSlider):
         marked = self._ranges.get(source)
         return (marked.start, marked.end) if marked is not None else None
 
-    def _geometry(self) -> tuple[QStyleOptionSlider, QRect, QRect]:
+    def _style_option(self) -> QStyleOptionSlider:
+        """The style option the slider is drawn and measured with.
+
+        The bar is taller than a slider so that it is easy to hit. Fusion
+        centres the slider in it, but styles built on Qt's common style, such
+        as Windows 11's, draw a slider without tick marks at the top. Then the
+        option is moved down so that the groove is in the middle; the whole
+        height still takes clicks.
+        """
         option = QStyleOptionSlider()
         self.initStyleOption(option)
+        groove = self.style().subControlRect(
+            QStyle.ComplexControl.CC_Slider, option, QStyle.SubControl.SC_SliderGroove, self
+        )
+        shift = self.rect().center().y() - groove.center().y()
+        if abs(shift) > 1:
+            option.rect.translate(0, shift)
+        return option
+
+    def _geometry(self) -> tuple[QStyleOptionSlider, QRect, QRect]:
+        option = self._style_option()
         style = self.style()
         groove = style.subControlRect(
             QStyle.ComplexControl.CC_Slider, option, QStyle.SubControl.SC_SliderGroove, self
@@ -199,7 +218,12 @@ class SeekSlider(QSlider):
         )
 
     def paintEvent(self, event: QPaintEvent) -> None:
-        super().paintEvent(event)
+        # As QSlider draws itself (no tick marks), with the centred option.
+        option = self._style_option()
+        option.subControls = QStyle.SubControl.SC_SliderGroove | QStyle.SubControl.SC_SliderHandle
+        style_painter = QStylePainter(self)
+        style_painter.drawComplexControl(QStyle.ComplexControl.CC_Slider, option)
+        style_painter.end()
         if not (self._markers or self._ranges) or self.maximum() <= self.minimum():
             return
         painter = QPainter(self)
