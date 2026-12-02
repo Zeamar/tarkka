@@ -10,7 +10,8 @@ zip for Windows and an AppImage for Linux (see the Packaging section of the
 [requirements](../requirements.md)). The packaging pipeline is built before
 phase 5, while the repository is private, so that the effect of heavy
 dependencies such as Whisper on package size and Windows support shows
-early. Builds before the public 1.0 are test builds with 0.x versions.
+early. The first builds were test builds; releases keep 0.x versions
+until 1.0 (see Versioning and the follow-up of 2026-12-02).
 
 Python bundlers do not cross-compile, so each platform is built on its own
 GitHub Actions runner. On private repositories Windows minutes count
@@ -91,8 +92,10 @@ rebuilding.
 **Versioning.** The version lives only in `src/tarkka/__init__.py`. A release
 is a commit that sets the version and dates its CHANGELOG section, and a tag
 `vX.Y.Z` on it; the build fails if the tag and the version differ. Before
-1.0, the minor version follows the phase (0.4.0 after phase 4, 0.5.x for
-phase 5 items); 1.0.0 is the first public release.
+1.0, the minor version follows the phase (0.4.0 after phases 1–4, 0.5.x for
+phase 5 items). Releases with 0.x versions may be public; 1.0.0 comes once
+the main phase 5 features are in and the program has proved stable in use
+(follow-up 2026-12-02).
 
 **Workflow** (`.github/workflows/release-builds.yml`). A version tag builds
 both packages and creates a draft pre-release with them and their SHA256
@@ -121,10 +124,11 @@ and where its corresponding source code is.
   or rebuilding (Linux).
 - The Windows build is tested by hand on a Windows machine; CI checks that
   it starts, loads its libmpv and runs its FFmpeg, but not that it draws.
-- Open for the public 1.0: the source of the GPL binaries is referenced at
-  their upstream locations (GPLv3 section 6(d) allows that, but the
-  distributor stays responsible for it remaining available). Before 1.0,
-  decide whether to mirror the corresponding source next to each release.
+- Open before the repository and its releases become public: the source of
+  the GPL binaries is referenced at their upstream locations (GPLv3 section
+  6(d) allows that, but the distributor stays responsible for it remaining
+  available). Before then, decide whether to mirror the corresponding source
+  next to each release.
   Code signing for Windows (SmartScreen warnings) is also open.
 
 ## Follow-up 2026-12-01: Windows crashes in the first test build
@@ -182,3 +186,20 @@ job still runs when that code changes. Pull requests that change the
 packaging run the Linux tests in both workflows. Such pull requests are
 rare, and this way the release workflow stays self-contained: its Linux job
 tests the environment it packages, on pull requests as on tags.
+
+## Follow-up 2026-12-02: 0.x versions may be public
+
+The plan above kept 0.x versions for private test builds and made 1.0.0
+the first public release. Phases 1–4 are now complete, and the 0.4.0 build
+has been used on Linux and on two Windows 11 machines without problems.
+Phase 5 (speech recognition, OCR) brings heavy third-party dependencies
+that may take several rounds to work on both platforms. Holding back a
+working program until then, or calling it 1.0 before the planned phase 5
+is in, would both misrepresent it.
+
+So 0.4.0 is the first release, and it may be public. The minor version
+keeps following the phases, and 1.0.0 comes when the main phase 5 features
+are in and the program has proved stable in use, however many 0.x versions
+that takes. A version below 1 also tells users that the program is still
+developing. Making the repository public is a separate step with its own
+open items (PK.5 in the requirements).

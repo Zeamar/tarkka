@@ -106,9 +106,10 @@ Requirement IDs are stable; status is updated as work progresses.
 
 ### Packaging
 
-Test builds come first, while the repository is private, so that the effect
+Test builds came first, while the repository is private, so that the effect
 of heavy phase 5 dependencies on package size and Windows support shows
-early. Versions stay 0.x until the public 1.0
+early. Releases are numbered 0.x until 1.0, the minor version following the
+phase; 0.4.0, after phases 1–4, is the first release
 ([ADR 0018](decisions/0018-release-builds.md)).
 
 | ID | Requirement | Status |
@@ -117,7 +118,7 @@ early. Versions stay 0.x until the public 1.0
 | PK.2 | Windows portable zip: unzip and run, libmpv and FFmpeg included. | done (tested on two Windows 11 machines; picture adjustments and zoom smooth since ADR 0021) |
 | PK.3 | Built by GitHub Actions: version tags create a draft release, manual runs keep the files as workflow artifacts. | done |
 | PK.4 | Each package carries the licence texts of its components and says where their source code is. | done |
-| PK.5 | Before 1.0: decide whether to mirror the source of bundled GPL binaries next to releases; Windows code signing; an AppImage for older distributions. | open |
+| PK.5 | Before the repository and its releases become public: decide whether to mirror the source of bundled GPL binaries next to releases; Windows code signing; an AppImage for older distributions. | open |
 | PK.6 | macOS build (needs code signing). | idea |
 
 ## Open questions
