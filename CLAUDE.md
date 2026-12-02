@@ -22,6 +22,8 @@ Start with `docs/requirements.md` (phases and status) and
 ```
 
 The virtualenv is managed with `uv` (`uv pip install --python .venv/bin/python -e ".[dev]"`).
+CI pins ruff in `.github/requirements-lint.txt`; update the pin together with
+the local ruff, since formatting changes between versions.
 
 ## Privacy (everything that goes into Git)
 

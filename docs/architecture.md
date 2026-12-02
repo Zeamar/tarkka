@@ -499,6 +499,10 @@ folders; `tarkka --system-info` lists them.
 - The `offscreen` platform cannot composite a `QOpenGLWidget` into its window,
   so tests check rendering with `QOpenGLWidget.grabFramebuffer()`. Checking the
   composited window needs a real display (`QT_QPA_PLATFORM=xcb`).
+- `.github/workflows/tests.yml` runs the whole suite under Xvfb (Mesa's
+  llvmpipe, no GPU) and ruff on every pull request into `main` and every push
+  to `main`. The release workflow tests the Windows-specific code when the
+  packaging changes ([ADR 0018](decisions/0018-release-builds.md)).
 - `scripts/make_sample_media.py` generates longer sample videos for manual
   testing: subtitle tracks, a dark frame for zoom and adjustments, and a 5.1
   file whose channels play at levels 6 dB apart, so the level meter shows a
