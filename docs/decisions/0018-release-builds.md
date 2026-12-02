@@ -164,3 +164,21 @@ adjustments and zoom are smoother than before but still less smooth than on
 Linux, with occasional audio underruns while a slider moves. That is
 followed up separately (property changes from the render thread) and
 fixed by [ADR 0021](0021-renderer-options-without-waiting.md).
+
+## Follow-up 2026-12-02: tests on every pull request
+
+The release workflow runs on pull requests only when they change the
+packaging, so a pull request that changed only the interface or the core
+got no checks at all, and a regression would have shown only at the next
+packaging change. `.github/workflows/tests.yml` runs the whole suite on
+Linux under Xvfb, set up like the Linux build job, for every pull request
+into `main`, every push to `main` and on demand, and checks the code with
+ruff. Ruff is pinned with hashes in `.github/requirements-lint.txt` to the
+version used locally, because its formatting changes between versions. The
+workflow has no Windows job: Windows minutes count double, and the code
+that differs on Windows (FFmpeg processes, bundled files, loading libmpv)
+is what the packaging paths of the release workflow cover, so its Windows
+job still runs when that code changes. Pull requests that change the
+packaging run the Linux tests in both workflows. Such pull requests are
+rare, and this way the release workflow stays self-contained: its Linux job
+tests the environment it packages, on pull requests as on tags.

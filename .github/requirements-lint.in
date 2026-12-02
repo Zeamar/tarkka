@@ -1,0 +1,6 @@
+# Lint tools for the tests workflow (.github/workflows/tests.yml). Compile with:
+#   uv pip compile --universal --generate-hashes --python-version 3.12 \
+#       .github/requirements-lint.in -o .github/requirements-lint.txt
+# Keep the version in step with the one used locally: ruff's formatting
+# changes between versions.
+ruff==0.17.6
