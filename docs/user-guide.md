@@ -1,0 +1,164 @@
+# Tarkka user guide
+
+Everything Tarkka does, every keyboard shortcut, and where it keeps its
+files. The [README](../README.md) has the short introduction and the
+download instructions.
+
+## Opening files
+
+- Drop a file on the window, use File → Open (`Ctrl+O`), or give it on the
+  command line: `tarkka video.mkv`.
+- Subtitle files next to the video with the same name are shown
+  automatically. Dropping a subtitle file on the window adds it to the
+  current video.
+- Practically every video and audio format plays, thanks to
+  [mpv](https://mpv.io) and FFmpeg.
+- File → Close (`Ctrl+W`) closes the file and keeps the window open.
+
+## Playback
+
+- Play, pause and stop. Stop returns to the start and keeps the file loaded.
+- Seek bar: click to jump, drag to scrub, hover to see the time.
+- Volume and mute, remembered between sessions.
+- Fullscreen with auto-hiding controls.
+- Optional: resize the window to the video when opening a file (View menu).
+
+## Subtitles and the transcript
+
+- **Transcript panel**: the whole subtitle track as a list that follows the
+  video with the current line centred; click a line to jump there. Scrolling
+  by hand pauses following ("Resume following" brings it back); optional
+  scrub mode moves the video while you scroll.
+- **Subtitle search**: case-insensitive, matches inside words ("talo" finds
+  "talossa"), hits listed with the lines around them and marked on the seek
+  bar; `F3`/`Shift+F3` jump between hits, starting 1.5 s early (adjustable)
+  so you hear the lead-in. Search one track or all of them.
+- Separate subtitle tracks for the screen and the panel (for example Finnish
+  on screen, English in the panel). Image-based tracks (DVD, Blu-ray PGS,
+  DVB) are shown on screen and marked as not searchable.
+- Subtitles inside the video are read in the background and cached, so
+  reopening a file is instant.
+- Tarkka uses the subtitles that are inside the video or next to it. It does
+  not search for or download subtitles.
+
+## Zoom and picture
+
+- **Zoom and pan**: the mouse wheel zooms towards the cursor, dragging moves
+  the picture, middle-click fits the whole frame again. "1:1" shows one
+  video pixel per screen pixel, and the resolution briefly on the video. An
+  overview in the corner shows which part of the frame you are looking at;
+  click it to move there. Text subtitles stay readable while zoomed.
+- **Sharp or smooth scaling**: automatic by default (sharp pixels from 3:1
+  on), or chosen by hand.
+- **Picture panel**: brightness, contrast, gamma and saturation, always
+  visible next to the video, working live during playback.
+
+## Inspection tools
+
+- **Frame stepping** forward and back; while paused the time shows
+  milliseconds.
+- **Playback speed** from 0.1× (slow motion) to 4×, with a speed button on
+  the control bar.
+- **A–B loop** to watch a moment over and over, shown on the seek bar.
+- **Screenshots** of the view exactly as shown (zoomed and adjusted), or of
+  the whole frame at full size, as PNG files.
+- **Bookmarks with notes**: mark moments, jump between them, see them on the
+  seek bar (hover for the note) and in the Bookmarks panel, export them as
+  text. They are saved in a small file next to the video, so they travel
+  with it.
+- **Media information** (`I`): container, size, bitrate, codecs, the real
+  resolution (stored and display size), frame rate, bit depth, colour
+  properties, every audio and subtitle track. It says plainly when a file
+  has no audio track or its audio cannot be decoded.
+- **Audio level meter** on the control bar, per channel. It measures the
+  file's own signal, regardless of Tarkka's volume and mute, so you can
+  tell a silent file from a muted or misrouted system.
+
+## Keyboard shortcuts
+
+| Key | Action |
+|-----|--------|
+| `Space` | Play / pause |
+| `S` | Stop (back to start) |
+| `←` / `→` | Back / forward 5 s |
+| `Shift+←` / `Shift+→` | Back / forward 1 s |
+| `Ctrl+←` / `Ctrl+→` | Back / forward 30 s |
+| `,` / `.` | Previous / next frame (pauses) |
+| `X` / `C` | Slower / faster |
+| `Z`, `Backspace` | Normal speed |
+| `L` | A–B loop: set start, set end, clear |
+| `↑` / `↓` | Volume up / down |
+| `M` | Mute |
+| `F`, `F11`, double-click | Fullscreen |
+| `Esc` | Leave fullscreen |
+| `T` | Show / hide the transcript panel |
+| `Ctrl+F` | Search subtitles |
+| `F3` / `Shift+F3` | Next / previous search hit |
+| `+` / `-` | Zoom in / out |
+| `0` | Fit the whole frame (reset zoom) |
+| `1` | Actual size, 1:1 (shows the resolution) |
+| `P` | Show / hide the Picture panel |
+| `Ctrl+S` | Screenshot of the view (as shown) |
+| `Ctrl+Shift+S` | Screenshot of the whole frame (full size) |
+| `B` | Bookmark the current frame |
+| `Shift+B` | Bookmark with a note |
+| `PgDn` / `PgUp` | Next / previous bookmark |
+| `Ctrl+B` | Show / hide the Bookmarks panel |
+| `I` | Media information (open / close) |
+| `Ctrl+O` | Open file |
+| `Ctrl+W` | Close the file (the window stays open) |
+| `Ctrl+Q` | Quit |
+
+In the search field, `Enter` (or `↓`) goes to the next hit, `Shift+Enter` (or
+`↑`) to the previous one, and `Esc` clears the search and returns the keys
+to the player.
+
+Mouse on the video: a click plays or pauses (Playback menu: "Play / pause
+with a click on the video" turns this off), the wheel zooms towards the
+cursor, dragging with the left button pans while zoomed, the middle button
+fits the whole frame again, and a double-click toggles fullscreen. Over the
+seek bar, the time under the cursor is shown above it, with the note of a
+bookmark when the cursor is on one.
+
+## Command-line options
+
+```bash
+tarkka [options] [file]
+```
+
+| Option | Meaning |
+|--------|---------|
+| `--hwdec MODE` | Hardware decoding mode for mpv, e.g. `auto-safe`. Default `no` (software decoding, most reliable frames; see [ADR 0005](decisions/0005-software-decoding-by-default.md)). With hardware decoding, colour is scaled bilinearly to avoid a rendering fault ([ADR 0010](decisions/0010-bilinear-chroma-with-hardware-decoding.md)). |
+| `--debug` | Verbose logging |
+| `--system-info` | Show versions, where libmpv and FFmpeg were found and where Tarkka keeps its files |
+| `--version` | Show the version |
+
+## Files and troubleshooting
+
+The paths below are for Linux; on Windows, `tarkka --system-info` shows
+where the same files are.
+
+- **Subtitle cache.** Text extracted from videos is kept in
+  `~/.cache/tarkka/subtitles/` (at most 100 MB). It is safe to delete.
+- **Bookmark files.** A video's bookmarks are in `<video name>.tarkka.json`
+  next to the video; keep it with the video when moving or backing it up.
+  If the video's folder cannot be written to, they are in
+  `~/.local/share/tarkka/bookmarks/` instead (the Bookmarks panel shows
+  where). The file is JSON, [documented](bookmark-format.md) for use by
+  other programs.
+- **Screenshots** are saved in `~/Pictures/Tarkka/` unless another folder is
+  chosen in the Picture menu.
+- **Log files.** Everything printed to the terminal is also written to
+  `~/.local/state/tarkka/tarkka.log` (the three previous logs are kept as
+  `tarkka.log.1` … `.3`). Use `--debug` for more detail.
+- **Crashes.** If the program crashes, the stacks of all threads are written to
+  `~/.local/state/tarkka/crash.log`.
+- **Hangs** (Linux). If the program stops responding, write its stacks to
+  `crash.log` without stopping it, then include that file in a bug report:
+
+  ```bash
+  pkill -USR1 -f tarkka
+  ```
+
+- **Quitting from the terminal.** Ctrl+C closes the window cleanly and saves
+  settings; pressing Ctrl+C a second time quits immediately.

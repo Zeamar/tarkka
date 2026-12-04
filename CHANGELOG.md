@@ -8,6 +8,10 @@ All notable changes are documented here. The format follows
 
 ### Changed
 
+- The README is now a short introduction for new users, with a
+  screenshot. The full list of features, every shortcut and the
+  troubleshooting notes are in `docs/user-guide.md`; running from source,
+  the tests and releases in `docs/development.md`.
 - Between releases the source carries the next version with `.dev0`
   (now `0.5.0.dev0`), so About, `--version` and builds made from it are not
   mistaken for the last release (ADR 0018, follow-up 2026-12-04).
