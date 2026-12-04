@@ -105,6 +105,10 @@ Requirement IDs are stable; status is updated as work progresses.
 | P5.5 | Subtitle style: size, colour, font. | idea |
 | P5.6 | Fuzzy search for typos; possibly semantic search. | idea |
 | P5.7 | Chapters embedded in the media file (MKV, MP4, M4B, Ogg and MP3 chapters, which mpv lists as `chapter-list`; WAV cue labels if FFmpeg reads them) shown read-only in the Bookmarks panel as a separate group, never written to the `.tarkka.json` file. Optionally "copy to my bookmarks" turns a chapter into an ordinary bookmark. | idea |
+| P5.8 | Export bookmarks as chapters: an FFmpeg metadata file, Matroska chapter XML and WebVTT chapters. The first line of a note becomes the chapter title; the rest of the note is lost. Chapter times must allow for the start time of Tarkka's timeline, which is not always 0 ([bookmark format, Time](bookmark-format.md#time)). | idea |
+| P5.9 | Optionally, "Save a copy with chapters": a stream copy of the video, with the bookmarks as chapters, to a new file. It never overwrites the original. | idea |
+| P5.10 | Audacity label export, for audio and speech recordings. | idea |
+| P5.11 | Read-only display of PotPlayer `.pbf` bookmark files next to the video. Only if users ask for it; low priority. | idea |
 
 ### Packaging
 

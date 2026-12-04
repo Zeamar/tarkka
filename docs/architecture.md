@@ -403,6 +403,11 @@ used when the video's folder cannot be written to. A file that cannot be
 read is never overwritten. `BookmarkStore` runs these file operations in
 one worker thread, in order, and posts results through a queued signal; a
 generation number drops results for a video that is no longer open.
+The format is specified in [bookmark-format.md](bookmark-format.md).
+Fields Tarkka does not know are kept when it rewrites a file: top-level
+and `video` fields in `BookmarkFile`/`Located.extra` and `video_extra`, a
+bookmark's own in `Bookmark.extra`, so they stay with their bookmark
+([ADR 0023](decisions/0023-bookmark-file-compatibility.md)).
 
 ## Subtitle subsystem
 

@@ -11,6 +11,11 @@ renamed in its folder. When the folder cannot be written to, the file goes
 to Tarkka's data folder instead, named by the fingerprint. See
 docs/decisions/0016.
 
+The file format is specified in docs/bookmark-format.md. Fields this
+version does not know are kept when the file is rewritten: top-level and
+``video`` fields as they were, bookmark fields with their bookmark
+(docs/decisions/0023).
+
 The file functions block on disk access and run in a worker thread;
 :class:`BookmarkStore` runs them there and keeps the bookmarks of the current
 video for the GUI thread.
@@ -25,9 +30,9 @@ import json
 import logging
 import os
 import tempfile
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -39,11 +44,19 @@ from tarkka.core.timefmt import format_time
 log = logging.getLogger(__name__)
 
 FORMAT_NAME = "tarkka-bookmarks"
+#: Changes only when an older reader would misread the file; fields added
+#: under the same version are kept by versions that do not know them.
 FORMAT_VERSION = 1
 SIDECAR_SUFFIX = ".tarkka.json"
 HASHED_BYTES = 1 << 20
 #: Bookmarks closer than this (seconds) are on the same frame.
 SAME_FRAME = 0.01
+
+#: The fields this version reads, at each level of the file. Other fields
+#: are kept as they are when the file is rewritten.
+_FILE_FIELDS = frozenset({"format", "version", "video", "bookmarks"})
+_VIDEO_FIELDS = frozenset({"name", "fingerprint"})
+_BOOKMARK_FIELDS = frozenset({"time", "note", "created"})
 
 
 @dataclass(frozen=True)
@@ -54,6 +67,9 @@ class Bookmark:
     note: str = ""
     #: When the bookmark was made (ISO 8601, local time), for the record.
     created: str = ""
+    #: Fields of this bookmark in the file that this version does not know,
+    #: written back unchanged. Not to be modified.
+    extra: Mapping[str, Any] = field(default_factory=dict, hash=False)
 
     @property
     def title(self) -> str:
@@ -91,16 +107,41 @@ def now_text() -> str:
 # -- file format ------------------------------------------------------------------
 
 
-def bookmarks_to_json(video: Path, fingerprint: str, bookmarks: Iterable[Bookmark]) -> dict:
-    return {
-        "format": FORMAT_NAME,
-        "version": FORMAT_VERSION,
-        "video": {"name": video.name, "fingerprint": fingerprint},
-        "bookmarks": [
-            {"time": round(mark.time, 6), "note": mark.note, "created": mark.created}
-            for mark in sorted(bookmarks, key=lambda mark: mark.time)
-        ],
-    }
+def bookmarks_to_json(
+    video: Path,
+    fingerprint: str,
+    bookmarks: Iterable[Bookmark],
+    *,
+    extra: Mapping[str, Any] | None = None,
+    video_extra: Mapping[str, Any] | None = None,
+) -> dict:
+    """The file's JSON. ``extra`` and ``video_extra`` are fields this version does not know."""
+    return _with_extra(
+        {
+            "format": FORMAT_NAME,
+            "version": FORMAT_VERSION,
+            "video": _with_extra({"name": video.name, "fingerprint": fingerprint}, video_extra),
+            "bookmarks": [
+                _with_extra(
+                    {"time": round(mark.time, 6), "note": mark.note, "created": mark.created},
+                    mark.extra,
+                )
+                for mark in sorted(bookmarks, key=lambda mark: mark.time)
+            ],
+        },
+        extra,
+    )
+
+
+def _with_extra(known: dict[str, Any], extra: Mapping[str, Any] | None) -> dict[str, Any]:
+    """``known`` followed by the unknown fields in ``extra``, which never replace a known one."""
+    if extra:
+        known.update((key, value) for key, value in extra.items() if key not in known)
+    return known
+
+
+def _unknown(data: Mapping[str, Any], known: frozenset[str]) -> dict[str, Any]:
+    return {key: value for key, value in data.items() if key not in known}
 
 
 @dataclass(frozen=True)
@@ -110,10 +151,18 @@ class BookmarkFile:
     video_name: str
     fingerprint: str
     bookmarks: list[Bookmark]
+    #: Top-level fields this version does not know, written back unchanged.
+    extra: Mapping[str, Any] = field(default_factory=dict)
+    #: Fields of ``video`` this version does not know, written back unchanged.
+    video_extra: Mapping[str, Any] = field(default_factory=dict)
 
 
 def bookmarks_from_json(data: Any) -> BookmarkFile:
-    """Parse a bookmark file's JSON; ValueError if it is not one."""
+    """Parse a bookmark file's JSON; ValueError if it is not one.
+
+    Unknown fields are not an error: they are returned for writing back.
+    A newer version number is, because that file may mean something else.
+    """
     if not isinstance(data, dict) or data.get("format") != FORMAT_NAME:
         raise ValueError("not a Tarkka bookmarks file")
     if not isinstance(data.get("version"), int) or data["version"] > FORMAT_VERSION:
@@ -128,10 +177,17 @@ def bookmarks_from_json(data: Any) -> BookmarkFile:
                 time=max(0.0, float(entry["time"])),
                 note=str(entry.get("note") or ""),
                 created=str(entry.get("created") or ""),
+                extra=_unknown(entry, _BOOKMARK_FIELDS),
             )
         )
     marks.sort(key=lambda mark: mark.time)
-    return BookmarkFile(str(video.get("name") or ""), str(video.get("fingerprint") or ""), marks)
+    return BookmarkFile(
+        str(video.get("name") or ""),
+        str(video.get("fingerprint") or ""),
+        marks,
+        extra=_unknown(data, _FILE_FIELDS),
+        video_extra=_unknown(video, _VIDEO_FIELDS),
+    )
 
 
 def read_bookmark_file(path: Path) -> BookmarkFile:
@@ -174,6 +230,21 @@ class Located:
     writable: bool = True
     #: Something the user should know (a renamed file, a problem), or "".
     note: str = ""
+    #: Top-level and ``video`` fields of the file that this version does not
+    #: know, written back unchanged.
+    extra: Mapping[str, Any] = field(default_factory=dict)
+    video_extra: Mapping[str, Any] = field(default_factory=dict)
+
+
+def _located(contents: BookmarkFile, fingerprint: str, target: Path, **options: Any) -> Located:
+    return Located(
+        contents.bookmarks,
+        fingerprint,
+        target,
+        extra=contents.extra,
+        video_extra=contents.video_extra,
+        **options,
+    )
 
 
 def locate(video: Path, data_dir: Path) -> Located:
@@ -193,9 +264,9 @@ def locate(video: Path, data_dir: Path) -> Located:
             old_path.rename(sidecar)
         except OSError:
             # A folder we cannot change: keep the old file, save elsewhere.
-            return Located(contents.bookmarks, fingerprint, central, central=True)
-        return Located(
-            contents.bookmarks,
+            return _located(contents, fingerprint, central, central=True)
+        return _located(
+            contents,
             fingerprint,
             sidecar,
             note=f"Found the bookmarks of {contents.video_name} and renamed their file",
@@ -214,7 +285,7 @@ def _read_located(path: Path, fingerprint: str, *, central: bool) -> Located:
             [], fingerprint, path, central=central, writable=False,
             note=f"Cannot read {path.name}: {reason}",
         )  # fmt: skip
-    return Located(contents.bookmarks, fingerprint, path, central=central)
+    return _located(contents, fingerprint, path, central=central)
 
 
 def _find_renamed(video: Path, fingerprint: str) -> tuple[Path, BookmarkFile] | None:
@@ -249,16 +320,19 @@ def save_bookmarks(
 ) -> Saved:
     """Write the bookmarks to ``located.target``, or to ``data_dir`` if that fails.
 
-    With no bookmarks left the file is removed. Raises OSError when nothing
-    could be written.
+    Fields of the file that this version does not know are written back
+    (bookmark fields with their bookmark). With no bookmarks left the file is
+    removed, unknown fields and all. Raises OSError when nothing could be
+    written.
     """
     if not bookmarks:
         with contextlib.suppress(FileNotFoundError):
             located.target.unlink()
         return Saved(None, located.central)
-    text = json.dumps(
-        bookmarks_to_json(video, located.fingerprint, bookmarks), ensure_ascii=False, indent=2
+    data = bookmarks_to_json(
+        video, located.fingerprint, bookmarks, extra=located.extra, video_extra=located.video_extra
     )
+    text = json.dumps(data, ensure_ascii=False, indent=2)
     try:
         write_atomically(located.target, text + "\n")
         return Saved(located.target, located.central)

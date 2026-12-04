@@ -18,6 +18,16 @@ All notable changes are documented here. The format follows
   three image-based DVD subtitle tracks. The tests use the same synthetic
   DVD subtitles.
 
+### Changed
+
+- Bookmark files keep fields this version of Tarkka does not know when it
+  rewrites them: top-level and `video` fields as they were, a bookmark's
+  fields with that bookmark (kept when its note is edited, dropped when it
+  is deleted). New optional fields therefore keep format version 1, and
+  older versions no longer delete them; a file with a newer version is
+  still left alone. The format is documented in `docs/bookmark-format.md`
+  (ADR 0023).
+
 ### Fixed
 
 - The subtitle menus (menu bar and control bar) kept the previous file's

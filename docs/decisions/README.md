@@ -29,6 +29,7 @@ be appended as a dated follow-up section.
 | [0020](0020-exact-zoom-with-an-aligned-render-target.md) | Exact zoom with a render target aligned to video pixels | accepted |
 | [0021](0021-renderer-options-without-waiting.md) | Renderer options are changed without waiting for mpv | accepted |
 | [0022](0022-closing-the-media.md) | Closing the media without quitting | accepted |
+| [0023](0023-bookmark-file-compatibility.md) | Bookmark files: additive fields keep version 1 and survive rewrites | accepted |
 
 Template for a new record:
 
