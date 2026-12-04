@@ -201,3 +201,46 @@ def test_dragging_sliders_and_zooming_do_not_stall_playback(qtbot, caplog, playi
     assert max(durations) < SLOW_CALL_S
     assert playing.adjustment(Adjustment.BRIGHTNESS) == 149 % 60 - 30
     assert levels, "the level meter stopped while options were changing"
+
+
+def test_closing_during_playback_does_not_stall_and_the_next_file_plays(
+    qtbot, caplog, c_numeric_locale, long_clip: Path, video_clip: Path
+) -> None:
+    """File → Close during playback, then the next file from the same render context.
+
+    Closing without pausing first runs the audio dry, but only a real audio
+    device reports that; ``test_unload_pauses_before_stopping`` checks the order.
+    """
+    player = MpvPlayer(video_output="libmpv", audio_output="null")
+    player._mpv.set_loglevel("v")
+    caplog.set_level(logging.DEBUG, logger="tarkka.backends.mpv.player")
+    output = SoftwareVideoOutput(player._mpv)
+    try:
+        with qtbot.waitSignal(player.file_loaded, timeout=TIMEOUT_MS):
+            player.load(long_clip)
+        player.play()
+        qtbot.waitUntil(lambda: output.frames >= 10, timeout=TIMEOUT_MS)
+        caplog.clear()
+        player.set_adjustment(Adjustment.BRIGHTNESS, 10)  # a change under way
+        player.unload()
+        qtbot.wait(800)
+        assert mpv_messages(caplog, STALLED) == 0
+        assert player._get_property("idle_active")
+        assert mpv_messages(caplog, UNDERRUN) == 0
+
+        frames = output.frames
+        with qtbot.waitSignal(player.file_loaded, timeout=TIMEOUT_MS):
+            player.load(video_clip)
+        qtbot.waitUntil(lambda: output.frames >= frames + 10, timeout=TIMEOUT_MS)
+        # mpv may report one stall while a new video output starts (as for
+        # the first file); after that the file plays smoothly.
+        caplog.clear()
+        position = player.position
+        qtbot.wait(500)
+        assert not player.paused and player.position > position + 0.3
+        assert mpv_messages(caplog, STALLED) == 0
+        assert mpv_messages(caplog, UNDERRUN) == 0
+    finally:
+        player.pause()
+        output.free()
+        player.shutdown()

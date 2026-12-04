@@ -127,16 +127,21 @@ def test_track_list_conversion() -> None:
              "codec": "subrip", "default": True},
             {"id": 2, "type": "sub", "ff-index": 0, "external": True,
              "external-filename": "/videos/film.fi.srt", "lang": "fi", "image": False},
-            {"id": 3, "type": "sub", "ff-index": 4, "codec": "hdmv_pgs_subtitle", "image": True},
+            # mpv 0.37 reports "image" as False for picture subtitles: the
+            # flag is about cover art. The codec tells.
+            {"id": 3, "type": "sub", "ff-index": 4, "codec": "hdmv_pgs_subtitle", "image": False},
+            {"id": 4, "type": "sub", "external": True, "external-filename": "/videos/film.idx",
+             "codec": "dvd_subtitle"},
         ]
     )  # fmt: skip
-    english, external, image = tracks
+    english, external, image, vobsub = tracks
     assert (english.id, english.stream_index, english.language, english.default) == (
         1, 2, "eng", True,
     )  # fmt: skip
     assert external.external and external.path == Path("/videos/film.fi.srt")
     assert external.stream_index is None  # an external file's numbering means nothing here
-    assert image.image_based
+    assert image.image_based and vobsub.image_based
+    assert not english.image_based and not external.image_based
 
 
 def test_subtitle_tracks_and_selection(qtbot, player: MpvPlayer, subtitled_clip: Path) -> None:
@@ -168,6 +173,69 @@ def test_external_subtitle_file_appears_in_tracks(
     (track,) = player.subtitle_tracks
     assert track.path == srt
     qtbot.waitUntil(lambda: player.subtitle_track_id == track.id, timeout=TIMEOUT_MS)
+
+
+def test_external_image_subtitles_are_image_based(
+    qtbot, player: MpvPlayer, video_clip: Path, tmp_path: Path
+) -> None:
+    from tests.vobsub import write_vobsub
+
+    index = write_vobsub(tmp_path / "extra", [(0.5, 1.0)], size=(320, 240))
+    load(qtbot, player, video_clip)
+    player.add_subtitle_file(index)
+    qtbot.waitUntil(lambda: len(player.subtitle_tracks) == 1, timeout=TIMEOUT_MS)
+    (track,) = player.subtitle_tracks
+    assert track.external and track.codec == "dvd_subtitle" and track.image_based
+
+
+#: Subtitle tracks of the clips as (codec, image-based, language).
+SUBTITLE_TRACKS_OF = {
+    "image_subtitled_clip": [
+        ("dvd_subtitle", True, language) for language in ("dan", "dut", "eng")
+    ],
+    "subtitled_clip": [("subrip", False, "eng"), ("ass", False, "fin")],
+    "video_clip": [],
+}
+
+
+def describe_tracks(tracks: list) -> list[tuple[str, bool, str]]:
+    return [(track.codec, track.image_based, track.language) for track in tracks]
+
+
+@pytest.mark.parametrize(
+    "clips",
+    [
+        [
+            "image_subtitled_clip",
+            "video_clip",
+            "subtitled_clip",
+            "video_clip",
+            "image_subtitled_clip",
+        ],
+        ["video_clip", "subtitled_clip", "image_subtitled_clip", "subtitled_clip", "video_clip"],
+    ],
+    ids=["image-none-text-none-image", "none-text-image-text-none"],
+)
+def test_every_file_reports_its_subtitle_tracks(
+    qtbot, request, player: MpvPlayer, clips: list[str]
+) -> None:
+    """Also a file without subtitles after one with: the old tracks must not stay in the menus.
+
+    The empty list was not reported then (it was set without a signal when
+    the next file was opened, so the new file's empty list was no change).
+    """
+    reported: list[list] = []
+    player.subtitle_tracks_changed.connect(reported.append)
+    for name in clips:
+        expected = SUBTITLE_TRACKS_OF[name]
+        load(qtbot, player, request.getfixturevalue(name))
+        qtbot.waitUntil(
+            lambda expected=expected: describe_tracks(player.subtitle_tracks) == expected,
+            timeout=TIMEOUT_MS,
+        )
+        qtbot.wait(100)  # reports still on their way
+        last_report = reported[-1] if reported else []  # nothing yet: no tracks
+        assert describe_tracks(last_report) == expected, name
 
 
 def test_start_time_of_offset_file(qtbot, player: MpvPlayer, offset_clip: Path) -> None:
@@ -723,3 +791,162 @@ def test_metering_can_be_switched_off(qtbot, player: MpvPlayer, left_tone_clip: 
     player.set_audio_metering(False)
     assert LEVEL_FILTER_LABEL not in labels()
     assert collect_levels(qtbot, player, 0.4) == []
+
+
+# -- closing the media ----------------------------------------------------------
+
+
+def idle(player: MpvPlayer) -> bool:
+    """mpv has no file open."""
+    return bool(player._get_property("idle_active", False))
+
+
+def test_unload_clears_and_reports_the_file_state(
+    qtbot, player: MpvPlayer, subtitled_clip: Path
+) -> None:
+    load(qtbot, player, subtitled_clip)
+    player.set_ab_loop(1.0, 2.0)
+    qtbot.waitUntil(
+        lambda: (
+            player.ab_loop == (1.0, 2.0)
+            and len(player.subtitle_tracks) == 2
+            and player.subtitle_track_id is not None
+            and player.video_size is not None
+            and player.duration > 0
+            and player.media_info is not None
+        ),
+        timeout=TIMEOUT_MS,
+    )
+    reported: list[tuple] = []
+    for name in (
+        "duration_changed",
+        "subtitle_tracks_changed",
+        "subtitle_track_changed",
+        "video_size_changed",
+        "ab_loop_changed",
+        "media_info_changed",
+        "media_closed",
+        "file_loaded",
+        "position_changed",
+    ):
+        getattr(player, name).connect(lambda *args, name=name: reported.append((name, *args)))
+
+    player.unload()
+
+    # Reported at once, the media closed last.
+    assert reported == [
+        ("duration_changed", 0.0),
+        ("subtitle_tracks_changed", []),
+        ("subtitle_track_changed", None),
+        ("video_size_changed", None),
+        ("ab_loop_changed", None, None),
+        ("media_info_changed",),
+        ("media_closed",),
+    ]
+    assert not player.has_media and player.position == 0.0 and player.media_info is None
+    # mpv pauses and unloads; what it still reports about the file is ignored.
+    qtbot.waitUntil(lambda: idle(player) and player.paused, timeout=TIMEOUT_MS)
+    qtbot.wait(200)
+    assert reported[-1] == ("media_closed",)
+    assert player._mpv.ab_loop_a == "no" and player._mpv.ab_loop_b == "no"
+    assert not player.has_media and player.duration == 0.0 and player.subtitle_tracks == []
+
+
+def test_unload_pauses_before_stopping(
+    qtbot, player: MpvPlayer, video_clip: Path, monkeypatch
+) -> None:
+    """Audio still playing while mpv tears down the video output runs dry (CLAUDE.md)."""
+    load(qtbot, player, video_clip)
+    player.play()
+    qtbot.waitUntil(lambda: not player.paused, timeout=TIMEOUT_MS)
+    calls: list[tuple] = []
+    set_property, command = player._set_property, player._command
+    monkeypatch.setattr(
+        player, "_set_property", lambda *args: (calls.append(args), set_property(*args))
+    )
+    monkeypatch.setattr(player, "_command", lambda *args: (calls.append(args), command(*args)))
+    player.unload()
+    assert calls[0] == ("pause", True)
+    assert calls[-1] == ("stop",)
+
+
+def test_the_next_file_plays_after_unload(
+    qtbot, player: MpvPlayer, video_clip: Path, subtitled_clip: Path
+) -> None:
+    load(qtbot, player, video_clip)
+    player.unload()
+    qtbot.waitUntil(lambda: idle(player) and player.paused, timeout=TIMEOUT_MS)
+    load(qtbot, player, subtitled_clip)
+    assert player.has_media
+    qtbot.waitUntil(lambda: not player.paused and player.position > 0.3, timeout=TIMEOUT_MS)
+    qtbot.waitUntil(lambda: len(player.subtitle_tracks) == 2, timeout=TIMEOUT_MS)
+    assert player.duration > 0
+
+
+def test_unload_while_a_file_is_opening(qtbot, player: MpvPlayer, video_clip: Path) -> None:
+    loaded: list[str] = []
+    player.file_loaded.connect(loaded.append)
+    with qtbot.waitSignal(player.media_closed, timeout=TIMEOUT_MS):
+        player.load(video_clip)
+        player.unload()
+    qtbot.waitUntil(lambda: idle(player), timeout=TIMEOUT_MS)
+    qtbot.wait(300)
+    assert loaded == [] and not player.has_media and player.duration == 0.0
+
+
+def test_unload_twice_or_without_media(qtbot, player: MpvPlayer, video_clip: Path) -> None:
+    closed: list[bool] = []
+    player.media_closed.connect(lambda: closed.append(True))
+    player.unload()  # nothing open: closes nothing more, but says so
+    assert closed == [True]
+    load(qtbot, player, video_clip)
+    player.unload()
+    player.unload()
+    assert closed == [True, True]
+
+
+def test_unload_waits_for_a_renderer_option_change(
+    qtbot, player: MpvPlayer, video_clip: Path
+) -> None:
+    """The state is closed at once; mpv is told once no change is under way (ADR 0021)."""
+    from tarkka.core.picture import ScalingMode
+
+    load(qtbot, player, video_clip)
+    player.set_scaling_mode(ScalingMode.SHARP)
+    assert player._render_options.busy
+    with qtbot.waitSignal(player.media_closed, timeout=TIMEOUT_MS):
+        player.unload()
+    assert not player.has_media
+    assert player._render_options.busy  # mpv not told yet
+    qtbot.waitUntil(lambda: idle(player), timeout=TIMEOUT_MS)
+
+
+def test_load_right_after_unload_opens_the_file(
+    qtbot, player: MpvPlayer, video_clip: Path, subtitled_clip: Path
+) -> None:
+    """A stop still waiting for a renderer option change must not end the next file."""
+    from tarkka.core.picture import ScalingMode
+
+    load(qtbot, player, video_clip)
+    player.set_scaling_mode(ScalingMode.SHARP)
+    player.unload()
+    load(qtbot, player, subtitled_clip)
+    qtbot.waitUntil(lambda: not player._render_options.busy, timeout=TIMEOUT_MS)
+    qtbot.wait(300)
+    assert player.has_media and not idle(player)
+    qtbot.waitUntil(lambda: player.position > 0.3, timeout=TIMEOUT_MS)
+
+
+def test_a_file_that_fails_to_open_closes_the_media(
+    qtbot, player: MpvPlayer, subtitled_clip: Path, not_media_file: Path
+) -> None:
+    load(qtbot, player, subtitled_clip)
+    qtbot.waitUntil(lambda: player.duration > 0, timeout=TIMEOUT_MS)
+    order: list[str] = []
+    player.media_closed.connect(lambda: order.append("closed"))
+    player.error_occurred.connect(lambda _message: order.append("error"))
+    with qtbot.waitSignal(player.error_occurred, timeout=TIMEOUT_MS):
+        player.load(not_media_file)
+    assert order == ["closed", "error"]
+    assert not player.has_media and player.duration == 0.0
+    assert player.subtitle_tracks == [] and player.media_info is None

@@ -115,6 +115,12 @@ class FakePlayer(Player):
         self._duration = duration
         self.duration_changed.emit(duration)
 
+    def fail_loading(self, message: str = "Could not play the file.") -> None:
+        """As if the file being opened (or played) had failed: nothing is loaded."""
+        self._forget_file()
+        self.media_closed.emit()
+        self.error_occurred.emit(message)
+
     def set_tracks(self, tracks: list[SubtitleTrackInfo]) -> None:
         self._tracks = list(tracks)
         self.subtitle_tracks_changed.emit(list(self._tracks))
@@ -144,10 +150,33 @@ class FakePlayer(Player):
     def load(self, path: Path) -> None:
         self._path = path
         self._has_media = False
-        self._tracks = []
+        if self._tracks:
+            self.set_tracks([])
         self.report_video_size(None)
         self.report_media_info(None)
         self.set_ab_loop(None, None)
+
+    def unload(self) -> None:
+        """Closes at once: pauses, clears and reports the file's state, then ``media_closed``."""
+        if self._has_media or self._path is not None:
+            self.pause()
+        self._path = None
+        self._forget_file()
+        self.media_closed.emit()
+
+    def _forget_file(self) -> None:
+        self._has_media = False
+        self._position = 0.0
+        if self._duration != 0.0:
+            self._duration = 0.0
+            self.duration_changed.emit(0.0)
+        if self._tracks:
+            self.set_tracks([])
+        if self._sid is not None:
+            self.select_subtitle_track(None)
+        self.report_video_size(None)
+        self.set_ab_loop(None, None)
+        self.report_media_info(None)
 
     def add_subtitle_file(self, path: Path) -> None:
         if not self._has_media:

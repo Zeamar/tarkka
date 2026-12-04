@@ -6,6 +6,35 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- File → Close (`Ctrl+W`) closes the current file without quitting. The
+  window returns to its state after start-up: the picture is black, title,
+  seek bar marks and A–B loop, transcript, Bookmarks panel, media
+  information, audio level meter, zoom and subtitle menus are cleared, the
+  speed is normal again, and the next file plays as the first one would
+  (ADR 0022).
+- `scripts/make_sample_media.py` also creates `dvd-subtitles.mkv`, with
+  three image-based DVD subtitle tracks. The tests use the same synthetic
+  DVD subtitles.
+
+### Fixed
+
+- The subtitle menus (menu bar and control bar) kept the previous file's
+  tracks when a file without subtitles was opened, for example after a DVD
+  rip with image-based subtitles.
+- Image-based subtitle tracks (DVD, Blu-ray PGS, DVB) are now recognised in
+  mpv's track list, by their codec: they are marked "[image]" in the
+  subtitle menus and "image-based" in the media information. The mpv flag
+  read before marks cover art, never subtitles. External image subtitle
+  files (`.idx`/`.sub`, `.sup`) are listed in the transcript as image-based
+  instead of failing to load as text.
+- A file that cannot be played no longer leaves the previous file's
+  transcript and bookmarks in the panels; mpv has ended that file too.
+- Bookmarks added while a video's bookmark file was still being read were
+  lost if another video was opened at once; they are now merged with the
+  file and saved (also on File → Close).
+
 ## [0.4.0] - 2026-12-02
 
 The first release, after phases 1–4.

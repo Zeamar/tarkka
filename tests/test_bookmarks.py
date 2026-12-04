@@ -280,6 +280,69 @@ def test_switching_videos_ignores_late_results(qtbot, store: BookmarkStore, tmp_
     assert store.bookmarks == []
 
 
+def saved(video: Path) -> list[tuple[float, str]]:
+    path = sidecar_path(video)
+    if not path.exists():
+        return []
+    return [(mark.time, mark.note) for mark in read_bookmark_file(path).bookmarks]
+
+
+def test_close_shows_nothing_and_keeps_what_was_saved(
+    qtbot, store: BookmarkStore, tmp_path: Path
+) -> None:
+    video = make_video(tmp_path)
+    open_video(qtbot, store, video)
+    store.add(5.0, "kept")
+    with qtbot.waitSignal(store.changed, timeout=TIMEOUT_MS):
+        store.close()
+    assert store.video is None and store.bookmarks == [] and store.status == ""
+    assert store.add(9.0) is None  # no video: nothing to add to
+    store.shutdown()  # waits for the save submitted before closing
+    assert saved(video) == [(5.0, "kept")]
+
+
+def test_close_while_loading_saves_what_was_added(
+    qtbot, store: BookmarkStore, tmp_path: Path
+) -> None:
+    """Bookmarks made before the file was read are merged with it, not lost or overwriting it."""
+    video = make_video(tmp_path)
+    write_sidecar(video, [Bookmark(3.0, "old")])
+    store.open(video)
+    store.add(7.0, "new")  # before the file has been read
+    store.add(3.001, "same frame as old")  # the file's bookmark wins
+    store.close()
+    assert store.bookmarks == []
+    store.shutdown()
+    assert saved(video) == [(3.0, "old"), (7.0, "new")]
+
+
+def test_close_while_loading_never_overwrites_a_damaged_file(
+    qtbot, store: BookmarkStore, tmp_path: Path
+) -> None:
+    video = make_video(tmp_path)
+    sidecar_path(video).write_text("{oops", encoding="utf-8")
+    store.open(video)
+    store.add(7.0, "new")
+    store.close()
+    store.shutdown()
+    assert sidecar_path(video).read_text(encoding="utf-8") == "{oops"
+
+
+def test_opening_another_video_while_loading_saves_what_was_added(
+    qtbot, store: BookmarkStore, tmp_path: Path
+) -> None:
+    first = make_video(tmp_path, "a.mkv", b"a")
+    second = make_video(tmp_path, "b.mkv", b"b")
+    store.open(first)
+    store.add(7.0, "for a")
+    open_video(qtbot, store, second)
+    assert store.bookmarks == []
+    store.add(1.0, "for b")
+    store.shutdown()
+    assert saved(first) == [(7.0, "for a")]
+    assert saved(second) == [(1.0, "for b")]
+
+
 def test_unreadable_video(qtbot, store: BookmarkStore, tmp_path: Path) -> None:
     store.open(tmp_path / "missing.mkv")
     qtbot.waitUntil(lambda: store.loaded, timeout=TIMEOUT_MS)

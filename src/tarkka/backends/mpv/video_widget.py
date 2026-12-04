@@ -51,6 +51,11 @@ class MpvVideoWidget(QOpenGLWidget):
     A zoomed picture that is cropped is drawn into an offscreen render target
     aligned to whole video pixels and copied into the widget pixel for pixel
     (:meth:`set_render_target`, docs/decisions/0020).
+
+    The widget is drawn only when mpv asks for it and when its size or render
+    target changes. After a file has been closed it shows black
+    (:meth:`set_blank`): mpv's last request can come before it lets go of the
+    last frame, which would otherwise stay until the next resize.
     """
 
     _frame_ready = Signal()
@@ -71,6 +76,7 @@ class MpvVideoWidget(QOpenGLWidget):
         self._target: RenderTarget | None = None
         self._target_buffer: QOpenGLFramebufferObject | None = None
         self._drawn_size: tuple[int, int] | None = None
+        self._blank = False
         self.setMinimumSize(160, 90)
 
     def initializeGL(self) -> None:
@@ -102,6 +108,12 @@ class MpvVideoWidget(QOpenGLWidget):
         """Where mpv draws, relative to the widget; ``None``: into the widget itself."""
         if target != self._target:
             self._target = target
+            self.update()
+
+    def set_blank(self, blank: bool) -> None:
+        """Show black instead of mpv's picture (``True`` while no file is loaded)."""
+        if blank != self._blank:
+            self._blank = blank
             self.update()
 
     @property
@@ -138,7 +150,21 @@ class MpvVideoWidget(QOpenGLWidget):
                 flip_y=True,
                 opengl_fbo={"fbo": self.defaultFramebufferObject(), "w": width, "h": height},
             )
-            return
+        else:
+            self._draw_cropped(target, buffer)
+        if self._blank:
+            # mpv still renders, so that its video output never waits for a
+            # frame to be drawn; the picture is then painted over.
+            functions = self.context().extraFunctions()
+            functions.glBindFramebuffer(GL_FRAMEBUFFER, self.defaultFramebufferObject())
+            functions.glDisable(GL_SCISSOR_TEST)
+            functions.glClearColor(0.0, 0.0, 0.0, 1.0)
+            functions.glClear(GL_COLOR_BUFFER_BIT)
+
+    def _draw_cropped(self, target: RenderTarget, buffer: QOpenGLFramebufferObject) -> None:
+        """Render into the aligned offscreen target and copy the widget's part of it."""
+        assert self._render_context is not None
+        width, height = self.output_size()
         self._render_context.render(
             flip_y=True,
             opengl_fbo={"fbo": buffer.handle(), "w": target.width, "h": target.height},

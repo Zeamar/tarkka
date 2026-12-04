@@ -65,6 +65,10 @@ class Player(QObject):
     muted_changed = Signal(bool)
     #: A file finished loading and is ready to play. Argument: file path.
     file_loaded = Signal(str)
+    #: Nothing is loaded any more: :meth:`unload` closed the media, or a file
+    #: failed to open or to play (which also ends the file it replaced).
+    #: Receivers return to their no-file state.
+    media_closed = Signal()
     #: Playback reached the end of the file. The last frame stays visible.
     end_reached = Signal()
     #: Something went wrong. Argument: human-readable message.
@@ -101,6 +105,17 @@ class Player(QObject):
 
     def load(self, path: Path) -> None:
         """Open a media file and start playing it. The A–B loop is cleared."""
+        raise NotImplementedError
+
+    def unload(self) -> None:
+        """Close the current media (or the file being opened); nothing is loaded afterwards.
+
+        Playback stops, and what belonged to the file is cleared and reported
+        before :attr:`media_closed`: the duration (0.0), the subtitle tracks
+        and the shown track, the video size, the media information and the
+        A–B loop. Volume, mute, speed, image adjustments and audio metering
+        stay. The next :meth:`load` starts playing, as after start-up.
+        """
         raise NotImplementedError
 
     def add_subtitle_file(self, path: Path) -> None:

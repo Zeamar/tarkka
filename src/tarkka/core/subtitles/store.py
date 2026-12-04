@@ -4,7 +4,8 @@
 The store follows the player: when a file is loaded, the embedded tracks are
 read from the cache or extracted with FFmpeg in a worker thread; external
 subtitle files that the engine picks up (same base name, or dropped onto the
-window) are loaded as they appear in the engine's track list. Features can
+window) are loaded as they appear in the engine's track list. When the media
+is closed the store is empty, as before the first file. Features can
 add tracks of their own (for example from speech recognition) with
 :meth:`SubtitleStore.add_track`.
 
@@ -94,6 +95,7 @@ class SubtitleStore(QObject):
 
         self._job_event.connect(self._on_job_event, Qt.ConnectionType.QueuedConnection)
         player.file_loaded.connect(self._on_file_loaded)
+        player.media_closed.connect(self._on_media_closed)
         player.subtitle_tracks_changed.connect(self._on_engine_tracks)
 
     # -- public API ------------------------------------------------------------
@@ -173,6 +175,19 @@ class SubtitleStore(QObject):
         self._start_embedded_job()
         self._add_external_tracks(self._engine_tracks)
         self._link_engine_ids()
+        self.tracks_changed.emit()
+
+    @Slot()
+    def _on_media_closed(self) -> None:
+        if self._shut_down:
+            return
+        self._cancel_jobs()
+        self._generation += 1  # results still on their way are dropped
+        self._media_path = None
+        self._time_offset = 0.0
+        self._tracks = {}
+        self._problem = ""
+        self._engine_tracks = []
         self.tracks_changed.emit()
 
     @Slot(list)

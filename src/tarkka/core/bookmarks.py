@@ -271,6 +271,29 @@ def save_bookmarks(
         return Saved(central, True)
 
 
+def merge_bookmarks(existing: Iterable[Bookmark], added: Iterable[Bookmark]) -> list[Bookmark]:
+    """``existing`` plus the ``added`` bookmarks that are not on the same frame as one of them."""
+    merged = list(existing)
+    for mark in added:
+        if all(abs(mark.time - item.time) >= SAME_FRAME for item in merged):
+            merged.append(mark)
+    return sorted(merged, key=lambda item: item.time)
+
+
+def merge_and_save(video: Path, added: list[Bookmark], data_dir: Path) -> Saved | None:
+    """Add bookmarks to those already stored for ``video``, and save them all.
+
+    For bookmarks made while the video's file was still being read, when the
+    video is closed (or another one opened) before reading finished. None
+    when the stored bookmarks cannot be read: that file is never overwritten.
+    """
+    located = locate(video, data_dir)
+    if not located.writable:
+        log.warning("Bookmarks added to %s were not saved: %s", video.name, located.note)
+        return None
+    return save_bookmarks(located, video, merge_bookmarks(located.bookmarks, added), data_dir)
+
+
 def export_text(video_name: str, bookmarks: Iterable[Bookmark], *, show_hours: bool) -> str:
     """Bookmarks as plain text: one line per bookmark, later note lines indented."""
     lines = [f"Bookmarks: {video_name}", ""]
@@ -366,7 +389,7 @@ class BookmarkStore(QObject):
 
     def open(self, video: Path) -> None:
         """Show the bookmarks of ``video`` (read in the background)."""
-        self._generation += 1
+        self._leave_video()
         self._video = video
         self._bookmarks = []
         self._located = None
@@ -374,6 +397,17 @@ class BookmarkStore(QObject):
         self._set_status("Loading bookmarks…", problem=False)
         self.changed.emit()
         self._submit(_LOADED, locate, video, self._data_dir)
+
+    def close(self) -> None:
+        """Show no bookmarks: the video was closed. Changes made so far are still saved."""
+        if self._video is None:
+            return
+        self._leave_video()
+        self._video = None
+        self._bookmarks = []
+        self._located = None
+        self._set_status("", problem=False)
+        self.changed.emit()
 
     def add(self, time: float, note: str = "") -> Bookmark | None:
         """Add a bookmark; None if there is no video or one is already on that frame."""
@@ -404,6 +438,20 @@ class BookmarkStore(QObject):
         self._executor.shutdown(wait=True)
 
     # -- internals ---------------------------------------------------------------
+
+    def _leave_video(self) -> None:
+        """Before another video (or none) is shown: nothing made for this one may be lost.
+
+        Saves already submitted run in order and write what they were given.
+        Bookmarks made while the file was still being read have not been
+        saved yet; they are merged with the file and saved in the worker.
+        Results about this video that are still on their way are dropped.
+        """
+        video, added = self._video, list(self._bookmarks)
+        if video is not None and self._located is None and self._changed_while_loading:
+            self._submit(_SAVED, merge_and_save, video, added, self._data_dir)
+        self._changed_while_loading = False
+        self._generation += 1  # after submitting: the result belongs to this video
 
     def _after_change(self) -> None:
         self.changed.emit()
@@ -469,12 +517,7 @@ class BookmarkStore(QObject):
             self._set_status(f"Could not save bookmarks: {_reason(payload)}", problem=True)
 
     def _on_loaded(self, located: Located) -> None:
-        added = self._bookmarks
-        merged = list(located.bookmarks)
-        for mark in added:
-            if all(abs(mark.time - item.time) >= SAME_FRAME for item in merged):
-                merged.append(mark)
-        self._bookmarks = sorted(merged, key=lambda item: item.time)
+        self._bookmarks = merge_bookmarks(located.bookmarks, self._bookmarks)
         self._located = located
         if not located.writable:
             self._set_status(located.note, problem=True)

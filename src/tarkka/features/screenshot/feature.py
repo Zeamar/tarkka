@@ -92,6 +92,7 @@ class ScreenshotFeature(Feature):
         context.add_action("Open screenshot fol&der", self.open_folder, menu=menu)
         player = context.player
         player.file_loaded.connect(self._on_file_loaded)
+        player.media_closed.connect(lambda: self._on_file_loaded(""))
         player.screenshot_saved.connect(self._on_saved)
         player.screenshot_failed.connect(self._on_failed)
 

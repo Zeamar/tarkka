@@ -124,6 +124,36 @@ def offset_clip(media_dir: Path) -> Path:
     return _make_subtitled(media_dir, "offset", "-output_ts_offset", "10")
 
 
+#: Languages of the subtitle tracks in :func:`image_subtitled_clip`, in order.
+IMAGE_SUBTITLE_LANGUAGES = ("dan", "dut", "eng")
+
+
+@pytest.fixture(scope="session")
+def image_subtitled_clip(media_dir: Path) -> Path:
+    """DVD-sized video with three image-based DVD subtitle tracks (``dvd_subtitle``).
+
+    The subtitles are white bars shown with the cues of :func:`subtitled_clip`,
+    built by :mod:`tests.vobsub`; the tracks are Danish, Dutch and English.
+    """
+    from tests.vobsub import write_vobsub
+
+    cues = [(CUE_START + n * CUE_STEP, CUE_LENGTH) for n in range(len(ENGLISH_LINES))]
+    index = write_vobsub(media_dir / "image-subtitles", cues, size=(720, 480))
+    path = media_dir / "image-subtitled.mkv"
+    tracks: list[str] = []
+    for number, language in enumerate(IMAGE_SUBTITLE_LANGUAGES):
+        tracks += ["-map", f"{number + 2}:s", f"-metadata:s:s:{number}", f"language={language}"]
+    _run_ffmpeg(
+        "-f", "lavfi", "-i", f"testsrc2=size=720x480:rate=25:duration={SUBTITLED_SECONDS}",
+        "-f", "lavfi", "-i", f"sine=frequency=440:duration={SUBTITLED_SECONDS}",
+        *(["-i", str(index)] * len(IMAGE_SUBTITLE_LANGUAGES)),
+        "-map", "0:v", "-map", "1:a", *tracks,
+        "-c:v", "mpeg4", "-q:v", "5", "-c:a", "flac", "-c:s", "copy",
+        str(path),
+    )  # fmt: skip
+    return path
+
+
 #: Size of :func:`checker_clip`.
 CHECKER_SIZE = (320, 240)
 

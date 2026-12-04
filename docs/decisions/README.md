@@ -28,6 +28,7 @@ be appended as a dated follow-up section.
 | [0019](0019-bilinear-scaling-with-software-opengl.md) | Bilinear scaling with software OpenGL and libmpv before 0.42 | accepted |
 | [0020](0020-exact-zoom-with-an-aligned-render-target.md) | Exact zoom with a render target aligned to video pixels | accepted |
 | [0021](0021-renderer-options-without-waiting.md) | Renderer options are changed without waiting for mpv | accepted |
+| [0022](0022-closing-the-media.md) | Closing the media without quitting | accepted |
 
 Template for a new record:
 

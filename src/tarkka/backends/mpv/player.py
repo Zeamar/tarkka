@@ -44,6 +44,7 @@ from tarkka.core.picture import (
 )
 from tarkka.core.player import Player, SubtitleTrackInfo
 from tarkka.core.speed import NORMAL_SPEED, clamp_speed
+from tarkka.core.subtitles.ffmpeg import IMAGE_CODECS
 from tarkka.core.view import FIT, VideoView
 
 if TYPE_CHECKING:
@@ -123,6 +124,23 @@ OBSERVED_PROPERTIES = (
 )
 #: Properties whose change only means the media information must be read again.
 MEDIA_INFO_PROPERTIES = ("video-params", "audio-params", "aid", "vid", "current-ao")
+#: What mpv reports about the open file. After unload() these are ignored
+#: until the next load(): reports still on their way describe the closed file.
+FILE_EVENTS = frozenset(
+    {
+        "time-pos",
+        "duration",
+        "eof-reached",
+        "track-list",
+        "sid",
+        "video-out-params",
+        *MEDIA_INFO_PROPERTIES,
+        EVENT_FILE_LOADED,
+        EVENT_LOAD_ERROR,
+        EVENT_PLAYBACK_RESTART,
+        EVENT_AUDIO_OUTPUT_FAILED,
+    }
+)
 
 #: Label of the audio filter that measures levels (docs/decisions/0017).
 LEVEL_FILTER_LABEL = "tarkka-level"
@@ -156,6 +174,7 @@ _IDLE_VIDEO_VIEW = "video-view"
 _IDLE_MEDIA_INFO = "media-info"
 _IDLE_LEVELS = "levels"
 _IDLE_VIDEO_OUT_PARAMS = "video-out-params"
+_IDLE_UNLOAD = "unload"
 
 
 def is_software_renderer(renderer: str | None) -> bool:
@@ -203,18 +222,21 @@ def subtitle_tracks_from_track_list(track_list: Any) -> list[SubtitleTrackInfo]:
         external = bool(entry.get("external"))
         filename = entry.get("external-filename")
         ff_index = entry.get("ff-index")
+        codec = str(entry.get("codec") or "")
         tracks.append(
             SubtitleTrackInfo(
                 id=int(entry["id"]),
                 title=str(entry.get("title") or ""),
                 language=str(entry.get("lang") or ""),
-                codec=str(entry.get("codec") or ""),
+                codec=codec,
                 external=external,
                 path=Path(filename).absolute() if external and filename else None,
                 # mpv reports FFmpeg's stream numbering; external files have
                 # their own numbering, which means nothing for the media file.
                 stream_index=int(ff_index) if not external and ff_index is not None else None,
-                image_based=bool(entry.get("image")),
+                # By codec: mpv's "image" flag marks single-picture video
+                # tracks (cover art), never image-based subtitles.
+                image_based=codec in IMAGE_CODECS,
                 default=bool(entry.get("default")),
                 forced=bool(entry.get("forced")),
             )
@@ -269,6 +291,10 @@ class MpvPlayer(Player):
     return before mpv has applied the value, and quick successive values
     are merged (docs/decisions/0021). The new values are reported through
     ``adjustment_changed`` as before.
+
+    ``unload()`` reports the closed state at once and stops mpv (``stop``,
+    after pausing) once no renderer option change is under way. The video
+    widget keeps its render context, so the next file opens without waiting.
     """
 
     #: Internal: (name, value) forwarded from mpv's threads to the GUI thread.
@@ -312,6 +338,8 @@ class MpvPlayer(Player):
 
         self._has_media = False
         self._current_path: Path | None = None
+        #: unload() closed the media; reports about a file are ignored until load().
+        self._closed = False
         self._uses_render_api = video_output == "libmpv"
         #: A file waiting for the video widget's render context (see load()).
         self._pending_load: Path | None = None
@@ -408,6 +436,10 @@ class MpvPlayer(Player):
     # -- Player interface: media -------------------------------------------
 
     def load(self, path: Path) -> None:
+        if self._closed:
+            # unload() paused; the next file plays, as after start-up.
+            self._closed = False
+            self._set_property("pause", False)
         self._current_path = path
         self._has_media = False
         self._eof = False
@@ -415,8 +447,10 @@ class MpvPlayer(Player):
         self._audio_output_failed = False
         self._update_media_info()
         self._update_level_timer()
-        # Tracks of the previous file must not be mistaken for the new file's.
-        self._subtitle_tracks = []
+        # Tracks of the previous file must not be mistaken for the new file's,
+        # and the empty list must be reported: a new file without subtitles
+        # then reports no change, and the old tracks would stay in the menus.
+        self._set_subtitle_tracks([])
         # Nor its size: the new size is then reported even when it is the same.
         self._on_video_out_params(None)
         # mpv keeps the loop points (they are options) across files.
@@ -435,6 +469,58 @@ class MpvPlayer(Player):
         self._pending_load = None
         self._render_context_timer.stop()
         self._command("loadfile", str(path), "replace")
+
+    def unload(self) -> None:
+        if self._shut_down or self._closed:
+            return
+        self._closed = True
+        self._current_path = None
+        self._forget_file()
+        # mpv is told once no renderer option change is under way (ADR 0021).
+        self._render_options.when_idle(self._stop_engine, _IDLE_UNLOAD)
+        self.media_closed.emit()
+
+    def _stop_engine(self) -> None:
+        if not self._closed:
+            return  # a file opened since replaces the closed one
+        # Pause first, as in shutdown(): audio still playing while mpv tears
+        # down the video output runs dry ("Audio device underrun detected").
+        self._set_property("pause", True)
+        # mpv keeps the loop points (they are options).
+        self.set_ab_loop(None, None)
+        # Unloads the file and clears the playlist; with idle=yes mpv waits
+        # for the next loadfile.
+        self._command("stop")
+
+    def _forget_file(self) -> None:
+        """Nothing is loaded any more: clear and report what belonged to the file."""
+        self._pending_load = None
+        self._render_context_timer.stop()
+        self._media_info_timer.stop()
+        self._has_media = False
+        self._eof = False
+        self._start_time = 0.0
+        self._position = 0.0
+        self._audio_output_failed = False
+        self._end_frame_step()
+        self._update_level_timer()
+        if self._duration != 0.0:
+            self._duration = 0.0
+            self.duration_changed.emit(0.0)
+        self._set_subtitle_tracks([])
+        self._on_sid(None)
+        self._on_video_out_params(None)
+        if self._ab_loop != (None, None):
+            self._ab_loop = (None, None)
+            self.ab_loop_changed.emit(None, None)
+        self._update_media_info()
+        # mpv may not ask for another repaint after letting go of the last
+        # frame, which would then stay in the widget.
+        self._set_video_blank(True)
+
+    def _set_video_blank(self, blank: bool) -> None:
+        if self._video_widget is not None:
+            self._video_widget.set_blank(blank)
 
     def add_subtitle_file(self, path: Path) -> None:
         if not self._has_media:
@@ -828,7 +914,7 @@ class MpvPlayer(Player):
 
     @Slot(str, object)
     def _dispatch_backend_event(self, name: str, value: Any) -> None:
-        if self._shut_down:
+        if self._shut_down or (self._closed and name in FILE_EVENTS):
             return
         handler = self._handlers.get(name)
         if handler is not None:
@@ -870,11 +956,13 @@ class MpvPlayer(Player):
             self._eof = reached
 
     def _on_track_list(self, value: Any) -> None:
-        tracks = subtitle_tracks_from_track_list(value)
+        self._set_subtitle_tracks(subtitle_tracks_from_track_list(value))
+        self._schedule_media_info_update()
+
+    def _set_subtitle_tracks(self, tracks: list[SubtitleTrackInfo]) -> None:
         if tracks != self._subtitle_tracks:
             self._subtitle_tracks = tracks
             self.subtitle_tracks_changed.emit(list(tracks))
-        self._schedule_media_info_update()
 
     def _on_sid(self, value: Any) -> None:
         # mpv reports False (or "no") when subtitles are off.
@@ -936,6 +1024,7 @@ class MpvPlayer(Player):
             self.adjustment_changed.emit(kind, value)
 
     def _on_file_loaded(self, _value: None) -> None:
+        self._set_video_blank(False)
         self._has_media = True
         self._eof = False
         self._start_time = self._read_start_time()
@@ -1016,9 +1105,11 @@ class MpvPlayer(Player):
             self.audio_levels_changed.emit(self._level_queue.popleft()[1])
 
     def _on_load_error(self, error_code: int) -> None:
-        self._has_media = False
         reason = _LOAD_ERRORS.get(error_code, f"mpv error {error_code}")
         name = self._current_path.name if self._current_path else "the file"
+        # mpv has ended the file it replaced, or the one that was playing.
+        self._forget_file()
+        self.media_closed.emit()
         self.error_occurred.emit(f"Could not play {name}: {reason}.")
 
     def _read_start_time(self) -> float:

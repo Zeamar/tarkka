@@ -17,15 +17,22 @@ Files created:
   plays a steady tone at its own level, 6 dB quieter than the one before
   (see ``SURROUND_CHANNELS``), so the audio level meter shows a staircase in
   channel order and the media information shows a 5.1 track.
+- ``dvd-subtitles.mkv``: 3 minutes of DVD-sized video with three image-based
+  DVD subtitle tracks (Danish, Dutch, English), as in DVD rips. The
+  subtitles are white bars at the times of the lines in ``subtitled.mkv``;
+  they are built by ``tests/vobsub.py``, since FFmpeg cannot turn text into
+  bitmap subtitles.
 
 Usage: python scripts/make_sample_media.py [output-directory]
 """
 
 from __future__ import annotations
 
+import importlib.util
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 DURATION = 180
@@ -118,6 +125,16 @@ def video_codec_args() -> list[str]:
     return ["-c:v", "mpeg4", "-q:v", "4"]
 
 
+def vobsub_writer() -> Callable[..., Path]:
+    """``write_vobsub`` from ``tests/vobsub.py``, which the tests use too."""
+    path = Path(__file__).resolve().parent.parent / "tests" / "vobsub.py"
+    spec = importlib.util.spec_from_file_location("vobsub", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.write_vobsub
+
+
 def main() -> int:
     if shutil.which("ffmpeg") is None:
         print("ffmpeg is required but was not found.", file=sys.stderr)
@@ -173,6 +190,24 @@ def main() -> int:
         "-metadata:s:a:0", "title=5.1 channel levels",
         str(out / "surround.mkv"),
     )  # fmt: skip
+
+    print("Creating dvd-subtitles.mkv …")
+    cues = [(2.0 + number * CUE_INTERVAL, CUE_LENGTH) for number in range(len(LINES))]
+    index = vobsub_writer()(out / "_dvd", cues, size=(720, 480))
+    languages = ("dan", "dut", "eng")
+    tracks: list[str] = []
+    for number, language in enumerate(languages):
+        tracks += ["-map", f"{number + 2}:s", f"-metadata:s:s:{number}", f"language={language}"]
+    ffmpeg(
+        "-f", "lavfi", "-i", f"testsrc2=size=720x480:rate=25:duration={DURATION}",
+        "-f", "lavfi", "-i", beep,
+        *(["-i", str(index)] * len(languages)),
+        "-map", "0:v", "-map", "1:a", *tracks,
+        *codec, "-c:a", "aac", "-b:a", "64k", "-af", "volume=0.15", "-c:s", "copy",
+        str(out / "dvd-subtitles.mkv"),
+    )  # fmt: skip
+    index.unlink()
+    index.with_suffix(".sub").unlink()
 
     en.unlink()
     fi.unlink()
