@@ -3,7 +3,7 @@
 # and a Linux AppImage, made by packaging/build.py.
 #
 # - A tag vX.Y.Z (matching src/tarkka/__init__.py) builds both and creates a
-#   draft pre-release with them; publishing it is done by hand.
+#   draft release with them; publishing it is done by hand.
 # - Manual runs, and pull requests that change the packaging, keep the files as
 #   workflow artifacts for 7 days.
 #
@@ -178,6 +178,6 @@ jobs:
         run: |
           python3 packaging/build.py --release-notes notes.md
           cat dist/SHA256SUMS-*.txt > dist/SHA256SUMS.txt
-          gh release create "$TAG" --draft --prerelease --verify-tag \
+          gh release create "$TAG" --draft --verify-tag \
             --title "Tarkka ${TAG#v}" --notes-file notes.md \
             dist/*.AppImage dist/*.zip dist/SHA256SUMS.txt

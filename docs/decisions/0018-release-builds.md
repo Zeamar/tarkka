@@ -98,7 +98,7 @@ the main phase 5 features are in and the program has proved stable in use
 (follow-up 2026-12-02).
 
 **Workflow** (`.github/workflows/release-builds.yml`). A version tag builds
-both packages and creates a draft pre-release with them and their SHA256
+both packages and creates a draft release with them and their SHA256
 checksums; publishing it stays a manual step. Release files do not count
 against the artifact storage quota. Manual runs, and pull requests that
 change the packaging, keep the packages as workflow artifacts for 7 days.
@@ -204,7 +204,7 @@ that takes. A version below 1 also tells users that the program is still
 developing. Making the repository public is a separate step with its own
 open items (PK.5 in the requirements).
 
-## Follow-up 2026-12-04: development versions
+## Follow-up 2026-12-04: development versions, drafts without pre-release
 
 After 0.4.0 the version stayed at 0.4.0 until the next release, so a
 program run from the source showed 0.4.0 in About even with later fixes
@@ -219,3 +219,9 @@ commit and is followed by `.dev0` of the next minor version again. The
 number is not derived from Git (setuptools-scm, hatch-vcs): that would add
 a build dependency and fail for source archives without `.git`, and one
 edit per release is enough at this pace.
+
+The workflow also stops marking its drafts as pre-releases. That mark was
+meant for the private test builds; since 0.x releases may be public, every
+release so far had to be switched to "Latest" by hand when it was
+published. A draft is still reviewed before it is published, and a test
+build can still be marked as a pre-release then.
