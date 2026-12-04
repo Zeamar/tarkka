@@ -52,7 +52,12 @@ as if it were public already; Git history is permanent.
 - `core/` must not import `QtWidgets`/`QtGui`; `ui/` must not import `mpv`.
   Everything engine-specific goes through `tarkka.core.player.Player`.
 - Every source file starts with `# SPDX-License-Identifier: GPL-3.0-or-later`.
-- No copyrighted media in the repo; generate test media with FFmpeg.
+- No copyrighted media in the repo; generate test media with FFmpeg. The
+  only exception is the README screenshot, which may show an openly
+  licensed film (Tears of Steel, CC BY 3.0) with its credit.
+- The README is the front page for new users: highlights, download,
+  getting started. Feature details and every shortcut go in
+  `docs/user-guide.md`; source and release steps in `docs/development.md`.
 - When a requirement is implemented, update its status in
   `docs/requirements.md` and add a line to `CHANGELOG.md`. Record significant
   choices as a new ADR.
