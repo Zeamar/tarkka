@@ -227,7 +227,10 @@ build/venv/bin/python packaging/build.py      # → dist/Tarkka-<version>-x86_64
 
 A release: set the version in `src/tarkka/__init__.py`, date its section in
 `CHANGELOG.md`, commit, and push a tag `v<version>`; the workflow then creates
-a draft release with both packages.
+a draft release with both packages. Right after the release, set the version
+to the next minor version with `.dev0` (after 0.4.1: `0.5.0.dev0`) and add an
+empty `[Unreleased]` section, so that the source between releases does not
+claim to be the last release.
 
 The privacy check scans the commits about to be pushed for secrets, e-mail
 addresses, home directory paths and any personal patterns listed in an

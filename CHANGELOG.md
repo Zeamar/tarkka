@@ -4,6 +4,14 @@ All notable changes are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- Between releases the source carries the next version with `.dev0`
+  (now `0.5.0.dev0`), so About, `--version` and builds made from it are not
+  mistaken for the last release (ADR 0018, follow-up 2026-12-04).
+
 ## [0.4.1] - 2026-12-04
 
 Fixes after 0.4.0, File → Close, and a documented bookmark file format.

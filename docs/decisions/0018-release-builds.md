@@ -203,3 +203,19 @@ are in and the program has proved stable in use, however many 0.x versions
 that takes. A version below 1 also tells users that the program is still
 developing. Making the repository public is a separate step with its own
 open items (PK.5 in the requirements).
+
+## Follow-up 2026-12-04: development versions
+
+After 0.4.0 the version stayed at 0.4.0 until the next release, so a
+program run from the source showed 0.4.0 in About even with later fixes
+in it, and an on-demand build would have been named like the release.
+
+Between releases the version is now the next minor version with `.dev0`
+(PEP 440), set in the commit right after a release tag: `0.5.0.dev0` after
+0.4.1. Python's version ordering puts `0.5.0.dev0` after 0.4.1 and before
+0.5.0, and the `.dev0` shows in About, `--version`, the log and package
+names. A fix release in between (0.4.2) sets its own number in its release
+commit and is followed by `.dev0` of the next minor version again. The
+number is not derived from Git (setuptools-scm, hatch-vcs): that would add
+a build dependency and fail for source archives without `.git`, and one
+edit per release is enough at this pace.
