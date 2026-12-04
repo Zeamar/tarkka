@@ -139,12 +139,32 @@ The render context must be freed (with the OpenGL context current) before the
 mpv core is terminated. `MpvPlayer.shutdown()` does this in the right order and
 is called from `MainWindow.closeEvent()`.
 
+### Closing the media
+
+File → Close calls `Player.unload()`. The player clears what belonged to the
+file and reports it with the usual signals (duration, subtitle tracks and
+the shown track, video size, A–B loop, media information), then emits
+`media_closed`. The window and the features go back to their state after
+start-up on that signal; a file that fails to open emits it too, before
+`error_occurred`. `MpvPlayer` pauses and sends `stop` once no renderer
+option change is under way, ignores mpv's remaining reports about the file
+until the next `load()`, and unpauses for that next file. The render context
+stays, so the next file opens at once. The video widget shows black until
+the next file is loaded: mpv's last repaint request can come before it lets
+go of the last frame, and the widget draws only when mpv asks or when its
+size changes. See
+[ADR 0022](decisions/0022-closing-the-media.md).
+
 ### Subtitle tracks and the timeline
 
 `Player.subtitle_tracks` lists the engine's subtitle tracks as
 `SubtitleTrackInfo` (id, language, title, codec, external file path, FFmpeg
 stream index, image-based flag); `select_subtitle_track()` chooses what is
-shown on screen. `Player.start_time` is the file timestamp the engine shows
+shown on screen. `MpvPlayer` tells image-based tracks by their codec
+(`IMAGE_CODECS`, FFmpeg's names, which mpv uses too); the `image` flag in
+mpv's track list marks cover art. Every change of the list is reported,
+also the empty list when a file is opened, so menus never keep the previous
+file's tracks. `Player.start_time` is the file timestamp the engine shows
 as position 0.0 (mpv: `demuxer-start-time`). Text read from the file directly
 must have it subtracted to line up with `position`.
 
@@ -495,7 +515,9 @@ folders; `tarkka --system-info` lists them.
   (marker `integration`) drive the real mpv backend and FFmpeg against short
   clips that FFmpeg generates on the fly, including clips with embedded
   subtitle tracks and shifted timestamps; no media files are stored in the
-  repository.
+  repository. FFmpeg cannot make bitmap subtitles from text, so
+  `tests/vobsub.py` writes DVD subtitles (VobSub `.idx`/`.sub`) that FFmpeg
+  then muxes into a clip as `dvd_subtitle` tracks.
 - The `offscreen` platform cannot composite a `QOpenGLWidget` into its window,
   so tests check rendering with `QOpenGLWidget.grabFramebuffer()`. Checking the
   composited window needs a real display (`QT_QPA_PLATFORM=xcb`).
@@ -506,4 +528,5 @@ folders; `tarkka --system-info` lists them.
 - `scripts/make_sample_media.py` generates longer sample videos for manual
   testing: subtitle tracks, a dark frame for zoom and adjustments, and a 5.1
   file whose channels play at levels 6 dB apart, so the level meter shows a
-  staircase in channel order.
+  staircase in channel order, and a file with image-based DVD subtitle
+  tracks.

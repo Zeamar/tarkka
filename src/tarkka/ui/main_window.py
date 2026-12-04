@@ -229,9 +229,14 @@ class MainWindow(QMainWindow):
             return
         self._settings.setValue(KEY_LAST_DIR, str(path.parent))
         self._resize_to_video_pending = self._resize_to_video_action.isChecked()
+        self._close_action.setEnabled(True)
         # Slow motion or fast playback is for the video at hand.
         self._player.set_speed(NORMAL_SPEED)
         self._player.load(path)
+
+    def close_media(self) -> None:
+        """Close the current file (File → Close): the window shows no file, as after start-up."""
+        self._player.unload()
 
     def open_paths(self, paths: list[Path]) -> None:
         """Open dropped files: the first media file, plus any subtitle files."""
@@ -379,6 +384,10 @@ class MainWindow(QMainWindow):
         file_menu = menu_bar.addMenu("&File")
         self._menus["file"] = file_menu
         self._add_action(file_menu, "&Open…", [QKeySequence.StandardKey.Open], self._open_dialog)
+        # Ctrl+W written out: the platform's standard Close key is Ctrl+F4 alone
+        # on some desktops.
+        self._close_action = self._add_action(file_menu, "&Close", ["Ctrl+W"], self.close_media)
+        self._close_action.setEnabled(False)
         file_menu.addSeparator()
         self._add_action(file_menu, "&Quit", [QKeySequence.StandardKey.Quit], self.close)
 
@@ -489,6 +498,7 @@ class MainWindow(QMainWindow):
         player.volume_changed.connect(controls.set_volume)
         player.muted_changed.connect(controls.set_muted)
         player.file_loaded.connect(self._on_file_loaded)
+        player.media_closed.connect(self._on_media_closed)
         player.error_occurred.connect(self._on_player_error)
         player.subtitle_tracks_changed.connect(self._update_subtitle_menu)
         player.subtitle_track_changed.connect(self._check_subtitle_track)
@@ -623,6 +633,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"{Path(path).name} — {APP_NAME}")
         self._video_area.set_hint_visible(False)
         self._controls.set_media_loaded(True)
+        self._close_action.setEnabled(True)
         pending, self._pending_subtitles = self._pending_subtitles, []
         for subtitle in pending:
             self._player.add_subtitle_file(subtitle)
@@ -662,13 +673,25 @@ class MainWindow(QMainWindow):
         if (x, y) != (frame.x(), frame.y()):
             self.move(x, y)
 
-    def _on_player_error(self, message: str) -> None:
+    def _on_media_closed(self) -> None:
+        """Back to the no-file state (File → Close, or a file that could not be played).
+
+        Features reset themselves on the same signal; the player has already
+        reported the cleared tracks, size, loop and media information.
+        """
         self._resize_to_video_pending = False
         self._pending_subtitles = []
-        if not self._player.has_media:
-            self.setWindowTitle(APP_NAME)
-            self._video_area.set_hint_visible(True)
-            self._controls.set_media_loaded(False)
+        self.setWindowTitle(APP_NAME)
+        self._video_area.set_hint_visible(True)
+        self._controls.set_media_loaded(False)
+        self._close_action.setEnabled(False)
+        # Slow motion or fast playback was for that file (see open_path()).
+        self._player.set_speed(NORMAL_SPEED)
+
+    def _on_player_error(self, message: str) -> None:
+        # A file that failed has been closed already (media_closed).
+        self._resize_to_video_pending = False
+        self._pending_subtitles = []
         QMessageBox.warning(self, APP_NAME, message)
 
     def _track_action(self, text: str, track_id: int | None) -> QAction:

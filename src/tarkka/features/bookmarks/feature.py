@@ -71,6 +71,7 @@ class BookmarksFeature(Feature):
         store.status_changed.connect(panel.set_status)
         store.exported.connect(self._on_exported)
         context.player.file_loaded.connect(self._on_file_loaded)
+        context.player.media_closed.connect(self._on_media_closed)
         context.player.duration_changed.connect(lambda _duration: self._show_bookmarks())
 
     def deactivate(self) -> None:
@@ -208,6 +209,11 @@ class BookmarksFeature(Feature):
         if path:
             self.store.open(Path(path))
             self.panel.set_add_enabled(True)
+
+    def _on_media_closed(self) -> None:
+        assert self.store is not None and self.panel is not None
+        self.panel.set_add_enabled(False)
+        self.store.close()
 
     def _show_bookmarks(self) -> None:
         if self.store is None or self.panel is None or self._context is None:

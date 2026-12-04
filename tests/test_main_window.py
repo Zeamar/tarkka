@@ -69,6 +69,41 @@ def test_open_file_renders_video(qtbot, window: MainWindow, video_clip: Path) ->
     qtbot.waitUntil(frame_is_drawn, timeout=FIRST_FRAME_TIMEOUT_MS)
 
 
+@pytest.mark.parametrize("playing", [True, False], ids=["playing", "paused"])
+def test_closing_the_file_leaves_a_black_picture(
+    qtbot, window: MainWindow, video_clip: Path, playing: bool
+) -> None:
+    """The closed file's last frame must not stay behind the hint.
+
+    mpv's last repaint request can come before it lets go of the frame; the
+    widget then kept showing it, on a real display until the next resize.
+    The widget must draw black at once, also while mpv still has the frame
+    and, during playback, leaves its own framebuffer bound after rendering.
+    """
+    player = window._player
+    widget = window.video_area.video_widget
+
+    def frame_is_drawn() -> bool:
+        return colourful_pixels(widget.grabFramebuffer()) > 50
+
+    with qtbot.waitSignal(player.file_loaded, timeout=TIMEOUT_MS):
+        window.open_path(video_clip)
+    qtbot.waitUntil(frame_is_drawn, timeout=FIRST_FRAME_TIMEOUT_MS)
+    if not playing:
+        player.pause()
+
+    window.close_media()
+
+    assert colourful_pixels(widget.grabFramebuffer()) == 0
+    qtbot.wait(500)
+    assert colourful_pixels(widget.grabFramebuffer()) == 0
+
+    # The next file is drawn again.
+    with qtbot.waitSignal(player.file_loaded, timeout=TIMEOUT_MS):
+        window.open_path(video_clip)
+    qtbot.waitUntil(frame_is_drawn, timeout=FIRST_FRAME_TIMEOUT_MS)
+
+
 def test_file_opened_right_after_show_gets_video(
     qtbot, c_numeric_locale, tmp_path: Path, h264_clip: Path, monkeypatch
 ) -> None:
@@ -232,6 +267,67 @@ def test_transcript_end_to_end(qtbot, c_numeric_locale, tmp_path: Path, subtitle
     target = CUE_START + 3 * CUE_STEP - 0.5
     qtbot.waitUntil(lambda: abs(player.position - target) < 0.05, timeout=TIMEOUT_MS)
     assert win.controls.seek_slider.markers() == [pytest.approx(CUE_START + 3 * CUE_STEP, abs=0.02)]
+    win.close()
+
+
+def test_subtitle_menus_and_transcript_follow_each_file(
+    qtbot,
+    c_numeric_locale,
+    tmp_path: Path,
+    image_subtitled_clip: Path,
+    video_clip: Path,
+    subtitled_clip: Path,
+) -> None:
+    """Image subtitles, none, text, none, then File → Close, as in the bug report.
+
+    The DVD subtitle tracks stayed in the subtitle menus after a file without
+    subtitles was opened, while the transcript panel said "No subtitles".
+    """
+    from tarkka.core.subtitles.store import IMAGE_MESSAGE, SubtitleStore
+    from tarkka.features.transcript import TranscriptFeature
+    from tarkka.ui.main_window import APP_NAME
+
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    player = MpvPlayer(video_output="null", audio_output="null")
+    feature = TranscriptFeature()
+    win = MainWindow(player, settings=settings, subtitles=SubtitleStore(player), features=[feature])
+    qtbot.addWidget(win)
+    win.show()
+    qtbot.waitExposed(win)
+    panel = feature.panel
+    assert panel is not None
+
+    def choices() -> list[str]:
+        """The track choices behind the control bar's subtitles button."""
+        menu = win.controls._subtitles_button.menu()
+        return [action.text() for action in menu.actions() if not action.isSeparator()][:-1]
+
+    def open_file(path: Path, tracks: list[str], transcript: str) -> None:
+        with qtbot.waitSignal(player.file_loaded, timeout=TIMEOUT_MS):
+            win.open_path(path)
+        qtbot.waitUntil(lambda: panel._message.text().startswith(transcript), timeout=TIMEOUT_MS)
+        qtbot.waitUntil(lambda: choices() == ["Off", *tracks], timeout=TIMEOUT_MS)
+        qtbot.wait(200)  # nothing later puts other tracks back
+        assert choices() == ["Off", *tracks], path.name
+        assert win.menu("Subtitles").actions()[1 : len(tracks) + 1] == win._subtitle_track_actions
+
+    dvd_tracks = ["Track 1 (dan) [image]", "Track 2 (dut) [image]", "Track 3 (eng) [image]"]
+    open_file(image_subtitled_clip, dvd_tracks, IMAGE_MESSAGE)
+    open_file(video_clip, [], "No subtitles.")
+    open_file(subtitled_clip, ["English", "Suomi (fin)"], "")
+    open_file(video_clip, [], "No subtitles.")
+    open_file(image_subtitled_clip, dvd_tracks, IMAGE_MESSAGE)
+
+    win.video_area.video_widget.setFocus()
+    qtbot.keyClick(win.video_area.video_widget, Qt.Key.Key_W, Qt.KeyboardModifier.ControlModifier)
+    qtbot.waitUntil(lambda: not player.has_media, timeout=TIMEOUT_MS)
+    assert win.windowTitle() == APP_NAME
+    assert choices() == ["Off"]
+    assert panel._message.text().startswith("No subtitles.")
+    qtbot.wait(300)  # mpv's last reports about the closed file change nothing
+    assert choices() == ["Off"] and not player.has_media
+    open_file(subtitled_clip, ["English", "Suomi (fin)"], "")
+    assert not player.paused
     win.close()
 
 

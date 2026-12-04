@@ -160,6 +160,7 @@ or `.venv/bin/python -m tarkka`. Options:
 | `Ctrl+B` | Show / hide the Bookmarks panel |
 | `I` | Media information (open / close) |
 | `Ctrl+O` | Open file |
+| `Ctrl+W` | Close the file (the window stays open) |
 | `Ctrl+Q` | Quit |
 
 In the search field, `Enter` (or `↓`) goes to the next hit, `Shift+Enter` (or

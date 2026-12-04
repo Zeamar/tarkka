@@ -39,7 +39,7 @@ class ZoomController(QObject):
     The view is kept valid with :class:`~tarkka.core.view.ViewGeometry`. When
     the video area is resized, the same part of the frame stays visible (the
     zoom is relative to the fitted size), except at 1:1, which stays 1:1.
-    Opening a file returns to the fitted view.
+    Opening or closing a file returns to the fitted view.
     """
 
     #: The view was applied (also after a resize, when the visible part of
@@ -61,6 +61,7 @@ class ZoomController(QObject):
         self._scaling_choice = ScalingChoice.AUTO
         self._applied_mode: ScalingMode | None = None
         player.file_loaded.connect(self._on_new_video)
+        player.media_closed.connect(self._on_new_video)
         player.video_size_changed.connect(self._on_new_video)
 
     # -- state ---------------------------------------------------------------------

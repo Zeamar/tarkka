@@ -55,6 +55,7 @@ Requirement IDs are stable; status is updated as work progresses.
 | P1.8 | Window size and position are the user's: remembered between sessions and **not** changed when a video is opened. The video is scaled to fit its area, keeping the aspect ratio. | done |
 | P1.9 | Subtitle files next to the video with the same base name (`video.srt`, `video.fi.srt`, …) are shown automatically. | done (mpv `sub-auto`) |
 | P1.10 | A click on the video plays or pauses; it can be turned off in the Playback menu. Dragging is not a click (it pans a zoomed picture), and a double-click toggles fullscreen without changing whether the video plays. | done |
+| P1.11 | **File → Close** (`Ctrl+W`) closes the current file without quitting: the window returns to its no-file state (title, seek bar marks and A–B loop, transcript, Bookmarks panel, media information, audio level meter, zoom, subtitle menus). Bookmarks already made are kept. A file that cannot be played also returns the window to this state. | done ([ADR 0022](decisions/0022-closing-the-media.md)) |
 
 ### Phase 2 – Subtitles as a searchable transcript
 
@@ -103,6 +104,7 @@ Requirement IDs are stable; status is updated as work progresses.
 | P5.4 | Separate magnifier window: whole frame in the main view, a magnified detail in another. | idea |
 | P5.5 | Subtitle style: size, colour, font. | idea |
 | P5.6 | Fuzzy search for typos; possibly semantic search. | idea |
+| P5.7 | Chapters embedded in the media file (MKV, MP4, M4B, Ogg and MP3 chapters, which mpv lists as `chapter-list`; WAV cue labels if FFmpeg reads them) shown read-only in the Bookmarks panel as a separate group, never written to the `.tarkka.json` file. Optionally "copy to my bookmarks" turns a chapter into an ordinary bookmark. | idea |
 
 ### Packaging
 
