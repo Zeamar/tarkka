@@ -56,6 +56,7 @@ Requirement IDs are stable; status is updated as work progresses.
 | P1.9 | Subtitle files next to the video with the same base name (`video.srt`, `video.fi.srt`, …) are shown automatically. | done (mpv `sub-auto`) |
 | P1.10 | A click on the video plays or pauses; it can be turned off in the Playback menu. Dragging is not a click (it pans a zoomed picture), and a double-click toggles fullscreen without changing whether the video plays. | done |
 | P1.11 | **File → Close** (`Ctrl+W`) closes the current file without quitting: the window returns to its no-file state (title, seek bar marks and A–B loop, transcript, Bookmarks panel, media information, audio level meter, zoom, subtitle menus). Bookmarks already made are kept. A file that cannot be played also returns the window to this state. | done ([ADR 0022](decisions/0022-closing-the-media.md)) |
+| P1.12 | Panels that share an area as tabs (Transcript and Bookmarks): showing a panel with its key or from the View menu brings it to the front, instead of opening it behind the panel that is already shown. Pressing the key of a panel that is open but behind another tab brings it to the front rather than closing it; the next press closes it. (Today the panels' toggle actions only show or hide the dock, so a reopened panel lands behind the other tab; `Ctrl+F` already brings the Transcript panel forward.) | open |
 
 ### Phase 2 – Subtitles as a searchable transcript
 
