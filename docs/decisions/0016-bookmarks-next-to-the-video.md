@@ -57,3 +57,11 @@ folder. Renaming a video in a file manager does not rename such a file.
 - Renaming a video and moving it to another folder at the same time loses
   the link; the file can be renamed by hand.
 - Deleting a bookmark with a note asks for confirmation; there is no undo.
+
+## Follow-up 2026-12-04: format specification and compatibility
+
+The file format, including the fingerprint algorithm and what `time` means
+relative to the file's timestamps, is specified in
+[docs/bookmark-format.md](../bookmark-format.md). How the format may change
+is decided in [ADR 0023](0023-bookmark-file-compatibility.md): additive
+fields keep version 1, and a rewrite keeps the fields it does not know.

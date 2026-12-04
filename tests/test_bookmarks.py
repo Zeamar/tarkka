@@ -75,6 +75,23 @@ def test_fingerprint_of_a_large_file_reads_both_ends(tmp_path: Path) -> None:
     assert content_fingerprint(big) != before
 
 
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        (b"hello", "a3a285698dc7dbfe23947339ee187d471f643617f88b4af70209bb1a01edd9d9"),
+        (bytes(1_572_864), "7da15061cbe9f4913956ea85c8bc72fadb74b3224e4f21ee337823299f9abefc"),
+        (bytes(3_145_728), "50732875800f8bfca3bf01ca871e6ce9e9d01118bf802df7f9274b5c888bcd8f"),
+    ],
+)
+def test_fingerprint_matches_the_documented_test_vectors(
+    tmp_path: Path, content: bytes, expected: str
+) -> None:
+    """docs/bookmark-format.md lists these; other programs rely on them."""
+    path = tmp_path / "video.mkv"
+    path.write_bytes(content)
+    assert content_fingerprint(path) == expected
+
+
 def test_json_round_trip() -> None:
     marks = [Bookmark(5.5, "second\nmore", "2026-11-29T10:00:00+02:00"), Bookmark(1.25, "first")]
     data = bookmarks_to_json(Path("/v/holiday.mkv"), "abc", marks)
@@ -361,3 +378,176 @@ def test_export_in_the_background(qtbot, store: BookmarkStore, tmp_path: Path) -
 def test_located_defaults() -> None:
     located = Located([], "f", Path("/x"))
     assert located.writable and not located.central and located.note == ""
+
+
+# -- compatibility: fields this version does not know -----------------------------
+
+#: Bookmarks as a later version might write them, with fields this version does not know.
+CAR = {"time": 3.0, "note": "car", "created": "", "colour": "red", "until": 4.5}
+DOG = {"time": 8.0, "note": "dog", "created": "", "colour": "blue"}
+
+
+def later_file(video: Path, marks: list[dict]) -> dict:
+    """A version 1 file with unknown fields at every level."""
+    return {
+        "format": "tarkka-bookmarks",
+        "version": 1,
+        "video": {"name": video.name, "fingerprint": content_fingerprint(video), "duration": 12.5},
+        "bookmarks": marks,
+        "generator": {"name": "Tarkka", "version": "9.9"},
+        "tags": ["traffic", None],
+    }
+
+
+def write_raw(video: Path, data: dict) -> Path:
+    path = sidecar_path(video)
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+def read_raw(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_unknown_fields_survive_a_round_trip(tmp_path: Path) -> None:
+    video = make_video(tmp_path)
+    data = later_file(video, [DOG, CAR])
+    parsed = bookmarks_from_json(json.loads(json.dumps(data)))
+    assert [mark.note for mark in parsed.bookmarks] == ["car", "dog"]
+    assert parsed.bookmarks[0].extra == {"colour": "red", "until": 4.5}
+    assert parsed.video_extra == {"duration": 12.5}
+    assert parsed.extra == {
+        "generator": {"name": "Tarkka", "version": "9.9"},
+        "tags": ["traffic", None],
+    }
+    expected = {**data, "bookmarks": [CAR, DOG]}  # sorted by time
+    assert (
+        bookmarks_to_json(
+            video,
+            parsed.fingerprint,
+            parsed.bookmarks,
+            extra=parsed.extra,
+            video_extra=parsed.video_extra,
+        )
+        == expected
+    )
+    # The same through the file functions.
+    sidecar = write_raw(video, data)
+    located = locate(video, tmp_path / "data")
+    assert located.writable
+    save_bookmarks(located, video, located.bookmarks, tmp_path / "data")
+    assert read_raw(sidecar) == expected
+
+
+def test_unknown_fields_never_replace_known_ones() -> None:
+    mark = Bookmark(1.0, "a", extra={"time": 99.0, "kept": True})
+    data = bookmarks_to_json(
+        Path("/v/holiday.mkv"),
+        "abc",
+        [mark],
+        extra={"version": 7, "format": "x"},
+        video_extra={"name": "other.mkv"},
+    )
+    assert data["format"] == "tarkka-bookmarks" and data["version"] == 1
+    assert data["video"]["name"] == "holiday.mkv"
+    assert data["bookmarks"] == [{"time": 1.0, "note": "a", "created": "", "kept": True}]
+
+
+def test_a_renamed_file_keeps_unknown_fields(tmp_path: Path) -> None:
+    video = make_video(tmp_path)
+    data = later_file(video, [CAR])
+    write_raw(video, data)
+    renamed = video.rename(tmp_path / "trip.mkv")
+    located = locate(renamed, tmp_path / "data")
+    save_bookmarks(located, renamed, located.bookmarks, tmp_path / "data")
+    assert read_raw(sidecar_path(renamed)) == {
+        **data,
+        "video": {**data["video"], "name": "trip.mkv"},
+    }
+
+
+def test_editing_and_deleting_keep_unknown_fields_with_their_bookmark(
+    qtbot, store: BookmarkStore, tmp_path: Path
+) -> None:
+    video = make_video(tmp_path)
+    data = later_file(video, [CAR, DOG])
+    sidecar = write_raw(video, data)
+    open_video(qtbot, store, video)
+    car, dog = store.bookmarks
+
+    store.set_note(car, "red car")
+    qtbot.waitUntil(
+        lambda: read_raw(sidecar)["bookmarks"][0]["note"] == "red car", timeout=TIMEOUT_MS
+    )
+    assert read_raw(sidecar) == {**data, "bookmarks": [{**CAR, "note": "red car"}, DOG]}
+
+    store.remove(dog)  # its fields go with it
+    qtbot.waitUntil(lambda: len(read_raw(sidecar)["bookmarks"]) == 1, timeout=TIMEOUT_MS)
+    assert read_raw(sidecar) == {**data, "bookmarks": [{**CAR, "note": "red car"}]}
+
+    new = store.add(10.0, "new")  # a new bookmark has only the fields this version knows
+    assert new is not None
+    qtbot.waitUntil(lambda: len(read_raw(sidecar)["bookmarks"]) == 2, timeout=TIMEOUT_MS)
+    assert read_raw(sidecar)["bookmarks"][1] == {
+        "time": 10.0,
+        "note": "new",
+        "created": new.created,
+    }
+
+
+def test_bookmarks_added_while_loading_keep_unknown_fields(
+    qtbot, store: BookmarkStore, tmp_path: Path
+) -> None:
+    video = make_video(tmp_path)
+    data = later_file(video, [CAR])
+    sidecar = write_raw(video, data)
+    store.open(video)
+    new = store.add(7.0, "new")  # before the file has been read
+    store.add(3.004, "same frame")  # the file's bookmark on this frame wins
+    assert new is not None and not store.loaded
+    qtbot.waitUntil(lambda: store.loaded, timeout=TIMEOUT_MS)
+    assert [mark.note for mark in store.bookmarks] == ["car", "new"]
+    qtbot.waitUntil(lambda: len(read_raw(sidecar)["bookmarks"]) == 2, timeout=TIMEOUT_MS)
+    assert read_raw(sidecar) == {
+        **data,
+        "bookmarks": [CAR, {"time": 7.0, "note": "new", "created": new.created}],
+    }
+
+
+def test_closing_while_loading_keeps_unknown_fields(
+    qtbot, store: BookmarkStore, tmp_path: Path
+) -> None:
+    """The other merge: the video is closed before its file has been read."""
+    video = make_video(tmp_path)
+    data = later_file(video, [CAR])
+    sidecar = write_raw(video, data)
+    store.open(video)
+    new = store.add(7.0, "new")
+    assert new is not None and not store.loaded
+    store.close()
+    store.shutdown()
+    assert read_raw(sidecar) == {
+        **data,
+        "bookmarks": [CAR, {"time": 7.0, "note": "new", "created": new.created}],
+    }
+
+
+def test_a_newer_version_is_refused_and_never_overwritten(
+    qtbot, store: BookmarkStore, tmp_path: Path
+) -> None:
+    video = make_video(tmp_path)
+    sidecar = sidecar_path(video)
+    text = json.dumps({**later_file(video, [CAR]), "version": 2})
+    sidecar.write_text(text, encoding="utf-8")
+    located = locate(video, tmp_path / "data")
+    assert not located.writable
+    assert "newer version" in located.note
+
+    open_video(qtbot, store, video)
+    assert store.has_problem
+    assert store.bookmarks == []
+    store.add(1.0, "new")
+    assert "not saved" in store.status
+    qtbot.wait(200)
+    assert sidecar.read_text(encoding="utf-8") == text
+    assert not (tmp_path / "data").exists()  # not saved elsewhere either

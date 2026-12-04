@@ -185,7 +185,8 @@ where the same files are.
   next to the video; keep it with the video when moving or backing it up.
   If the video's folder cannot be written to, they are in
   `~/.local/share/tarkka/bookmarks/` instead (the Bookmarks panel shows
-  where).
+  where). The file is JSON, [documented](docs/bookmark-format.md) for use
+  by other programs.
 - **Screenshots** are saved in `~/Pictures/Tarkka/` unless another folder is
   chosen in the Picture menu.
 - **Log files.** Everything printed to the terminal is also written to
@@ -239,6 +240,7 @@ Documentation:
 
 - [Requirements and roadmap](docs/requirements.md)
 - [Architecture](docs/architecture.md)
+- [Bookmark file format](docs/bookmark-format.md)
 - [Decision records](docs/decisions/)
 - [Changelog](CHANGELOG.md)
 
