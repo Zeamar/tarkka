@@ -19,7 +19,9 @@ def test_system_info_option() -> None:
 
 
 @pytest.mark.integration
-def test_report_names_versions_and_locations(qapp) -> None:
+def test_report_names_versions_and_locations(c_numeric_locale) -> None:
+    # libmpv refuses to start with a decimal comma (QApplication sets the
+    # locale from the environment); the program sets LC_NUMERIC=C itself.
     stream = io.StringIO()
     status = system_info.write_report(stream)
     report = stream.getvalue()
