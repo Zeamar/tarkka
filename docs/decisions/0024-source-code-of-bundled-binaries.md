@@ -103,7 +103,10 @@ actions/setup-python.
   The first build was tried on two Windows 11 machines, one of them a
   low-power office PC: four videos including AV1, seeking, zooming,
   screenshots, `--system-info` and `--hwdec auto-safe` worked.
-- Until it is in place, the repository stays private.
+- Until it is in place, the repository stays private. 0.4.2 is the first
+  release built this way. The Windows zips of 0.4.0 and 0.4.1 were removed
+  from their releases before the repository became public; their release
+  notes say why and point to 0.4.2. Their AppImages stay.
 
 Alternatives considered:
 
