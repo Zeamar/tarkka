@@ -112,6 +112,9 @@ Requirement IDs are stable; status is updated as work progresses.
 | P5.9 | Optionally, "Save a copy with chapters": a stream copy of the video, with the bookmarks as chapters, to a new file. It never overwrites the original. | idea |
 | P5.10 | Audacity label export, for audio and speech recordings. | idea |
 | P5.11 | Read-only display of PotPlayer `.pbf` bookmark files next to the video. Only if users ask for it; low priority. | idea |
+| P5.12 | Waveform overview for long recordings, as in an audio editor: the loudness of the whole file along the timeline, so pauses and speech stand out at a glance; clicking it seeks there. Computed once in a worker thread with FFmpeg and cached like extracted subtitles; also for the audio of videos. | idea |
+| P5.13 | Audio tone controls next to the picture adjustments: bass and treble, adjusted live through mpv's audio filters (FFmpeg's `bass` and `treble`). | idea |
+| P5.14 | A simple equalizer (5 to 7 bands) with presets for listening rather than music: clearer speech (cut below about 100 Hz, lift 2 to 4 kHz), less low rumble or mains hum (high-pass, a 50/60 Hz notch), and noise reduction (FFmpeg's `afftdn`). Separate presets for male and female voices were considered; the intelligibility of both rests mainly on the same 1 to 4 kHz range, so one speech preset may be enough. | idea |
 
 ### Packaging
 

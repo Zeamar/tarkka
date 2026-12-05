@@ -29,6 +29,14 @@ All notable changes are documented here. The format follows
 
 ### Fixed
 
+- Clicking the seek bar no longer replays the first moment after the
+  clicked point: the release of the button seeked to the clicked point a
+  second time, after playback had already gone on from there. A click now
+  seeks exactly at once; dragging still scrubs quickly and seeks exactly
+  where the cursor rests or is released.
+- Opening an audio file while a video was shown left the video's last frame
+  on screen until the window was resized or moved. The picture is now black
+  whenever the file has no video track.
 - The third-party notices of the AppImage listed wrong Ubuntu packages:
   `libvulkan.so.1` as part of a web browser installed on the build machine
   (with that browser's copyright file), and Python's files as Ubuntu's
