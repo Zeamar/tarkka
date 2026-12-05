@@ -114,6 +114,15 @@ licence = "MIT or Apache-2.0 or BSL-1.0"
 licences = { "LICENSE-MIT" = "fast_float-LICENSE-MIT.txt" }
 into = "libplacebo/3rdparty/fast_float"
 
+[windows-media.vulkan_headers]
+name = "Vulkan-Headers (headers libplacebo compiles against, also without Vulkan)"
+version = "74d8a6cb930c (libplacebo's submodule)"
+url = "https://github.com/KhronosGroup/Vulkan-Headers/archive/74d8a6cb930c68ef617b202c3ff3c59d919e086b.tar.gz"
+sha256 = "75967a8288ff16044a86d1af462b96d2e75c435937efb75f2bb4102ab0382f29"
+licence = "Apache-2.0 or MIT"
+licences = { "LICENSE.md" = "Vulkan-Headers-LICENSE.md" }
+into = "libplacebo/3rdparty/Vulkan-Headers"
+
 [windows-media.jinja]
 name = "Jinja (template engine used by libplacebo's build)"
 version = "15206881c006 (libplacebo's submodule)"
