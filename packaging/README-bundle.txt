@@ -15,9 +15,10 @@ Problems and ideas
 ------------------
 
 Report them at https://github.com/Zeamar/tarkka/issues and include the
-output of --system-info: the version, where Tarkka found libmpv and FFmpeg,
-and where it keeps its log, crash log, subtitle cache and settings. Run it
-in a terminal opened in the program's folder:
+system information: the version, where Tarkka found libmpv and FFmpeg, and
+where it keeps its log, crash log, subtitle cache and settings. Open
+Help > System information and press Copy. The same report is printed by
+--system-info in a terminal opened in the program's folder:
 
     Windows, Command Prompt:  tarkka.exe --system-info
     Windows, PowerShell:      .\tarkka.exe --system-info

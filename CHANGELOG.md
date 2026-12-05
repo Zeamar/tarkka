@@ -4,7 +4,10 @@ All notable changes are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.4.3] - 2026-12-06
+
+Two Help windows (keyboard shortcuts and system information), panels that
+come to the front when their key shows them, and `Ctrl+Q` on Windows.
 
 ### Added
 
@@ -15,14 +18,14 @@ All notable changes are documented here. The format follows
   fullscreen) is listed under "Other" (P1.13).
 - Help → System information: the `--system-info` report (versions, where
   libmpv and FFmpeg were found, where Tarkka keeps its files) in a window
-  with a Copy button, for bug reports without a terminal (P1.14).
+  with a Copy button, for bug reports without a terminal (P1.14). The bug
+  form and the `README.txt` in the packages point to it.
 
 ### Fixed
 
 - File → Quit had no key on Windows, although the user guide gave
   `Ctrl+Q`: it used Qt's standard Quit key, which Qt does not define on
   Windows. Quit is now `Ctrl+Q` on every platform.
-
 - A panel shown again with its key or from the View menu opened behind the
   panel it shares a place with (Transcript and Bookmarks), so it seemed not
   to open. It now comes to the front. A panel that is open but behind the
