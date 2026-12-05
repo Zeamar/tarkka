@@ -4,7 +4,7 @@
 
     python packaging/build.py                     # build, check and package
     python packaging/build.py --expect-tag v0.4.0 # also require this version
-    python packaging/build.py --fetch windows     # only download and unpack the Windows files
+    python packaging/build.py --fetch windows     # only put the Windows media files in build/native
     python packaging/build.py --release-notes notes.md  # this version's CHANGELOG section
 
 Results in dist/:
@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes.util
+import filecmp
 import hashlib
 import importlib.metadata
 import os
@@ -42,6 +43,7 @@ BUILD = ROOT / "build"
 DOWNLOADS = BUILD / "downloads"
 NATIVE = BUILD / "native"
 NOTICES = BUILD / "licenses"
+WINDOWS_MEDIA = BUILD / "windows-media" / "out"  # from build_windows_media.py (ADR 0024)
 DIST = ROOT / "dist"
 BUNDLE = DIST / "tarkka"
 ICON_SIZES = (16, 24, 32, 48, 64, 128, 256)
@@ -59,7 +61,7 @@ def main() -> int:
     parser.add_argument(
         "--fetch",
         choices=["windows", "linux"],
-        help="only download, check and unpack that platform's files into build/native",
+        help="only put that platform's libmpv and FFmpeg files into build/native",
     )
     args = parser.parse_args()
 
@@ -86,6 +88,7 @@ def main() -> int:
          "--distpath", str(DIST), "--workpath", str(BUILD / "pyinstaller"),
          str(PACKAGING / "tarkka.spec")])  # fmt: skip
     add_licences(platform_name)
+    write_readme(version)
     check_bundle(platform_name)
     package = package_windows(version) if platform_name == "windows" else package_appimage(version)
     write_checksums(package, platform_name)
@@ -156,28 +159,21 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def extract_by_name(archive: Path, wanted: dict[str, str], directory: Path) -> None:
-    """Copy archive members, found by base name, to ``directory`` under new names."""
-    directory.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(archive) as zipped:
-        files = [item for item in zipped.infolist() if not item.is_dir()]
-        members = {Path(item.filename).name: item for item in files}
-        for name, new_name in wanted.items():
-            if name not in members:
-                raise SystemExit(f"{archive.name} has no {name}")
-            with zipped.open(members[name]) as source, (directory / new_name).open("wb") as out:
-                shutil.copyfileobj(source, out)
-
-
 def prepare_native(platform_name: str) -> None:
     """Put libmpv, ffmpeg and ffprobe for the platform into build/native."""
     NATIVE.mkdir(parents=True, exist_ok=True)
     NOTICES.mkdir(parents=True, exist_ok=True)
     if platform_name == "windows":
-        for entry in dependencies("windows").values():
-            archive = download(entry)
-            extract_by_name(archive, entry.get("files", {}), NATIVE)
-            extract_by_name(archive, entry.get("licences", {}), NOTICES)
+        if not (WINDOWS_MEDIA / "libmpv-2.dll").is_file():
+            raise SystemExit(
+                f"No Windows media libraries in {WINDOWS_MEDIA}: build them on Linux with "
+                "packaging/build_windows_media.py, or unpack the windows-media artifact there"
+            )
+        for path in WINDOWS_MEDIA.iterdir():
+            if path.suffix in (".dll", ".exe"):
+                shutil.copy2(path, NATIVE / path.name)
+        for path in (WINDOWS_MEDIA / "LICENSES").iterdir():
+            shutil.copy2(path, NOTICES / path.name)
     else:
         libmpv = system_library("libmpv.so.2")
         shutil.copy2(libmpv, NATIVE / "libmpv.so.2")
@@ -288,7 +284,20 @@ def add_licences(platform_name: str) -> None:
     (BUNDLE / "THIRD-PARTY-NOTICES.txt").write_text(
         template.replace("{components}", "\n".join(components)), encoding="utf-8"
     )
-    shutil.copy2(PACKAGING / "README-bundle.txt", BUNDLE / "README.txt")
+
+
+def write_readme(version: str) -> None:
+    """README.txt for the bundle, with this version in its file names."""
+    text = (PACKAGING / "README-bundle.txt").read_text(encoding="utf-8")
+    (BUNDLE / "README.txt").write_text(text.replace("<version>", version), encoding="utf-8")
+
+
+def same_file_content(bundled: Path, installed: Path) -> bool:
+    """Whether ``installed`` (a package's file) has the content of ``bundled``."""
+    try:
+        return installed.resolve().is_file() and filecmp.cmp(bundled, installed, shallow=False)
+    except OSError:
+        return False
 
 
 def find_python_licence() -> Path | None:
@@ -319,8 +328,10 @@ def component_list(platform_name: str) -> list[str]:
     ):  # fmt: skip
         version = importlib.metadata.version(name)
         lines.append(f"- {name} {version}: {licence}, {source}")
+    if platform_name == "windows":
+        lines += windows_media_components()
     for entry in dependencies(platform_name).values():
-        if "files" in entry or entry["name"].startswith("AppImage type 2 runtime"):
+        if entry["name"].startswith("AppImage type 2 runtime"):
             lines.append(
                 f"- {entry['name']} {entry['version']}: {entry['licence']}\n"
                 f"  Binaries: {entry['url']}\n  Source: {entry['source']}"
@@ -328,23 +339,54 @@ def component_list(platform_name: str) -> list[str]:
     return lines
 
 
+def windows_media_components() -> list[str]:
+    """libmpv, FFmpeg and their libraries, built from the sources attached to the release."""
+    sources = f"tarkka-{tarkka_version()}-windows-sources.tar"
+    lines = [
+        "",
+        "libmpv, FFmpeg and the libraries they use were built from the source archives in",
+        f"{sources}, attached to the release next to this package, with the script and",
+        "dependency list in it (ADR 0024). Each archive is also available from the location given:",
+    ]
+    for entry in dependencies("windows-media").values():
+        if not entry.get("build_only"):
+            name, version, licence = entry["name"], entry["version"], entry["licence"]
+            lines.append(f"- {name} {version}: {licence}\n  Source: {entry['url']}")
+    runtime = WINDOWS_MEDIA / "runtime.txt"
+    for line in runtime.read_text(encoding="utf-8").splitlines() if runtime.is_file() else []:
+        dll, package, version = [*line.split("\t"), "", ""][:3]
+        lines.append(
+            f"- {dll} (mingw-w64 runtime, GCC Runtime Library Exception or MIT/BSD): from the "
+            f"Ubuntu 24.04 package {package} {version} (apt-get source {package}={version}; "
+            f"licence in LICENSES/{package}.copyright.txt)"
+        )
+    return lines
+
+
 def debian_packages(directory: Path) -> list[str]:
     """Copyright files and versions of the Ubuntu packages the bundled libraries come from."""
     directory.mkdir(parents=True, exist_ok=True)
-    names = sorted({path.name for path in (BUNDLE / "_internal").rglob("*") if path.is_file()})
+    # A bundled file belongs to a package only if the package installed a file
+    # with the same content. Matching names alone listed wrong packages: GitHub's
+    # runner has a web browser under /opt with its own libvulkan.so.1, and the
+    # Python from actions/setup-python has files named like Ubuntu's.
+    bundled: dict[str, Path] = {}
+    for path in sorted((BUNDLE / "_internal").rglob("*")):
+        if path.is_file() and (".so" in path.name or path.name in ("ffmpeg", "ffprobe")):
+            bundled.setdefault(path.name, path)
     packages: dict[str, str] = {}
-    for name in names:
-        if not (".so" in name or name in ("ffmpeg", "ffprobe")):
-            continue
+    for name, path in bundled.items():
         result = subprocess.run(
             ["dpkg-query", "-S", f"*/{name}"], capture_output=True, text=True, check=False
         )
         for line in result.stdout.splitlines():
             # "libaom3:amd64: /usr/lib/x86_64-linux-gnu/libaom.so.3"
-            package = line.split(": ", 1)[0].split(",")[0].strip()
-            if package and not package.startswith("diversion"):
-                packages.setdefault(package, name)
-                break
+            owner, _, file = line.partition(": ")
+            package = owner.split(",")[0].strip()
+            if package.startswith("diversion") or not same_file_content(path, Path(file)):
+                continue
+            packages.setdefault(package, name)
+            break
     lines = [
         "",
         "Libraries and programs from Ubuntu packages (source: apt-get source <package>=<version>,",

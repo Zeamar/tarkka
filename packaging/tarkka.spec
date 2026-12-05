@@ -12,11 +12,13 @@ ROOT = Path(SPECPATH).resolve().parent
 NATIVE = ROOT / "build" / "native"
 WINDOWS = sys.platform == "win32"
 
+# On Windows libmpv and FFmpeg come with the DLLs they need (ADR 0024).
 NATIVE_FILES = (
-    ["libmpv-2.dll", "ffmpeg.exe", "ffprobe.exe"]
+    sorted(path.name for path in NATIVE.glob("*") if path.suffix in (".dll", ".exe"))
     if WINDOWS
     else ["libmpv.so.2", "ffmpeg", "ffprobe"]
 )
+REQUIRED = ["libmpv-2.dll", "ffmpeg.exe", "ffprobe.exe"] if WINDOWS else NATIVE_FILES
 
 # Libraries every Linux desktop has and that must match the rest of the system
 # (graphics drivers, sound servers, fonts), taken from the AppImage project's
@@ -32,7 +34,7 @@ LINUX_SYSTEM_LIBRARIES = re.compile(
     r"|libuuid\.so|libz\.so|libgmp\.so|libmvec\.so)"
 )
 
-missing = [name for name in NATIVE_FILES if not (NATIVE / name).is_file()]
+missing = [name for name in REQUIRED if not (NATIVE / name).is_file()]
 if missing:
     raise SystemExit(f"Missing in {NATIVE}: {', '.join(missing)} (run packaging/build.py)")
 
