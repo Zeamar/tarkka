@@ -90,6 +90,19 @@ Version 0.4: usable, with the features of phases 1–4 of the
 speech recognition and OCR are in. Changes are listed in the
 [changelog](CHANGELOG.md).
 
+## Feedback
+
+Tarkka is a spare-time project with one maintainer. Bug reports and ideas
+are welcome as [issues](https://github.com/Zeamar/tarkka/issues), with the
+forms or in your own words; for a bug, the output of `--system-info` helps
+a lot (the bug form explains how to get it). Replies can take a while, and
+not every idea will be built: Tarkka stays a tool for close inspection.
+
+Pull requests are welcome too. Every change is reviewed carefully before it
+is merged, so for anything bigger than a small fix, please open an issue
+first to agree on the approach. [docs/development.md](docs/development.md)
+explains how to run Tarkka from source and its tests.
+
 ## Building from source
 
 Tarkka is written in Python with PySide6 and libmpv. Running it from source,

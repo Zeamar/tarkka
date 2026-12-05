@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+blank_issues_enabled: true
+contact_links:
+  - name: User guide
+    url: https://github.com/Zeamar/tarkka/blob/main/docs/user-guide.md
+    about: Every feature and shortcut, where Tarkka keeps its files, and troubleshooting.
