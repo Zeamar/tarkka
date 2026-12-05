@@ -15,8 +15,9 @@ Results in dist/:
 plus ``SHA256SUMS-<platform>.txt``. Run it with a Python that has
 packaging/requirements.txt installed, from anywhere. On Linux, libmpv and
 FFmpeg must be installed (``apt install libmpv2 ffmpeg``); they are bundled
-together with the libraries they need. Windows gets them from the pinned
-downloads in packaging/dependencies.toml.
+together with the libraries they need. Windows gets them from
+build/windows-media/out, built from pinned sources by
+packaging/build_windows_media.py (ADR 0024).
 """
 
 from __future__ import annotations
