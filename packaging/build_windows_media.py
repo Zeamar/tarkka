@@ -310,7 +310,10 @@ def build_ffmpeg(env: dict[str, str]) -> None:
          "--disable-ffplay", "--disable-avdevice", "--disable-network", "--disable-autodetect",
          "--enable-w32threads", "--enable-d3d11va", "--enable-dxva2",
          "--enable-zlib", "--enable-iconv", "--enable-libdav1d",
-         f"--extra-cflags=-I{PREFIX}/include", f"--extra-ldflags=-L{PREFIX}/lib"],
+         f"--extra-cflags=-I{PREFIX}/include", f"--extra-ldflags=-L{PREFIX}/lib",
+         # configure finds iconv_open through GNU libiconv's header alone and
+         # then links without the library.
+         "--extra-libs=-liconv"],
         env, cwd=build,
     )  # fmt: skip
     run(["make", f"-j{JOBS}"], env, cwd=build)
