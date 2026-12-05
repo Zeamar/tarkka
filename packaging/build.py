@@ -32,6 +32,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import textwrap
 import tomllib
 import urllib.request
 import zipfile
@@ -339,15 +340,24 @@ def component_list(platform_name: str) -> list[str]:
     return lines
 
 
+#: Licences of the toolchain's runtime DLLs, from Ubuntu's copyright files.
+MINGW_RUNTIME_LICENCES = {
+    "libgcc_s_seh-1.dll": "GPL-3.0-or-later with the GCC Runtime Library Exception",
+    "libstdc++-6.dll": "GPL-3.0-or-later with the GCC Runtime Library Exception",
+    "libwinpthread-1.dll": "MIT and BSD-3-Clause",
+}
+
+
 def windows_media_components() -> list[str]:
     """libmpv, FFmpeg and their libraries, built from the sources attached to the release."""
     sources = f"tarkka-{tarkka_version()}-windows-sources.tar"
-    lines = [
-        "",
-        "libmpv, FFmpeg and the libraries they use were built from the source archives in",
-        f"{sources}, attached to the release next to this package, with the script and",
-        "dependency list in it (ADR 0024). Each archive is also available from the location given:",
-    ]
+    intro = (
+        f"libmpv, FFmpeg and the libraries they use were built from the source archives in "
+        f"{sources}, attached to the release next to this package, with the script and "
+        f"dependency list in it (ADR 0024). Each archive is also available from the location "
+        f"given:"
+    )
+    lines = ["", textwrap.fill(intro, width=79, break_on_hyphens=False)]
     for entry in dependencies("windows-media").values():
         if not entry.get("build_only"):
             name, version, licence = entry["name"], entry["version"], entry["licence"]
@@ -355,8 +365,9 @@ def windows_media_components() -> list[str]:
     runtime = WINDOWS_MEDIA / "runtime.txt"
     for line in runtime.read_text(encoding="utf-8").splitlines() if runtime.is_file() else []:
         dll, package, version = [*line.split("\t"), "", ""][:3]
+        licence = MINGW_RUNTIME_LICENCES.get(dll, "see the copyright file")
         lines.append(
-            f"- {dll} (mingw-w64 runtime, GCC Runtime Library Exception or MIT/BSD): from the "
+            f"- {dll} (mingw-w64 runtime, {licence}): from the "
             f"Ubuntu 24.04 package {package} {version} (apt-get source {package}={version}; "
             f"licence in LICENSES/{package}.copyright.txt)"
         )
