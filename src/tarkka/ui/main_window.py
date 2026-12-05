@@ -149,6 +149,8 @@ class MainWindow(QMainWindow):
         self._docks: list[QDockWidget] = []
         #: Panels added as tabs, and the panel each one is a tab of by default.
         self._tab_partners: dict[QDockWidget, QDockWidget] = {}
+        #: Each panel's action in the View menu (see toggle_panel()).
+        self._panel_actions: dict[QDockWidget, QAction] = {}
         self._docks_hidden_for_fullscreen: list[QDockWidget] | None = None
         self._state_before_fullscreen: QByteArray | None = None
         self._layout_restored = False
@@ -209,6 +211,10 @@ class MainWindow(QMainWindow):
     @property
     def panels(self) -> list[QDockWidget]:
         return list(self._docks)
+
+    def panel_action(self, dock: QDockWidget) -> QAction:
+        """The View menu action that shows, brings forward or closes ``dock``."""
+        return self._panel_actions[dock]
 
     @property
     def video_area(self) -> VideoArea:
@@ -359,10 +365,17 @@ class MainWindow(QMainWindow):
             if first is not None:
                 self._tab_partners[dock] = first
                 self._tabify(first, dock)
-        toggle = dock.toggleViewAction()
-        toggle.setText(f"{title} panel")
+        # Not the dock's own toggleViewAction(): it only shows or hides the
+        # dock, so a panel shown again could open behind another tab.
+        toggle = QAction(f"{title} panel", self)
+        toggle.setCheckable(True)
+        toggle.setChecked(not dock.isHidden())
         if shortcut:
             toggle.setShortcut(QKeySequence(shortcut))
+        toggle.triggered.connect(lambda _checked=False, dock=dock: self.toggle_panel(dock))
+        # Also closed with the dock's own button, or shown by a feature.
+        dock.toggleViewAction().toggled.connect(toggle.setChecked)
+        self._panel_actions[dock] = toggle
         view = self.menu("View")
         if self._menu_sections.get("view") != "panels":
             view.addSeparator()
@@ -371,6 +384,24 @@ class MainWindow(QMainWindow):
         self.addAction(toggle)  # shortcut also works while the menu bar is hidden
         self._docks.append(dock)
         return dock
+
+    def toggle_panel(self, dock: QDockWidget) -> None:
+        """Show a panel in front of its tabs, bring it forward, or close it.
+
+        A panel behind another tab is open but cannot be seen; its key brings
+        it to the front first and closes it on the next press.
+        """
+        if dock.isHidden():
+            dock.show()
+            dock.raise_()
+        elif self._is_behind_another_tab(dock):
+            dock.raise_()
+        else:
+            dock.close()
+        self._panel_actions[dock].setChecked(not dock.isHidden())
+
+    def _is_behind_another_tab(self, dock: QDockWidget) -> bool:
+        return bool(self.tabifiedDockWidgets(dock)) and dock.visibleRegion().isEmpty()
 
     def _tabify(self, first: QDockWidget, dock: QDockWidget) -> None:
         self.tabifyDockWidget(first, dock)

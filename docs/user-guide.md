@@ -109,6 +109,10 @@ download instructions.
 | `Ctrl+W` | Close the file (the window stays open) |
 | `Ctrl+Q` | Quit |
 
+The panel keys (`T`, `P`, `Ctrl+B`, and the View menu) show a panel in front
+of the other panels that share its place as tabs. A panel that is open but
+behind another tab comes to the front first; the next press hides it.
+
 In the search field, `Enter` (or `↓`) goes to the next hit, `Shift+Enter` (or
 `↑`) to the previous one, and `Esc` clears the search and returns the keys
 to the player.
