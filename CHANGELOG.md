@@ -12,9 +12,22 @@ All notable changes are documented here. The format follows
   screenshot. The full list of features, every shortcut and the
   troubleshooting notes are in `docs/user-guide.md`; running from source,
   the tests and releases in `docs/development.md`.
+- The `README.txt` in the release packages no longer calls the build a test
+  build. It links to the user guide and the issue tracker, and shows how to
+  run `--system-info` on each platform; the build fills in the version in
+  the AppImage's file name. The user guide explains the same.
 - Between releases the source carries the next version with `.dev0`
   (now `0.5.0.dev0`), so About, `--version` and builds made from it are not
   mistaken for the last release (ADR 0018, follow-up 2026-12-04).
+
+### Fixed
+
+- The third-party notices of the AppImage listed wrong Ubuntu packages:
+  `libvulkan.so.1` as part of a web browser installed on the build machine
+  (with that browser's copyright file), and Python's files as Ubuntu's
+  Python, which is not the one bundled. A bundled file is now attributed to
+  a package only if the package installed a file with the same content
+  (ADR 0024).
 
 ## [0.4.1] - 2026-12-04
 

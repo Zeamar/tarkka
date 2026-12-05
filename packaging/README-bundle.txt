@@ -1,15 +1,35 @@
 Tarkka - a video player for close inspection
 =============================================
 
-This is a test build. Start the program with tarkka.exe (Windows) or the
-AppImage file (Linux); nothing needs to be installed.
+Search the subtitles, read along in a transcript, zoom into the picture and
+step frame by frame. Nothing needs to be installed:
 
-Command line options: tarkka --help. To see the version and where Tarkka
-keeps its files (log, crash log, subtitle cache, settings):
+- Windows: run tarkka.exe in this folder. Keep the folder together; the
+  program needs the files next to it.
+- Linux: make the AppImage file executable (chmod +x) and run it.
 
-    tarkka --system-info
+The user guide has every feature and keyboard shortcut:
+https://github.com/Zeamar/tarkka/blob/main/docs/user-guide.md
+
+Problems and ideas
+------------------
+
+Report them at https://github.com/Zeamar/tarkka/issues and include the
+output of --system-info: the version, where Tarkka found libmpv and FFmpeg,
+and where it keeps its log, crash log, subtitle cache and settings. Run it
+in a terminal opened in the program's folder:
+
+    Windows, Command Prompt:  tarkka.exe --system-info
+    Windows, PowerShell:      .\tarkka.exe --system-info
+    Linux:                    ./Tarkka-<version>-x86_64.AppImage --system-info
+
+--help lists the other command-line options.
+
+Licence
+-------
 
 Tarkka is free software under the GNU General Public License, version 3 or
-later (LICENSES/GPL-3.0.txt). It includes other free software (Python, Qt,
-mpv, FFmpeg and more); THIRD-PARTY-NOTICES.txt lists each part, its licence
-and where its source code is available.
+later (LICENSES/GPL-3.0.txt). Its source code is at
+https://github.com/Zeamar/tarkka. It includes other free software (Python,
+Qt, mpv, FFmpeg and more); THIRD-PARTY-NOTICES.txt lists each part, its
+licence and where its source code is available.
