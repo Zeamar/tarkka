@@ -1,0 +1,5 @@
+# Tools for building the Windows media libraries (ADR 0024). Compile with:
+#   uv pip compile --universal --generate-hashes --python-version 3.12 \
+#       packaging/requirements-windows-media.in -o packaging/requirements-windows-media.txt
+meson
+ninja

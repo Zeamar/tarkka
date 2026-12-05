@@ -151,7 +151,9 @@ def test_python_mpv_loads_the_bundled_libmpv(frozen: Path, monkeypatch: pytest.M
 def test_unknown_mpv_options_are_left_out() -> None:
     from tarkka.backends.mpv import library
 
-    supported = library.supported_options(("osc", "no-such-option", "load-auto-profiles"))
-    assert supported == ["osc", "load-auto-profiles"]
-    # mpv's on-screen controller is one of the built-in scripts every version has.
-    assert "osc" in library.supported_options(library.BUILTIN_SCRIPT_OPTIONS)
+    supported = library.supported_options(("pause", "no-such-option", "keep-open"))
+    assert supported == ["pause", "keep-open"]
+    # mpv's on-screen controller is one of the built-in Lua scripts. The
+    # Windows package's libmpv is built without Lua (ADR 0024) and has none.
+    if sys.platform != "win32":
+        assert "osc" in library.supported_options(library.BUILTIN_SCRIPT_OPTIONS)

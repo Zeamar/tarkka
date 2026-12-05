@@ -28,7 +28,9 @@ BUNDLED_NAMES = ("libmpv-2.dll", "libmpv.so.2", "libmpv.so.1")
 #: turned off because on Windows mpv's Lua is LuaJIT, which reports every
 #: script error as a Windows exception; even caught ones cost time and alarm
 #: crash reporters (ADR 0018). The names differ between mpv versions; names
-#: a libmpv does not know are skipped (:func:`supported_options`).
+#: a libmpv does not know are skipped (:func:`supported_options`). A libmpv
+#: built without Lua, like the one in the Windows package, has none of them
+#: (ADR 0024).
 BUILTIN_SCRIPT_OPTIONS = (
     "osc",
     "ytdl",

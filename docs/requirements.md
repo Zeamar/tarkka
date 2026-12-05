@@ -57,6 +57,8 @@ Requirement IDs are stable; status is updated as work progresses.
 | P1.10 | A click on the video plays or pauses; it can be turned off in the Playback menu. Dragging is not a click (it pans a zoomed picture), and a double-click toggles fullscreen without changing whether the video plays. | done |
 | P1.11 | **File → Close** (`Ctrl+W`) closes the current file without quitting: the window returns to its no-file state (title, seek bar marks and A–B loop, transcript, Bookmarks panel, media information, audio level meter, zoom, subtitle menus). Bookmarks already made are kept. A file that cannot be played also returns the window to this state. | done ([ADR 0022](decisions/0022-closing-the-media.md)) |
 | P1.12 | Panels that share an area as tabs (Transcript and Bookmarks): showing a panel with its key or from the View menu brings it to the front, instead of opening it behind the panel that is already shown. Pressing the key of a panel that is open but behind another tab brings it to the front rather than closing it; the next press closes it. (Today the panels' toggle actions only show or hide the dock, so a reopened panel lands behind the other tab; `Ctrl+F` already brings the Transcript panel forward.) | open |
+| P1.13 | **Help → Keyboard shortcuts**: a window listing the shortcuts, grouped like the menus. It is built from the program's own actions, so it cannot fall out of date. | open |
+| P1.14 | **Help → System information**: the `--system-info` report in a window with a Copy button, for bug reports without a terminal (the AppImage needs its full file name on the command line). | open |
 
 ### Phase 2 – Subtitles as a searchable transcript
 
@@ -125,7 +127,7 @@ phase; 0.4.0, after phases 1–4, is the first release
 | PK.2 | Windows portable zip: unzip and run, libmpv and FFmpeg included. | done (tested on two Windows 11 machines; picture adjustments and zoom smooth since ADR 0021) |
 | PK.3 | Built by GitHub Actions: version tags create a draft release, manual runs keep the files as workflow artifacts. | done |
 | PK.4 | Each package carries the licence texts of its components and says where their source code is. | done |
-| PK.5 | Before the repository and its releases become public: decide whether to mirror the source of bundled GPL binaries next to releases; Windows code signing; an AppImage for older distributions. | open |
+| PK.5 | Before the repository and its releases become public: decide whether to mirror the source of bundled GPL binaries next to releases; Windows code signing; an AppImage for older distributions. | partly done (sources: [ADR 0024](decisions/0024-source-code-of-bundled-binaries.md), the Windows media libraries are built from pinned sources and each release attaches them; signing and older distributions can follow later) |
 | PK.6 | macOS build (needs code signing). | idea |
 
 ## Open questions

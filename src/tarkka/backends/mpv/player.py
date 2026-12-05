@@ -318,9 +318,10 @@ class MpvPlayer(Player):
             "idle": "yes",
             "input_default_bindings": False,
             "input_vo_keyboard": False,
-            # No user scripts, and none of mpv's built-in ones (ADR 0018).
-            "load_scripts": False,
-            **dict.fromkeys(supported_options(BUILTIN_SCRIPT_OPTIONS), False),
+            # No user scripts, and none of mpv's built-in ones (ADR 0018). A
+            # libmpv without Lua and JavaScript has none of these options,
+            # not even load-scripts (ADR 0024).
+            **dict.fromkeys(supported_options(("load-scripts", *BUILTIN_SCRIPT_OPTIONS)), False),
             # Show subtitle files next to the video with the same base name.
             "sub_auto": "exact",
             # Size text subtitles relative to the fitted picture. mpv's default

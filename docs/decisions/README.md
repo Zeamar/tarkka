@@ -30,6 +30,7 @@ be appended as a dated follow-up section.
 | [0021](0021-renderer-options-without-waiting.md) | Renderer options are changed without waiting for mpv | accepted |
 | [0022](0022-closing-the-media.md) | Closing the media without quitting | accepted |
 | [0023](0023-bookmark-file-compatibility.md) | Bookmark files: additive fields keep version 1 and survive rewrites | accepted |
+| [0024](0024-source-code-of-bundled-binaries.md) | Source code of the bundled binaries: build the Windows media libraries ourselves | accepted |
 
 Template for a new record:
 

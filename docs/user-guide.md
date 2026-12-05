@@ -126,17 +126,22 @@ bookmark when the cursor is on one.
 tarkka [options] [file]
 ```
 
+`tarkka` stands for the program. From a terminal opened in its folder, that
+is `tarkka.exe` on Windows (`.\tarkka.exe` in PowerShell) and
+`./Tarkka-<version>-x86_64.AppImage` on Linux; run from source, it is
+`.venv/bin/tarkka`.
+
 | Option | Meaning |
 |--------|---------|
-| `--hwdec MODE` | Hardware decoding mode for mpv, e.g. `auto-safe`. Default `no` (software decoding, most reliable frames; see [ADR 0005](decisions/0005-software-decoding-by-default.md)). With hardware decoding, colour is scaled bilinearly to avoid a rendering fault ([ADR 0010](decisions/0010-bilinear-chroma-with-hardware-decoding.md)). |
+| `--hwdec MODE` | Hardware decoding mode for mpv, e.g. `auto-safe`. Default `no` (software decoding, most reliable frames; see [ADR 0005](decisions/0005-software-decoding-by-default.md)). With hardware decoding, colour is scaled bilinearly to avoid a rendering fault ([ADR 0010](decisions/0010-bilinear-chroma-with-hardware-decoding.md)). The Windows package's libmpv is built without mpv's Direct3D support ([ADR 0024](decisions/0024-source-code-of-bundled-binaries.md)), so there only the copy-back modes work (`d3d11va-copy`, `dxva2-copy`; `auto-safe` picks one). |
 | `--debug` | Verbose logging |
 | `--system-info` | Show versions, where libmpv and FFmpeg were found and where Tarkka keeps its files |
 | `--version` | Show the version |
 
 ## Files and troubleshooting
 
-The paths below are for Linux; on Windows, `tarkka --system-info` shows
-where the same files are.
+The paths below are for Linux; on Windows, `--system-info` shows where the
+same files are (see [Command-line options](#command-line-options)).
 
 - **Subtitle cache.** Text extracted from videos is kept in
   `~/.cache/tarkka/subtitles/` (at most 100 MB). It is safe to delete.
