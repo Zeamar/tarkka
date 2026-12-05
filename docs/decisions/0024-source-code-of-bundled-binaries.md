@@ -1,6 +1,6 @@
 # 0024. Source code of the bundled binaries: build the Windows media libraries ourselves
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-05
 
 ## Context
@@ -100,6 +100,9 @@ actions/setup-python.
   job.
 - The new Windows build has to be tested by hand again on Windows,
   including the renderer behaviour of [ADR 0021](0021-renderer-options-without-waiting.md).
+  The first build was tried on two Windows 11 machines, one of them a
+  low-power office PC: four videos including AV1, seeking, zooming,
+  screenshots, `--system-info` and `--hwdec auto-safe` worked.
 - Until it is in place, the repository stays private.
 
 Alternatives considered:
