@@ -329,6 +329,13 @@ fullscreen hides them, and the layout is remembered (`window/state`). New
 menus are inserted before Help. A feature that fails to activate is logged
 and skipped.
 
+Help → Keyboard shortcuts (`ui/shortcuts_window.py`) is read from the menu
+bar's actions and the window's own actions each time it opens, so a
+feature's action with a shortcut is listed without further work. Keys of
+the window that are in no menu must therefore be `QAction`s with a text
+(added with `addAction()`), not `QShortcut`s; they are listed under
+"Other".
+
 The built-in **transcript** feature (`features/transcript/`) consists of the
 `TranscriptPanel` widget (track choice, search field, results list, transcript
 list, options menu), list models and painting delegates. It adds the

@@ -76,6 +76,12 @@ download instructions.
 
 ## Keyboard shortcuts
 
+Help → Keyboard shortcuts shows the shortcuts in a window, grouped like the
+menus and written the way your platform writes keys. It is read from the
+menus of the program you are running, so it always matches it. It opens
+without taking the keyboard from the player, so you can try a key while
+the list is open.
+
 | Key | Action |
 |-----|--------|
 | `Space` | Play / pause |

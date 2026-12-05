@@ -6,6 +6,14 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Help → Keyboard shortcuts: a window listing every shortcut, grouped like
+  the menus. It is read from the menus themselves, so the shortcuts that
+  features add are included and the list cannot fall out of date. An
+  action with several keys shows them all, and `Esc` (leave fullscreen)
+  is listed under "Other" (P1.13).
+
 ### Fixed
 
 - A panel shown again with its key or from the View menu opened behind the

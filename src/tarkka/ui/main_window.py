@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Iterable
 from pathlib import Path
+from typing import TypeVar
 
 from PySide6.QtCore import (
     QByteArray,
@@ -27,7 +28,6 @@ from PySide6.QtGui import (
     QDropEvent,
     QGuiApplication,
     QKeySequence,
-    QShortcut,
     QShowEvent,
 )
 from PySide6.QtWidgets import (
@@ -54,9 +54,12 @@ from tarkka.core.subtitles.store import SubtitleStore
 from tarkka.features.api import Feature, PanelArea
 from tarkka.ui.control_bar import ControlBar
 from tarkka.ui.feature_host import WindowFeatureContext
+from tarkka.ui.shortcuts_window import ShortcutGroup, ShortcutsWindow, shortcut_groups
 from tarkka.ui.video_area import VideoArea
 
 log = logging.getLogger(__name__)
+
+_W = TypeVar("_W", bound=QWidget)
 
 APP_NAME = "Tarkka"
 
@@ -161,6 +164,8 @@ class MainWindow(QMainWindow):
         #: played or paused it; None when that click did not.
         self._paused_before_click: bool | None = None
         self._resize_to_video_pending = False
+        #: Windows the window keeps one of (see _single_window()), by class.
+        self._single_windows: dict[type[QWidget], QWidget] = {}
 
         self.setWindowTitle(APP_NAME)
         self.setAcceptDrops(True)
@@ -254,6 +259,19 @@ class MainWindow(QMainWindow):
         # Subtitles can only be added once the media has finished loading.
         self._pending_subtitles = subtitles
         self.open_path(media)
+
+    def shortcut_groups(self) -> list[ShortcutGroup]:
+        """The shortcuts of the menu bar's menus, in menu order, then the window's other keys."""
+        menus = [action.menu() for action in self.menuBar().actions()]
+        return shortcut_groups([m for m in menus if isinstance(m, QMenu)], self.actions())
+
+    def show_shortcuts(self) -> ShortcutsWindow:
+        """Help → Keyboard shortcuts: the list, read from the actions each time it is shown."""
+        window = self._single_window(ShortcutsWindow)
+        window.show_groups(self.shortcut_groups())
+        window.show()
+        window.raise_()
+        return window
 
     def set_speed(self, speed: float) -> None:
         """Change the playback speed at the user's request and say so on screen."""
@@ -506,9 +524,17 @@ class MainWindow(QMainWindow):
 
         help_menu = menu_bar.addMenu("&Help")
         self._menus["help"] = help_menu
+        self._add_action(help_menu, "&Keyboard shortcuts", [], self.show_shortcuts)
+        help_menu.addSeparator()
         self._add_action(help_menu, "&About Tarkka", [], self._show_about)
 
-        QShortcut(QKeySequence("Esc"), self, self.exit_fullscreen)
+        # Esc only leaves fullscreen (F and F11 toggle it). An action rather
+        # than a QShortcut, so that the keyboard shortcuts window lists it;
+        # in no menu, since the menu bar is hidden in fullscreen.
+        leave_fullscreen = QAction("Leave fullscreen", self)
+        leave_fullscreen.setShortcut(QKeySequence("Esc"))
+        leave_fullscreen.triggered.connect(lambda _checked=False: self.exit_fullscreen())
+        self.addAction(leave_fullscreen)
 
     def _add_action(
         self, menu: QMenu, text: str, keys: list, slot: Callable[[], object]
@@ -770,6 +796,18 @@ class MainWindow(QMainWindow):
 
     def _change_volume(self, delta: float) -> None:
         self._player.set_volume(self._player.volume + delta)
+
+    def _single_window(self, window_class: type[_W]) -> _W:
+        """The window's one ``window_class`` window (a Help window, say), created when first asked.
+
+        Closing such a window only hides it, so it is shown again where the
+        user left it.
+        """
+        window = self._single_windows.get(window_class)
+        if window is None:
+            window = self._single_windows[window_class] = window_class(self)
+        assert isinstance(window, window_class)
+        return window
 
     def _show_about(self) -> None:
         QMessageBox.about(
