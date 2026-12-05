@@ -16,6 +16,13 @@ All notable changes are documented here. The format follows
   build. It links to the user guide and the issue tracker, and shows how to
   run `--system-info` on each platform; the build fills in the version in
   the AppImage's file name. The user guide explains the same.
+- The Windows package bundles libmpv and FFmpeg built by the release
+  workflow from pinned sources, instead of the builds published by mpv and
+  gyan.dev, whose complete source cannot be identified. Each release
+  attaches the sources and the build script as
+  `tarkka-<version>-windows-sources.tar` (ADR 0024). The zip shrinks from
+  184 MB to about 59 MB. Hardware decoding on Windows is limited to the
+  copy-back modes (`--hwdec d3d11va-copy`; `auto-safe` picks it).
 - Between releases the source carries the next version with `.dev0`
   (now `0.5.0.dev0`), so About, `--version` and builds made from it are not
   mistaken for the last release (ADR 0018, follow-up 2026-12-04).

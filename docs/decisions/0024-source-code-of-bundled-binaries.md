@@ -68,7 +68,11 @@ actions/setup-python.
    FFmpeg as shared libraries used by both libmpv and `ffmpeg.exe` /
    `ffprobe.exe`, libmpv, and only the libraries playback needs (dav1d;
    libass with FreeType, FriBidi and HarfBuzz; libplacebo; Little CMS;
-   zlib; libiconv). No Lua, JavaScript, network protocols or Vulkan.
+   zlib; libiconv). libmpv has the OpenGL output (`gl`, `gl-win32`) that
+   the render API needs and WASAPI audio; FFmpeg has its own decoders,
+   D3D11VA and DXVA2, and of the devices only `lavfi`, with which the tests
+   make their media. No Lua, JavaScript, network protocols, Vulkan or
+   Direct3D renderer. The script is `packaging/build_windows_media.py`.
 3. **Each release has a source archive for Windows**,
    `tarkka-<version>-windows-sources.tar`: the exact source archives that
    were built and the build script. The Windows notices point to it.
@@ -77,15 +81,23 @@ actions/setup-python.
 
 - The complete source of every binary in the Windows package is known and
   attached to the release, independent of what upstream projects keep.
-- The Windows package should become much smaller, since FFmpeg is included
-  once and without the encoders and filters of the full builds (to be
-  measured).
+- The Windows package is much smaller, since FFmpeg is included once and
+  without the external libraries of the full builds: the first build's
+  zip was 59 MB instead of 184 MB for 0.4.1.
 - Formats that only an external library decodes, and that are not in the
   list above, no longer play on Windows. Common formats are decoded by
   FFmpeg itself; AV1 needs dav1d, which is included.
-- The Windows build takes longer (estimated 15 to 20 minutes, less with a
-  cache), and keeping the libraries up to date, security fixes included, is
-  Tarkka's job.
+- Hardware decoding on Windows is limited to the copy-back modes
+  (`d3d11va-copy`, `dxva2-copy`), which FFmpeg provides by itself. mpv's
+  `d3d-hwaccel` feature links a filter that needs the helpers of mpv's
+  Direct3D 11 renderer, and that renderer needs shaderc and SPIRV-Cross.
+  Software decoding is the default ([ADR 0005](0005-software-decoding-by-default.md)).
+- libmpv has no Lua, so it has none of the options that load scripts, not
+  even `load-scripts`. Tarkka sets only the options a libmpv knows.
+- The libraries take about 16 minutes to build on GitHub's Linux runner;
+  the result is cached until the pinned sources or the script change.
+  Keeping the libraries up to date, security fixes included, is Tarkka's
+  job.
 - The new Windows build has to be tested by hand again on Windows,
   including the renderer behaviour of [ADR 0021](0021-renderer-options-without-waiting.md).
 - Until it is in place, the repository stays private.

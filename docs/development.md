@@ -57,6 +57,21 @@ uv pip install --python build/venv/bin/python --no-deps .
 build/venv/bin/python packaging/build.py      # → dist/Tarkka-<version>-x86_64.AppImage
 ```
 
+The Windows package bundles libmpv and FFmpeg built by the workflow itself
+([ADR 0024](decisions/0024-source-code-of-bundled-binaries.md)):
+`packaging/build_windows_media.py` cross-compiles them on Ubuntu 24.04 with
+mingw-w64 from the source archives pinned in `packaging/dependencies.toml`
+(`[windows-media.*]`, each with a SHA256 checksum), and every release
+attaches those archives with the script as
+`tarkka-<version>-windows-sources.tar`. To update a library, change its
+version, URL and checksum there; the job's cache is keyed on those files.
+The script needs `mingw-w64`, `nasm`, `make`, `pkgconf` and the meson and
+ninja pinned in `packaging/requirements-windows-media.txt`:
+
+```bash
+python3 packaging/build_windows_media.py      # → build/windows-media/out
+```
+
 A release: set the version in `src/tarkka/__init__.py`, date its section in
 `CHANGELOG.md`, commit, and push a tag `v<version>`; the workflow then creates
 a draft release with both packages. Right after the release, set the version

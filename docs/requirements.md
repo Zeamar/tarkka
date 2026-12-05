@@ -127,7 +127,7 @@ phase; 0.4.0, after phases 1–4, is the first release
 | PK.2 | Windows portable zip: unzip and run, libmpv and FFmpeg included. | done (tested on two Windows 11 machines; picture adjustments and zoom smooth since ADR 0021) |
 | PK.3 | Built by GitHub Actions: version tags create a draft release, manual runs keep the files as workflow artifacts. | done |
 | PK.4 | Each package carries the licence texts of its components and says where their source code is. | done |
-| PK.5 | Before the repository and its releases become public: decide whether to mirror the source of bundled GPL binaries next to releases; Windows code signing; an AppImage for older distributions. | open (sources: proposed in [ADR 0024](decisions/0024-source-code-of-bundled-binaries.md), the Windows media libraries built from pinned sources; signing and older distributions can follow later) |
+| PK.5 | Before the repository and its releases become public: decide whether to mirror the source of bundled GPL binaries next to releases; Windows code signing; an AppImage for older distributions. | partly done (sources: [ADR 0024](decisions/0024-source-code-of-bundled-binaries.md), the Windows media libraries are built from pinned sources and each release attaches them; signing and older distributions can follow later) |
 | PK.6 | macOS build (needs code signing). | idea |
 
 ## Open questions
