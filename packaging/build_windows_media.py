@@ -305,7 +305,9 @@ def build_ffmpeg(env: dict[str, str]) -> None:
          "--target-os=mingw32", "--arch=x86_64", "--enable-cross-compile",
          f"--cross-prefix={HOST}-", f"--cc={CC}", f"--cxx={CXX}", "--pkg-config=pkg-config",
          "--enable-shared", "--disable-static", "--disable-doc", "--disable-debug",
-         "--disable-ffplay", "--disable-avdevice", "--disable-network", "--disable-autodetect",
+         "--disable-ffplay", "--disable-network", "--disable-autodetect",
+         # The only device is lavfi: the tests make their media with -f lavfi.
+         "--disable-indevs", "--disable-outdevs", "--enable-indev=lavfi",
          "--enable-w32threads", "--enable-d3d11va", "--enable-dxva2",
          "--enable-zlib", "--enable-iconv", "--enable-libdav1d",
          f"--extra-cflags=-I{PREFIX}/include", f"--extra-ldflags=-L{PREFIX}/lib",
