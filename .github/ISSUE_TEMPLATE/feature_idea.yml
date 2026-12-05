@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Feature idea
+description: Suggest a new feature or an improvement.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Tarkka is a tool for looking closely at video and audio. The
+        [roadmap](https://github.com/Zeamar/tarkka/blob/main/docs/requirements.md)
+        lists what is planned; your idea may be there already.
+  - type: textarea
+    id: use
+    attributes:
+      label: What you would use it for
+      description: The situation or task, and what is hard or impossible now.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How it could work
+      description: Your idea of how it could look or behave. Rough is fine.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: How you manage now
+      description: Workarounds or other programs you use for this, if any.

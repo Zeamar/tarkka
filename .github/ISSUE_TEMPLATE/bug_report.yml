@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Bug report
+description: Tarkka crashes, or something does not work as the user guide describes.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a problem. The
+        [user guide](https://github.com/Zeamar/tarkka/blob/main/docs/user-guide.md#files-and-troubleshooting)
+        covers known issues and where Tarkka keeps its files. Please report
+        one problem per issue.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+      placeholder: |
+        1. Opened a video …
+        2. Pressed …
+        Expected: …
+        Instead: …
+    validations:
+      required: true
+  - type: dropdown
+    id: package
+    attributes:
+      label: How you run Tarkka
+      options:
+        - Windows zip from the releases
+        - Linux AppImage from the releases
+        - From source
+    validations:
+      required: true
+  - type: textarea
+    id: system-info
+    attributes:
+      label: System information
+      description: |
+        The output of `--system-info`: the version, where Tarkka found libmpv
+        and FFmpeg, and where it keeps its files. Run it in a terminal opened
+        in Tarkka's folder:
+
+        - Windows, Command Prompt: `tarkka.exe --system-info`
+        - Windows, PowerShell: `.\tarkka.exe --system-info`
+        - Linux: `./Tarkka-<version>-x86_64.AppImage --system-info`
+
+        The paths contain your user name; replace it if you prefer.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: media
+    attributes:
+      label: The media file
+      description: |
+        If the problem happens only with some files: their format, for
+        example from the Media information window (`I`). Please do not attach
+        videos you are not allowed to share; a short clip that shows the
+        problem is best.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log or crash log
+      description: |
+        For crashes and error messages: `crash.log`, or the end of
+        `tarkka.log` (`--system-info` shows where they are). Attach the file
+        or paste the relevant part. Run Tarkka with `--debug` for more detail.
