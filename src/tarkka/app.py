@@ -145,7 +145,14 @@ def main(argv: list[str] | None = None) -> int:
     subtitles = SubtitleStore(player, cache=SubtitleCache())
     if not subtitles.ffmpeg_available:
         log.warning("FFmpeg not found: subtitles inside videos cannot be listed or searched")
-    window = MainWindow(player, subtitles=subtitles, features=builtin_features())
+    from tarkka import system_info
+
+    window = MainWindow(
+        player,
+        subtitles=subtitles,
+        features=builtin_features(),
+        system_report=system_info.report,
+    )
     install_interrupt_handler(app, window)
     window.show()
     if args.file is not None:

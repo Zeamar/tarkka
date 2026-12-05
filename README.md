@@ -94,9 +94,10 @@ speech recognition and OCR are in. Changes are listed in the
 
 Tarkka is a spare-time project with one maintainer. Bug reports and ideas
 are welcome as [issues](https://github.com/Zeamar/tarkka/issues), with the
-forms or in your own words; for a bug, the output of `--system-info` helps
-a lot (the bug form explains how to get it). Replies can take a while, and
-not every idea will be built: Tarkka stays a tool for close inspection.
+forms or in your own words; for a bug, the report in Help → System
+information helps a lot (the bug form explains how to get it). Replies can
+take a while, and not every idea will be built: Tarkka stays a tool for
+close inspection.
 
 Pull requests are welcome too. Every change is reviewed carefully before it
 is merged, so for anything bigger than a small fix, please open an issue
