@@ -104,6 +104,40 @@ def test_closing_the_file_leaves_a_black_picture(
     qtbot.waitUntil(frame_is_drawn, timeout=FIRST_FRAME_TIMEOUT_MS)
 
 
+def test_opening_an_audio_file_does_not_keep_the_previous_frame(
+    qtbot, window: MainWindow, video_clip: Path, audio_only_clip: Path
+) -> None:
+    """mpv asks for no repaint once it has no video; the last frame stayed.
+
+    Only a real display shows the fault: grabFramebuffer() draws afresh, and
+    mpv then draws black. So the widget must have switched to black itself.
+    """
+    player = window._player
+    widget = window.video_area.video_widget
+
+    def frame_is_drawn() -> bool:
+        return colourful_pixels(widget.grabFramebuffer()) > 50
+
+    with qtbot.waitSignal(player.file_loaded, timeout=TIMEOUT_MS):
+        window.open_path(video_clip)
+    qtbot.waitUntil(frame_is_drawn, timeout=FIRST_FRAME_TIMEOUT_MS)
+
+    assert not widget.blank
+
+    with qtbot.waitSignal(player.file_loaded, timeout=TIMEOUT_MS):
+        window.open_path(audio_only_clip)
+    qtbot.waitUntil(lambda: widget.blank, timeout=TIMEOUT_MS)
+    qtbot.wait(500)
+    assert widget.blank
+    assert colourful_pixels(widget.grabFramebuffer()) == 0
+
+    # A video opened next is drawn again.
+    with qtbot.waitSignal(player.file_loaded, timeout=TIMEOUT_MS):
+        window.open_path(video_clip)
+    qtbot.waitUntil(lambda: not widget.blank, timeout=TIMEOUT_MS)
+    qtbot.waitUntil(frame_is_drawn, timeout=FIRST_FRAME_TIMEOUT_MS)
+
+
 def test_file_opened_right_after_show_gets_video(
     qtbot, c_numeric_locale, tmp_path: Path, h264_clip: Path, monkeypatch
 ) -> None:

@@ -338,6 +338,10 @@ class MpvPlayer(Player):
             options["cscale"] = HARDWARE_DECODING_CHROMA_SCALER
 
         self._has_media = False
+        #: mpv's last report of a selected video track ("vid"). Not reset when
+        #: a file is opened: mpv reports only changes, and the next video file
+        #: may have the same track id.
+        self._video_selected = False
         self._current_path: Path | None = None
         #: unload() closed the media; reports about a file are ignored until load().
         self._closed = False
@@ -395,6 +399,7 @@ class MpvPlayer(Player):
         }
         for name in MEDIA_INFO_PROPERTIES:
             self._handlers[name] = self._schedule_media_info_update
+        self._handlers["vid"] = self._on_vid
         for kind in Adjustment:
             self._handlers[kind.value] = lambda value, kind=kind: self._on_adjustment(kind, value)
         self._backend_event.connect(
@@ -972,6 +977,20 @@ class MpvPlayer(Player):
             self._subtitle_track_id = track_id
             self.subtitle_track_changed.emit(track_id)
 
+    def _on_vid(self, value: Any) -> None:
+        self._schedule_media_info_update()
+        # An id while a track plays, False ("no") without one, and the option's
+        # value ("auto") while a file is opening, which says nothing yet.
+        if value is False:
+            self._video_selected = False
+            # mpv does not ask for a repaint once it has no video, so the
+            # previous file's last frame would stay until the next resize.
+            self._set_video_blank(True)
+        elif isinstance(value, int):
+            self._video_selected = True
+            if self._has_media:
+                self._set_video_blank(False)
+
     def _on_video_out_params(self, value: Any) -> None:
         size = display_size_from_video_params(value)
         if size != self._video_size:
@@ -1025,7 +1044,7 @@ class MpvPlayer(Player):
             self.adjustment_changed.emit(kind, value)
 
     def _on_file_loaded(self, _value: None) -> None:
-        self._set_video_blank(False)
+        self._set_video_blank(not self._video_selected)
         self._has_media = True
         self._eof = False
         self._start_time = self._read_start_time()

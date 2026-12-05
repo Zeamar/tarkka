@@ -110,6 +110,11 @@ class MpvVideoWidget(QOpenGLWidget):
             self._target = target
             self.update()
 
+    @property
+    def blank(self) -> bool:
+        """Whether black is shown instead of mpv's picture."""
+        return self._blank
+
     def set_blank(self, blank: bool) -> None:
         """Show black instead of mpv's picture (``True`` while no file is loaded)."""
         if blank != self._blank:
