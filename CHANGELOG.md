@@ -13,6 +13,9 @@ All notable changes are documented here. The format follows
   shortcuts that features add are included and the list cannot fall out of
   date. An action with several keys shows them all, and `Esc` (leave
   fullscreen) is listed under "Other" (P1.13).
+- Help → System information: the `--system-info` report (versions, where
+  libmpv and FFmpeg were found, where Tarkka keeps its files) in a window
+  with a Copy button, for bug reports without a terminal (P1.14).
 
 ### Fixed
 

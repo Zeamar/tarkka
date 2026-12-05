@@ -37,9 +37,10 @@ body:
     attributes:
       label: System information
       description: |
-        The output of `--system-info`: the version, where Tarkka found libmpv
-        and FFmpeg, and where it keeps its files. Run it in a terminal opened
-        in Tarkka's folder:
+        The version, where Tarkka found libmpv and FFmpeg, and where it keeps
+        its files. Open Help → System information, press Copy and paste it
+        here. If your Tarkka has no such menu item (0.4.2 and earlier), run
+        it with `--system-info` in a terminal opened in Tarkka's folder:
 
         - Windows, Command Prompt: `tarkka.exe --system-info`
         - Windows, PowerShell: `.\tarkka.exe --system-info`
@@ -64,5 +65,5 @@ body:
       label: Log or crash log
       description: |
         For crashes and error messages: `crash.log`, or the end of
-        `tarkka.log` (`--system-info` shows where they are). Attach the file
+        `tarkka.log` (System information shows where they are). Attach the file
         or paste the relevant part. Run Tarkka with `--debug` for more detail.

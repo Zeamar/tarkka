@@ -146,13 +146,15 @@ is `tarkka.exe` on Windows (`.\tarkka.exe` in PowerShell) and
 |--------|---------|
 | `--hwdec MODE` | Hardware decoding mode for mpv, e.g. `auto-safe`. Default `no` (software decoding, most reliable frames; see [ADR 0005](decisions/0005-software-decoding-by-default.md)). With hardware decoding, colour is scaled bilinearly to avoid a rendering fault ([ADR 0010](decisions/0010-bilinear-chroma-with-hardware-decoding.md)). The Windows package's libmpv is built without mpv's Direct3D support ([ADR 0024](decisions/0024-source-code-of-bundled-binaries.md)), so there only the copy-back modes work (`d3d11va-copy`, `dxva2-copy`; `auto-safe` picks one). |
 | `--debug` | Verbose logging |
-| `--system-info` | Show versions, where libmpv and FFmpeg were found and where Tarkka keeps its files |
+| `--system-info` | Show versions, where libmpv and FFmpeg were found and where Tarkka keeps its files (also in Help → System information) |
 | `--version` | Show the version |
 
 ## Files and troubleshooting
 
-The paths below are for Linux; on Windows, `--system-info` shows where the
-same files are (see [Command-line options](#command-line-options)).
+The paths below are for Linux; on Windows, Help → System information shows
+where the same files are (as does `--system-info`, see
+[Command-line options](#command-line-options)). For a bug report, its Copy
+button puts the whole report on the clipboard.
 
 - **Subtitle cache.** Text extracted from videos is kept in
   `~/.cache/tarkka/subtitles/` (at most 100 MB). It is safe to delete.

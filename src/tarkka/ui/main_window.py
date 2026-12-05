@@ -55,6 +55,7 @@ from tarkka.features.api import Feature, PanelArea
 from tarkka.ui.control_bar import ControlBar
 from tarkka.ui.feature_host import WindowFeatureContext
 from tarkka.ui.shortcuts_window import ShortcutGroup, ShortcutsWindow, shortcut_groups
+from tarkka.ui.system_info_window import SystemInfoWindow
 from tarkka.ui.video_area import VideoArea
 
 log = logging.getLogger(__name__)
@@ -138,9 +139,13 @@ class MainWindow(QMainWindow):
         *,
         subtitles: SubtitleStore | None = None,
         features: Iterable[Feature] = (),
+        system_report: Callable[[], str] | None = None,
     ) -> None:
         super().__init__()
         self._player = player
+        #: Returns the ``--system-info`` report for Help → System information
+        #: (no such menu item without it). Called in a worker thread.
+        self._system_report = system_report
         self._settings = settings if settings is not None else QSettings()
         self._subtitles = subtitles if subtitles is not None else SubtitleStore(player, parent=self)
         self._pending_subtitles: list[Path] = []
@@ -269,6 +274,16 @@ class MainWindow(QMainWindow):
         """Help → Keyboard shortcuts: the list, read from the actions each time it is shown."""
         window = self._single_window(ShortcutsWindow)
         window.show_groups(self.shortcut_groups())
+        window.show()
+        window.raise_()
+        return window
+
+    def show_system_info(self) -> SystemInfoWindow:
+        """Help → System information: the ``--system-info`` report, collected when first shown."""
+        assert self._system_report is not None
+        report = self._system_report
+        window = self._single_window(SystemInfoWindow, lambda: SystemInfoWindow(report, self))
+        window.collect()
         window.show()
         window.raise_()
         return window
@@ -526,6 +541,8 @@ class MainWindow(QMainWindow):
         help_menu = menu_bar.addMenu("&Help")
         self._menus["help"] = help_menu
         self._add_action(help_menu, "&Keyboard shortcuts", ["F1"], self.show_shortcuts)
+        if self._system_report is not None:
+            self._add_action(help_menu, "&System information…", [], self.show_system_info)
         help_menu.addSeparator()
         self._add_action(help_menu, "&About Tarkka", [], self._show_about)
 
@@ -798,15 +815,16 @@ class MainWindow(QMainWindow):
     def _change_volume(self, delta: float) -> None:
         self._player.set_volume(self._player.volume + delta)
 
-    def _single_window(self, window_class: type[_W]) -> _W:
+    def _single_window(self, window_class: type[_W], create: Callable[[], _W] | None = None) -> _W:
         """The window's one ``window_class`` window (a Help window, say), created when first asked.
 
-        Closing such a window only hides it, so it is shown again where the
-        user left it.
+        ``create`` makes it; by default ``window_class(self)``. Closing such a
+        window only hides it, so it is shown again where the user left it.
         """
         window = self._single_windows.get(window_class)
         if window is None:
-            window = self._single_windows[window_class] = window_class(self)
+            window = create() if create is not None else window_class(self)
+            self._single_windows[window_class] = window
         assert isinstance(window, window_class)
         return window
 

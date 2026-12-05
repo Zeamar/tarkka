@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """``tarkka --system-info``: versions and locations, for bug reports.
 
+Help → System information shows the same report (:func:`report`; the main
+window gets it from ``app.py``, since the UI does not import the backend).
 Release builds are also checked with it after they are built (ADR 0018): it
 loads libmpv and finds FFmpeg the way the player does, without opening a
 window, and exits with status 1 when either is missing.
@@ -74,13 +76,26 @@ def collect() -> tuple[list[tuple[str, str]], bool]:
     return lines, complete
 
 
+def format_report(lines: list[tuple[str, str]]) -> str:
+    """The report as text: one "label: value" line each, the values aligned."""
+    width = max(len(label) for label, _value in lines)
+    return "".join(f"{label + ':':<{width + 1}} {value}\n" for label, value in lines)
+
+
+def report() -> str:
+    """The report as text, for Help → System information.
+
+    Starts libmpv and runs ``ffmpeg -version``, so call it in a worker thread.
+    """
+    lines, _complete = collect()
+    return format_report(lines)
+
+
 def write_report(stream: TextIO | None) -> int:
     """Write the report; the exit status is 1 when libmpv or FFmpeg is missing."""
     lines, complete = collect()
     if stream is not None:
-        width = max(len(label) for label, _value in lines)
-        for label, value in lines:
-            stream.write(f"{label + ':':<{width + 1}} {value}\n")
+        stream.write(format_report(lines))
         stream.flush()
     return 0 if complete else 1
 
