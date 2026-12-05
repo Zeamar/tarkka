@@ -6,6 +6,14 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A panel shown again with its key or from the View menu opened behind the
+  panel it shares a place with (Transcript and Bookmarks), so it seemed not
+  to open. It now comes to the front. A panel that is open but behind the
+  other tab comes to the front on the first press and hides on the next
+  (P1.12).
+
 ## [0.4.2] - 2026-12-05
 
 Windows media libraries built from source with their source attached, two

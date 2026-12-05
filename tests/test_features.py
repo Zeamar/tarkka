@@ -162,18 +162,63 @@ def test_builtin_features(qtbot, settings) -> None:
     assert bookmarks.windowTitle() == "Bookmarks"
     # Bookmarks start as a tab behind the transcript.
     assert window.tabifiedDockWidgets(transcript) == [bookmarks]
-    assert bookmarks.toggleViewAction().shortcut().toString() == "Ctrl+B"
+    assert window.panel_action(bookmarks).shortcut().toString() == "Ctrl+B"
     for dock in (transcript, picture):
         assert window.dockWidgetArea(dock) == Qt.DockWidgetArea.RightDockWidgetArea
     # The Picture panel sits under the transcript.
     assert picture.y() > transcript.y()
-    assert transcript.toggleViewAction().shortcut().toString() == "T"
-    assert picture.toggleViewAction().shortcut().toString() == "P"
+    assert window.panel_action(transcript).shortcut().toString() == "T"
+    assert window.panel_action(picture).shortcut().toString() == "P"
     subtitles_menu = window.menu("Subtitles")
     texts = [action.text() for action in subtitles_menu.actions()]
     assert "&Find in subtitles…" in texts and "&Next hit" in texts
     # Keyboard focus starts on the video, so Space reaches the player, not the search field.
     assert window.focusWidget() is window.video_area.video_widget
+    window.close()
+
+
+def in_front(window: MainWindow, dock) -> bool:
+    QApplication.processEvents()
+    return dock.isVisible() and not dock.visibleRegion().isEmpty()
+
+
+def test_a_panel_behind_a_tab_comes_forward_before_it_closes(qtbot, settings) -> None:
+    window, _player = make_window(qtbot, settings, builtin_features())
+    transcript, _picture, bookmarks = window.panels
+    action = window.panel_action(bookmarks)
+    assert in_front(window, transcript) and not in_front(window, bookmarks)
+    assert action.isChecked()  # open, behind the transcript
+
+    action.trigger()
+    assert in_front(window, bookmarks) and action.isChecked()
+    action.trigger()
+    assert bookmarks.isHidden() and not action.isChecked()
+    assert in_front(window, transcript)
+    window.close()
+
+
+def test_a_panel_shown_again_opens_in_front_of_its_tabs(qtbot, settings) -> None:
+    window, _player = make_window(qtbot, settings, builtin_features())
+    transcript, _picture, bookmarks = window.panels
+    action = window.panel_action(transcript)
+    action.trigger()  # in front: closes
+    assert transcript.isHidden() and not action.isChecked()
+    assert in_front(window, bookmarks)
+
+    action.trigger()
+    assert in_front(window, transcript) and action.isChecked()
+    assert not in_front(window, bookmarks)
+    window.close()
+
+
+def test_the_panel_action_follows_the_dock(qtbot, settings) -> None:
+    window, _player = make_window(qtbot, settings, builtin_features())
+    _transcript, picture, _bookmarks = window.panels
+    action = window.panel_action(picture)
+    picture.close()  # the dock's own close button
+    assert not action.isChecked()
+    picture.show()
+    assert action.isChecked()
     window.close()
 
 
