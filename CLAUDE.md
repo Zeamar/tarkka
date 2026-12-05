@@ -123,6 +123,9 @@ as if it were public already; Git history is permanent.
   `MpvPlayer._render_options` (`AsyncPropertySetter`), and make no
   synchronous call while it is busy; such work goes through `when_idle()`
   (ADR 0021). `tests/test_render_thread.py` reproduces stalls without a GPU.
+- Help → Keyboard shortcuts lists the menus' actions and the window's own
+  `QAction`s. A window key that is in no menu must be a `QAction` with a
+  text added with `addAction()`, not a `QShortcut`, or the list misses it.
 - Do not use `QToolTip` over the control bar: near the screen's bottom edge
   it covers the cursor and swallows clicks (see `HoverTimeLabel`).
 - With a software OpenGL renderer (llvmpipe, as on CI under Xvfb) and
