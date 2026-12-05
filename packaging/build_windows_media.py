@@ -50,15 +50,10 @@ CXX = f"{HOST}-g++-posix"
 JOBS = str(os.cpu_count() or 2)
 
 # DLLs that every Windows has; anything else a built file imports must be in out/.
-SYSTEM_DLLS = {
-    "advapi32.dll", "avrt.dll", "bcrypt.dll", "cfgmgr32.dll", "comdlg32.dll", "d3d11.dll",
-    "d3d9.dll", "dwrite.dll", "dxgi.dll", "gdi32.dll", "kernel32.dll", "msvcrt.dll",
-    "ntdll.dll", "ole32.dll", "oleaut32.dll", "opengl32.dll", "psapi.dll", "secur32.dll",
-    "setupapi.dll", "shell32.dll", "shlwapi.dll", "user32.dll", "uuid.dll", "version.dll",
-    "winmm.dll", "ws2_32.dll", "mfplat.dll", "mf.dll", "mfuuid.dll", "propsys.dll",
-    "dbghelp.dll", "imm32.dll", "dwmapi.dll", "uxtheme.dll", "powrprof.dll",
-}  # fmt: skip
-SYSTEM_DLL_PREFIXES = ("api-ms-win-",)
+# Windows' own DLLs are not bundled. mingw-w64 has an import library for each
+# of them (lib<name>.a); the API sets (api-ms-win-*) are resolved by Windows.
+MINGW_LIB = Path("/usr") / HOST / "lib"
+SYSTEM_DLL_PREFIXES = ("api-ms-win-", "ext-ms-win-")
 
 MESON_CROSS_FILE = f"""\
 [binaries]
@@ -333,6 +328,8 @@ def collect(entries: dict[str, dict]) -> None:
     wanted = [bin_dir / "libmpv-2.dll", bin_dir / "ffmpeg.exe", bin_dir / "ffprobe.exe"]
     runtime_dirs = toolchain_dll_dirs()
     copied: dict[str, Path] = {}
+    system: set[str] = set()
+    missing: list[str] = []
     while wanted:
         path = wanted.pop()
         if path.name.lower() in copied:
@@ -341,16 +338,19 @@ def collect(entries: dict[str, dict]) -> None:
         shutil.copy2(path, OUT / path.name)
         for name in imported_dlls(path):
             lowered = name.lower()
-            if (
-                lowered in copied
-                or lowered in SYSTEM_DLLS
-                or lowered.startswith(SYSTEM_DLL_PREFIXES)
-            ):
+            if lowered in copied:
+                continue
+            if is_system_dll(lowered):
+                system.add(lowered)
                 continue
             found = next((d / name for d in (bin_dir, *runtime_dirs) if (d / name).is_file()), None)
             if found is None:
-                raise SystemExit(f"{path.name} needs {name}, which was not built")
-            wanted.append(found)
+                missing.append(f"{path.name} needs {name}")
+            else:
+                wanted.append(found)
+    if missing:
+        raise SystemExit("Not built and not part of Windows:\n  " + "\n  ".join(missing))
+    print("Windows DLLs used:", ", ".join(sorted(system)))
     for path in OUT.iterdir():
         if path.suffix in (".dll", ".exe"):
             run([f"{HOST}-strip", "--strip-unneeded", str(path)], os.environ.copy())
@@ -371,6 +371,12 @@ def imported_dlls(path: Path) -> list[str]:
     return [
         line.split("DLL Name:", 1)[1].strip() for line in output.splitlines() if "DLL Name:" in line
     ]
+
+
+def is_system_dll(name: str) -> bool:
+    if name.startswith(SYSTEM_DLL_PREFIXES):
+        return True
+    return (MINGW_LIB / f"lib{Path(name).stem}.a").is_file()
 
 
 def toolchain_dll_dirs() -> list[Path]:
