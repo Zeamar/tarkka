@@ -234,6 +234,18 @@ def left_tone_clip(media_dir: Path) -> Path:
     return path
 
 
+@pytest.fixture(scope="session")
+def audio_only_clip(media_dir: Path) -> Path:
+    """A tone without any video track."""
+    path = media_dir / "tone.mka"
+    _run_ffmpeg(
+        "-f", "lavfi", "-i", f"sine=frequency=440:duration={CLIP_SECONDS}",
+        "-c:a", "flac",
+        str(path),
+    )  # fmt: skip
+    return path
+
+
 #: Peak levels (dBFS) of the 5.1 channels in ``surround_clip``, in channel order.
 SURROUND_PEAKS = (-12.0, -18.0, -24.0, -30.0, -36.0, -42.0)
 
