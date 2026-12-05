@@ -36,7 +36,7 @@ def native(*keys: str) -> str:
 
 
 class MeasureFeature(Feature):
-    """A plugin with its own menu: one action with two keys, one without a key."""
+    """A plugin with menus of its own: an action with two keys, and a menu without keys."""
 
     id = "measure"
     title = "Measure"
@@ -45,7 +45,7 @@ class MeasureFeature(Feature):
         context.add_action(
             "&Measure distance…", lambda: None, menu="Tools", shortcuts=["Ctrl+Shift+M", "F9"]
         )
-        context.add_action("Measuring &units…", lambda: None, menu="Tools")
+        context.add_action("Measuring &units…", lambda: None, menu="Units")
 
 
 @pytest.fixture
@@ -89,13 +89,15 @@ def listed(shown: ShortcutsWindow) -> dict[str, dict[str, str]]:
 def test_lists_the_menus_and_the_actions_of_features(window: MainWindow) -> None:
     shown = listed(open_shortcuts(window))
     menu_titles = [plain_text(action.text()) for action in window.menuBar().actions()]
-    # Grouped like the menus, in menu bar order; menus without keys (Help) are left out.
+    # Grouped like the menus, in menu bar order; menus without keys (Units) are left out.
     assert list(shown) == [title for title in menu_titles if title in shown] + [OTHER_GROUP]
-    assert "Help" not in shown
+    assert "Units" in menu_titles and "Units" not in shown
     assert list(shown)[:5] == ["File", "Playback", "Audio", "Subtitles", "View"]
 
     # Built-in menus. Close is listed although it is disabled without a file.
     assert shown["File"]["Close"] == native("Ctrl+W")
+    assert shown["File"]["Quit"] == native("Ctrl+Q")  # on every platform
+    assert shown["Help"] == {"Keyboard shortcuts": native("F1")}
     assert shown["Playback"]["Play / Pause"] == native("Space")
     assert shown["Audio"]["Mute"] == native("M")
     # Actions that features add to the built-in menus and to menus of their own,
@@ -132,7 +134,7 @@ def test_every_shortcut_of_an_action_is_shown(window: MainWindow) -> None:
         menu = menu_action.menu()
         assert isinstance(menu, QMenu)
         for action in menu.actions():
-            # A standard key the platform does not define (Quit on some) is empty.
+            # A standard key that the platform does not define is empty.
             keys = [
                 key.toString(QKeySequence.SequenceFormat.NativeText)
                 for key in action.shortcuts()
@@ -164,7 +166,14 @@ def test_a_new_action_is_listed_without_editing_a_list(window: MainWindow) -> No
     assert rows["Audio"]["Boost"] == native("Shift+Up", "Ctrl+Up")
     assert rows[OTHER_GROUP]["Hidden helper"] == native("Ctrl+Alt+H")
     assert rows["Diagnostics"] == {"Frame log": native("Ctrl+L")}
-    assert list(rows)[-3:] == ["Tools", "Diagnostics", OTHER_GROUP]
+    assert list(rows)[-4:] == ["Tools", "Diagnostics", "Help", OTHER_GROUP]
+
+
+def test_f1_opens_the_list(qtbot, window: MainWindow) -> None:
+    assert not window.findChildren(ShortcutsWindow)
+    qtbot.keyClick(window.video_area.video_widget, Qt.Key.Key_F1)
+    (shown,) = window.findChildren(ShortcutsWindow)
+    assert shown.isVisible()
 
 
 def test_one_window_that_does_not_block(qtbot, window: MainWindow) -> None:

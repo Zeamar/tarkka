@@ -8,13 +8,17 @@ All notable changes are documented here. The format follows
 
 ### Added
 
-- Help → Keyboard shortcuts: a window listing every shortcut, grouped like
-  the menus. It is read from the menus themselves, so the shortcuts that
-  features add are included and the list cannot fall out of date. An
-  action with several keys shows them all, and `Esc` (leave fullscreen)
-  is listed under "Other" (P1.13).
+- Help → Keyboard shortcuts (`F1`): a window listing every shortcut,
+  grouped like the menus. It is read from the menus themselves, so the
+  shortcuts that features add are included and the list cannot fall out of
+  date. An action with several keys shows them all, and `Esc` (leave
+  fullscreen) is listed under "Other" (P1.13).
 
 ### Fixed
+
+- File → Quit had no key on Windows, although the user guide gave
+  `Ctrl+Q`: it used Qt's standard Quit key, which Qt does not define on
+  Windows. Quit is now `Ctrl+Q` on every platform.
 
 - A panel shown again with its key or from the View menu opened behind the
   panel it shares a place with (Transcript and Bookmarks), so it seemed not

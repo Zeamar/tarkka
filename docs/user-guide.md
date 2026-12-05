@@ -76,11 +76,11 @@ download instructions.
 
 ## Keyboard shortcuts
 
-Help → Keyboard shortcuts shows the shortcuts in a window, grouped like the
-menus and written the way your platform writes keys. It is read from the
-menus of the program you are running, so it always matches it. It opens
-without taking the keyboard from the player, so you can try a key while
-the list is open.
+Help → Keyboard shortcuts (`F1`) shows the shortcuts in a window, grouped
+like the menus and written the way your platform writes keys. It is read
+from the menus of the program you are running, so it always matches it. It
+opens without taking the keyboard from the player, so you can try a key
+while the list is open.
 
 | Key | Action |
 |-----|--------|
@@ -114,6 +114,7 @@ the list is open.
 | `Ctrl+O` | Open file |
 | `Ctrl+W` | Close the file (the window stays open) |
 | `Ctrl+Q` | Quit |
+| `F1` | Keyboard shortcuts (this list, in a window) |
 
 The panel keys (`T`, `P`, `Ctrl+B`, and the View menu) show a panel in front
 of the other panels that share its place as tabs. A panel that is open but

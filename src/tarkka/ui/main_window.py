@@ -438,7 +438,8 @@ class MainWindow(QMainWindow):
         self._close_action = self._add_action(file_menu, "&Close", ["Ctrl+W"], self.close_media)
         self._close_action.setEnabled(False)
         file_menu.addSeparator()
-        self._add_action(file_menu, "&Quit", [QKeySequence.StandardKey.Quit], self.close)
+        # Ctrl+Q written out: Qt defines no standard Quit key on Windows.
+        self._add_action(file_menu, "&Quit", ["Ctrl+Q"], self.close)
 
         playback = menu_bar.addMenu("&Playback")
         self._menus["playback"] = playback
@@ -524,7 +525,7 @@ class MainWindow(QMainWindow):
 
         help_menu = menu_bar.addMenu("&Help")
         self._menus["help"] = help_menu
-        self._add_action(help_menu, "&Keyboard shortcuts", [], self.show_shortcuts)
+        self._add_action(help_menu, "&Keyboard shortcuts", ["F1"], self.show_shortcuts)
         help_menu.addSeparator()
         self._add_action(help_menu, "&About Tarkka", [], self._show_about)
 
