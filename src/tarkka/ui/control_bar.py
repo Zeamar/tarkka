@@ -18,6 +18,9 @@ from tarkka.ui.seek_slider import SeekSlider
 #: After playback resumes, the position keeps its milliseconds this long, so
 #: a frame step (which plays for an instant) does not make the time flicker.
 PLAIN_TIME_DELAY_MS = 300
+#: While dragging the seek bar, seeks go to keyframes for speed; once the
+#: cursor rests this long, an exact seek follows.
+SCRUB_SETTLE_MS = 200
 
 
 class ControlBar(QWidget):
@@ -61,8 +64,17 @@ class ControlBar(QWidget):
         self._update_position_width()
 
         self._seek_slider = SeekSlider()
+        self._seek_slider.sliderPressed.connect(self._on_slider_pressed)
         self._seek_slider.sliderMoved.connect(self._on_slider_moved)
         self._seek_slider.sliderReleased.connect(self._on_slider_released)
+        # Where the last exact seek went while the slider is down (ms), and
+        # whether the next move is the jump of the click itself.
+        self._exact_target: int | None = None
+        self._press_move = False
+        self._scrub_settle_timer = QTimer(self)
+        self._scrub_settle_timer.setSingleShot(True)
+        self._scrub_settle_timer.setInterval(SCRUB_SETTLE_MS)
+        self._scrub_settle_timer.timeout.connect(self._seek_exactly_to_slider)
 
         self._speed_button = self._tool_button(None)
         self._speed_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -261,13 +273,36 @@ class ControlBar(QWidget):
         metrics = QFontMetrics(self._position_label.font())
         self._position_label.setMinimumWidth(metrics.horizontalAdvance(sample) + 4)
 
+    # A click seeks exactly at once, and releasing the button seeks again only
+    # if the handle has moved since the last exact seek. Seeking again on every
+    # release sent playback back to the clicked point after it had already
+    # played on while the button was held: audio repeated its first moment.
+
+    def _on_slider_pressed(self) -> None:
+        self._exact_target = self._seek_slider.sliderPosition()  # playback is there already
+        self._press_move = True
+
     def _on_slider_moved(self, value_ms: int) -> None:
-        seconds = value_ms / 1000
-        self._position_label.setText(self._format(seconds))
-        self.seek_requested.emit(seconds, False)
+        self._position_label.setText(self._format(value_ms / 1000))
+        if self._press_move:
+            self._press_move = False
+            self._seek_exactly_to_slider()
+        else:
+            self.seek_requested.emit(value_ms / 1000, False)
+            self._scrub_settle_timer.start()
 
     def _on_slider_released(self) -> None:
-        self.seek_requested.emit(self._seek_slider.value() / 1000, True)
+        self._seek_exactly_to_slider()
+        self._exact_target = None
+        self._press_move = False
+
+    def _seek_exactly_to_slider(self) -> None:
+        self._scrub_settle_timer.stop()
+        # The handle's position: sliderMoved comes before value() follows it.
+        value = self._seek_slider.sliderPosition()
+        if value != self._exact_target:
+            self._exact_target = value
+            self.seek_requested.emit(value / 1000, True)
 
     def _on_mute_toggled(self, muted: bool) -> None:
         self._update_mute_icon(muted)
