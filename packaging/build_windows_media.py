@@ -144,9 +144,11 @@ def main() -> int:
         "mpv", env,
         "-Dlibmpv=true", "-Dcplayer=false", "-Dtests=false", "-Dbuild-date=false",
         "-Dauto_features=disabled",
+        # No d3d-hwaccel: its vf_d3d11vpp needs the D3D11 renderer's helpers,
+        # which need shaderc and SPIRV-Cross. Software decoding is the default
+        # anyway (ADR 0005).
         *(f"-D{name}=enabled" for name in (
-            "gl", "plain-gl", "gl-win32", "gl-dxinterop", "d3d-hwaccel", "wasapi", "iconv",
-            "lcms2", "zlib", "win32-threads",
+            "gl", "plain-gl", "gl-win32", "wasapi", "iconv", "lcms2", "zlib", "win32-threads",
         )),
     )  # fmt: skip
     collect(entries)
