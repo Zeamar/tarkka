@@ -68,6 +68,7 @@ ar = '{HOST}-ar'
 nm = '{HOST}-nm'
 strip = '{HOST}-strip'
 windres = '{HOST}-windres'
+dlltool = '{HOST}-dlltool'
 pkg-config = 'pkg-config'
 nasm = 'nasm'
 
