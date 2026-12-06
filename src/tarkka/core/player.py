@@ -13,12 +13,14 @@ including plain Python callables, never run on an engine thread.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, Signal
 
+from tarkka.core.equalizer import FLAT
 from tarkka.core.media_info import MediaInfo
 from tarkka.core.picture import Adjustment, ScalingMode, ScreenshotKind
 from tarkka.core.view import FIT, VideoView
@@ -100,6 +102,9 @@ class Player(QObject):
     #: Argument: :class:`~tarkka.core.media_info.AudioLevels`. Nothing is
     #: reported while no audio is being played (paused, no audio track).
     audio_levels_changed = Signal(object)
+    #: The equalizer's gains changed. Argument: tuple of gains in dB, one per
+    #: band of :data:`~tarkka.core.equalizer.EQUALIZER_BANDS`.
+    equalizer_changed = Signal(object)
 
     # -- media -----------------------------------------------------------
 
@@ -113,8 +118,8 @@ class Player(QObject):
         Playback stops, and what belonged to the file is cleared and reported
         before :attr:`media_closed`: the duration (0.0), the subtitle tracks
         and the shown track, the video size, the media information and the
-        A–B loop. Volume, mute, speed, image adjustments and audio metering
-        stay. The next :meth:`load` starts playing, as after start-up.
+        A–B loop. Volume, mute, speed, image adjustments, the equalizer and
+        audio metering stay. The next :meth:`load` starts playing, as after start-up.
         """
         raise NotImplementedError
 
@@ -317,8 +322,23 @@ class Player(QObject):
     def set_audio_metering(self, enabled: bool) -> None:
         """Measure the audio's level and report it with :attr:`audio_levels_changed`.
 
-        The levels are those of the decoded audio, before volume and mute,
-        timed to match what is being heard. Metering stays on across files.
+        The levels are those of the decoded audio after the equalizer, before
+        volume and mute, timed to match what is being heard. Metering stays on
+        across files.
+        """
+        raise NotImplementedError
+
+    @property
+    def equalizer_gains(self) -> tuple[float, ...]:
+        """The equalizer's gains in dB, one per band (:data:`~tarkka.core.equalizer.FLAT`: off)."""
+        return FLAT
+
+    def set_equalizer_gains(self, gains: Sequence[float]) -> None:
+        """Set the equalizer's gains (dB, one per band); applies live.
+
+        The gains are clamped and rounded with
+        :func:`~tarkka.core.equalizer.clamp_gains` and reported with
+        :attr:`equalizer_changed` when they change. They stay across files.
         """
         raise NotImplementedError
 

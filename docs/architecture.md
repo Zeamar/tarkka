@@ -20,10 +20,11 @@ phases plug in.
                │                │  loop (A–B)   screenshot     │
                │                │  bookmarks (panel, notes)    │
                │                │  media_info   audio_meter    │
+               │                │  audio (equalizer panel)     │
                │                └─────────────┬────────────────┘
 ┌──────────────▼──────────── core ────────────▼────────────────┐
 │  Player (abstract)   media_info   timefmt   media   view      │
-│  picture   speed                                              │
+│  picture   speed   equalizer                                  │
 │  subtitles: model, srt, ffmpeg, cache, SubtitleStore, search  │
 │  bookmarks: files next to the video, BookmarkStore            │
 └──────────────▲───────────────────────────────────────────────┘
@@ -42,7 +43,7 @@ Source layout (`src/tarkka/`):
 |---------|----------------|------------|
 | `core/` | UI-independent logic: the `Player` interface, media information and audio level types (`media_info`), time formatting, media file classification, zoom and pan arithmetic (`view`), scaling, adjustment and screenshot types (`picture`), speed steps (`speed`), subtitles (model, FFmpeg extraction, cache, store, search), bookmarks (files, store), running from a release build (`bundle`). | Python stdlib, `PySide6.QtCore` only |
 | `backends/` | Implementations of `Player`. Currently only mpv. A backend also provides the widget that shows its video. `backends/screenshot.py` writes screenshots for any backend. | `core`, any Qt module, its engine library |
-| `features/` | Feature modules and their interface (`features/api.py`). Built-in: `transcript`, `picture`, `loop`, `screenshot`, `bookmarks`, `media_info`, `audio_meter`. | `core`, Qt widgets, `features.api`; not `ui` or `backends` |
+| `features/` | Feature modules and their interface (`features/api.py`). Built-in: `transcript`, `picture`, `loop`, `screenshot`, `bookmarks`, `media_info`, `audio_meter`, `audio`. | `core`, Qt widgets, `features.api`; not `ui` or `backends` |
 | `ui/` | Windows and controls; hosts the features (`ui/feature_host.py`). Talks to the engine only through `Player`. | `core`, `features`, Qt widgets, `backends` only through `backends.create_player()` |
 | `app.py` | Command line parsing, application setup. `system_info.py`: `--system-info`, and the same report for Help → System information, which `app.py` hands to the main window (`ui` does not import the backend). | everything |
 
@@ -239,12 +240,21 @@ failing one, and mpv's log message about the audio device marks an output
 failure.
 
 `set_audio_metering(True)` puts FFmpeg's `astats` filter, labelled
-`@tarkka-level`, at the front of mpv's user audio filter chain, before
-volume and mute. While audio plays, the backend reads its per-channel peak
+`@tarkka-level`, at the end of mpv's user audio filter chain, after the
+equalizer and before volume and mute. While audio plays, the backend reads its per-channel peak
 and RMS every 10 ms (the property holds only the latest audio frame's
 result, and frames pass every 20–25 ms) and emits
 `audio_levels_changed(AudioLevels)` for each reading, delayed by mpv's
 `audio-buffer` (0.2 s), because the filter sees audio before it is heard ([ADR 0018](decisions/0017-media-information-and-audio-meter.md)).
+
+The equalizer (`Player.set_equalizer_gains()`, bands in
+`core/equalizer.py`) is one FFmpeg biquad per band in the same chain,
+labelled `@tarkka-eq-<n>` (`backends/mpv/equalizer.py`). The backend sets
+the whole chain with one `af set` when the bands come or go (a flat
+equalizer is not in the chain) or the meter is switched, changes gains live
+with `af-command` naming the band's filter, and sends every gain again after
+mpv's `audio-reconfig`, because a new file rebuilds the filters from the
+`af` text ([ADR 0025](decisions/0025-audio-equalizer.md)).
 
 ## User interface
 
@@ -391,6 +401,10 @@ Two more show what is in the file
   audio", "can't decode", "no output"). It announces the problem on the
   video once per file, explains itself when clicked, and switches metering
   off when hidden (View → Audio level meter).
+- **audio** (`features/audio/`) has the Audio panel (`A`, a tab with
+  Transcript and Bookmarks): one vertical slider per equalizer band, the
+  gains in dB and Reset, also in the Audio menu. It follows
+  `equalizer_changed`.
 
 The picture feature shows the resolution when 1:1 is chosen
 (`ZoomController.actual_size_shown`).

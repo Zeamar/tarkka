@@ -72,7 +72,28 @@ download instructions.
   has no audio track or its audio cannot be decoded.
 - **Audio level meter** on the control bar, per channel. It measures the
   file's own signal, regardless of Tarkka's volume and mute, so you can
-  tell a silent file from a muted or misrouted system.
+  tell a silent file from a muted or misrouted system. With the equalizer
+  in use, it shows the level after the equalizer.
+
+## Audio
+
+The **Audio panel** (`A`) has an equalizer with seven bands for making
+speech and other sounds easier to hear. The outer sliders are the bass
+(below about 100 Hz) and treble (above about 8 kHz) controls; the five
+between them raise or lower the ranges around 250 Hz, 500 Hz, 1 kHz,
+2 kHz and 4 kHz. Each goes from -12 to +12 dB and works live during
+playback. Reset, or Audio → Reset equalizer, sets every band back to 0, and
+the sound is then exactly as in the file.
+
+The panel starts as a tab beside Transcript and Bookmarks; `A` brings it to
+the front, and pressing it again closes it and shows the transcript. The
+equalizer stays as set when another file is opened, but starts flat each
+time Tarkka starts.
+
+Some tips for speech: lower the bass to cut rumble and boom, raise 2k and 4k
+for clearer consonants, and lower the treble against hiss. Raising a band
+makes loud passages louder too; if they start to distort, turn the volume
+down.
 
 ## Keyboard shortcuts
 
@@ -104,6 +125,7 @@ while the list is open.
 | `0` | Fit the whole frame (reset zoom) |
 | `1` | Actual size, 1:1 (shows the resolution) |
 | `P` | Show / hide the Picture panel |
+| `A` | Show / hide the Audio panel (equalizer) |
 | `Ctrl+S` | Screenshot of the view (as shown) |
 | `Ctrl+Shift+S` | Screenshot of the whole frame (full size) |
 | `B` | Bookmark the current frame |
@@ -116,7 +138,7 @@ while the list is open.
 | `Ctrl+Q` | Quit |
 | `F1` | Keyboard shortcuts (this list, in a window) |
 
-The panel keys (`T`, `P`, `Ctrl+B`, and the View menu) show a panel in front
+The panel keys (`T`, `P`, `Ctrl+B`, `A`, and the View menu) show a panel in front
 of the other panels that share its place as tabs. A panel that is open but
 behind another tab comes to the front first; the next press hides it.
 

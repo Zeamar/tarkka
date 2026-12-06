@@ -246,6 +246,21 @@ def audio_only_clip(media_dir: Path) -> Path:
     return path
 
 
+@pytest.fixture(scope="session")
+def kilohertz_tone_clip(media_dir: Path) -> Path:
+    """Ten seconds of a 1 kHz sine at -20 dBFS, stereo 16-bit audio without video.
+
+    1 kHz is the centre of one equalizer band (ADR 0025).
+    """
+    path = media_dir / "tone-1k.flac"
+    _run_ffmpeg(
+        "-f", "lavfi", "-i", "aevalsrc='0.1*sin(2*PI*1000*t)|0.1*sin(2*PI*1000*t)':s=48000:d=10",
+        "-c:a", "flac", "-sample_fmt", "s16",
+        str(path),
+    )  # fmt: skip
+    return path
+
+
 #: Peak levels (dBFS) of the 5.1 channels in ``surround_clip``, in channel order.
 SURROUND_PEAKS = (-12.0, -18.0, -24.0, -30.0, -36.0, -42.0)
 

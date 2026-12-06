@@ -793,6 +793,86 @@ def test_metering_can_be_switched_off(qtbot, player: MpvPlayer, left_tone_clip: 
     assert collect_levels(qtbot, player, 0.4) == []
 
 
+# -- equalizer (ADR 0025) -------------------------------------------------------
+
+
+def filter_rms(player: MpvPlayer) -> float | None:
+    """The left channel's RMS in the level filter's latest result (no delay, no dedup)."""
+    from tarkka.backends.mpv.player import LEVEL_PROPERTY
+
+    metadata = player._get_property(LEVEL_PROPERTY, None) or {}
+    value = metadata.get("lavfi.astats.1.RMS_level")
+    return float(value) if value is not None else None
+
+
+def wait_for_rms(qtbot, player: MpvPlayer, expected: float) -> None:
+    def near() -> bool:
+        value = filter_rms(player)
+        return value is not None and abs(value - expected) < 0.3
+
+    qtbot.waitUntil(near, timeout=TIMEOUT_MS)
+
+
+def test_the_equalizer_changes_the_level_live_and_keeps_it_across_files(
+    qtbot, player: MpvPlayer, kilohertz_tone_clip: Path
+) -> None:
+    from tarkka.backends.mpv import equalizer
+    from tarkka.backends.mpv.player import LEVEL_FILTER_LABEL
+    from tarkka.core.equalizer import EQUALIZER_BANDS, FLAT
+
+    def labels() -> list:
+        return [entry.get("label") for entry in player._get_property("af", [])]
+
+    band_labels = [equalizer.label(index) for index in range(len(EQUALIZER_BANDS))]
+    one_k = [band.label for band in EQUALIZER_BANDS].index("1k")
+    flat = -23.0  # a sine at -20 dBFS peak
+    changes: list = []
+    player.equalizer_changed.connect(changes.append)
+
+    player.set_audio_metering(True)
+    load(qtbot, player, kilohertz_tone_clip)
+    player.play()
+    wait_for_rms(qtbot, player, flat)
+    assert labels() == [LEVEL_FILTER_LABEL]  # a flat equalizer is not in the chain
+
+    gains = list(FLAT)
+    gains[one_k] = 6.0
+    player.set_equalizer_gains(gains)
+    assert player.equalizer_gains == tuple(gains)
+    assert changes == [tuple(gains)]
+    # In front of the level meter, which measures after them.
+    assert labels() == [*band_labels, LEVEL_FILTER_LABEL]
+    wait_for_rms(qtbot, player, flat + 6)
+
+    gains[one_k] = -6.0  # while playing: af-command
+    player.set_equalizer_gains(gains)
+    wait_for_rms(qtbot, player, flat - 6)
+
+    # A new file rebuilds the filters from the af text (+6 dB); the gains
+    # are sent again as soon as its audio starts.
+    load(qtbot, player, kilohertz_tone_clip)
+    player.play()
+    qtbot.waitUntil(lambda: player.position > 0.5, timeout=TIMEOUT_MS)
+    assert filter_rms(player) == pytest.approx(flat - 6, abs=0.3)
+    assert player.equalizer_gains == tuple(gains)
+
+    player.set_audio_metering(False)
+    assert labels() == band_labels
+    player.set_audio_metering(True)
+    wait_for_rms(qtbot, player, flat - 6)
+
+    player.set_equalizer_gains(FLAT)
+    assert labels() == [LEVEL_FILTER_LABEL]
+    wait_for_rms(qtbot, player, flat)
+
+
+def test_equalizer_gains_are_clamped_and_rounded(player: MpvPlayer) -> None:
+    player.set_equalizer_gains((-40, -0.4, 2.6, 0, 0, 0, 99))
+    assert player.equalizer_gains == (-12.0, 0.0, 3.0, 0.0, 0.0, 0.0, 12.0)
+    with pytest.raises(ValueError):
+        player.set_equalizer_gains((1.0, 2.0))
+
+
 # -- closing the media ----------------------------------------------------------
 
 

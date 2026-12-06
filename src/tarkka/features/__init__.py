@@ -15,6 +15,7 @@ from tarkka.features.api import (
 
 def builtin_features() -> list[Feature]:
     """New instances of all built-in features, in activation order."""
+    from tarkka.features.audio import AudioFeature
     from tarkka.features.audio_meter import AudioMeterFeature
     from tarkka.features.bookmarks import BookmarksFeature
     from tarkka.features.loop import LoopFeature
@@ -31,6 +32,7 @@ def builtin_features() -> list[Feature]:
         BookmarksFeature(),
         MediaInfoFeature(),
         AudioMeterFeature(),
+        AudioFeature(),
     ]
 
 

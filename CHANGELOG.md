@@ -6,6 +6,21 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- An audio equalizer with seven bands in a new Audio panel (`A`): the outer
+  sliders are bass and treble, the five between them the ranges around
+  250 Hz to 4 kHz, each from -12 to +12 dB, live during playback. Reset
+  (also Audio → Reset equalizer) returns to the unaltered sound (P5.13,
+  ADR 0025).
+
+### Changed
+
+- The audio level meter measures after the equalizer, so it shows what the
+  equalizer does.
+- Closing a panel that is a tab (Bookmarks, Audio) with its key now shows
+  the Transcript panel again, not whichever tab is next to it.
+
 ## [0.4.3] - 2026-12-06
 
 Two Help windows (keyboard shortcuts and system information), panels that

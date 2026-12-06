@@ -22,6 +22,7 @@ on:
       - "packaging/**"
       - "src/tarkka/core/bundle.py"
       - "src/tarkka/backends/mpv/library.py"
+      - "src/tarkka/backends/mpv/equalizer.py"
       - "src/tarkka/system_info.py"
       - "src/tarkka/diagnostics.py"
       - "src/tarkka/app.py"
@@ -169,13 +170,14 @@ jobs:
           python -m pytest -q -m "not integration"
 
       # The code paths that differ on Windows: FFmpeg pipes and processes,
-      # finding bundled files, loading libmpv. Rendering needs a real GPU.
+      # finding bundled files, loading libmpv, and the equalizer's audio
+      # filters (newer mpv and FFmpeg than on Linux). Rendering needs a real GPU.
       - name: FFmpeg and bundling tests
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
           $env:PATH = "$PWD\build\native;$env:PATH"
-          python -m pytest -q -m integration tests/test_subtitle_extraction.py tests/test_bundle.py tests/test_system_info.py
+          python -m pytest -q -m integration tests/test_subtitle_extraction.py tests/test_bundle.py tests/test_system_info.py "tests/test_mpv_player.py::test_the_equalizer_changes_the_level_live_and_keeps_it_across_files"
 
       - name: Build and check the zip
         run: python packaging/build.py ${{ env.EXPECT_TAG }}
