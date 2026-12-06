@@ -9,6 +9,7 @@ from pathlib import Path
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QWidget
 
+from tarkka.core.audio_cleanup import CLEANUP_OFF, AudioCleanup
 from tarkka.core.equalizer import FLAT, clamp_gains
 from tarkka.core.media_info import AudioLevels, AudioTrackInfo, MediaInfo, VideoTrackInfo
 from tarkka.core.picture import (
@@ -89,6 +90,7 @@ class FakePlayer(Player):
         self._media_info: MediaInfo | None = None
         self._metering = False
         self._equalizer = FLAT
+        self._cleanup = CLEANUP_OFF
         self.shut_down = False
 
     # -- test helpers ------------------------------------------------------------
@@ -346,6 +348,15 @@ class FakePlayer(Player):
         if gains != self._equalizer:
             self._equalizer = gains
             self.equalizer_changed.emit(gains)
+
+    @property
+    def audio_cleanup(self) -> AudioCleanup:
+        return self._cleanup
+
+    def set_audio_cleanup(self, cleanup: AudioCleanup) -> None:
+        if cleanup != self._cleanup:
+            self._cleanup = cleanup
+            self.audio_cleanup_changed.emit(cleanup)
 
     def create_video_widget(self, parent: QWidget | None = None) -> QWidget:
         widget = QWidget(parent)

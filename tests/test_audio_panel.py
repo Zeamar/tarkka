@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The Audio panel and its equalizer sliders (with a fake player; ADR 0025)."""
+"""The Audio panel: clean-up filters and equalizer (with a fake player; ADR 0025, 0027)."""
 
 from __future__ import annotations
 
@@ -10,7 +10,8 @@ import pytest
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import QApplication, QDockWidget
 
-from tarkka.core.equalizer import EQUALIZER_BANDS, FLAT
+from tarkka.core.audio_cleanup import CLEANUP_OFF, AudioCleanup, NoiseReduction
+from tarkka.core.equalizer import EQUALIZER_BANDS, EQUALIZER_PRESETS, FLAT
 from tarkka.core.subtitles.store import SubtitleStore
 from tarkka.features import builtin_features
 from tarkka.features.audio import AudioFeature
@@ -87,6 +88,58 @@ def test_bass_and_treble_are_the_outer_sliders(window: MainWindow) -> None:
     # Panel controls never take the keyboard from the player.
     assert first.focusPolicy() == Qt.FocusPolicy.NoFocus
     assert panel.reset_button.focusPolicy() == Qt.FocusPolicy.NoFocus
+
+
+def test_presets_set_the_gains_and_show_which_one_is_in_use(window: MainWindow) -> None:
+    panel = audio_feature(window).panel
+    player = window.player
+    box = panel.preset_box
+    assert [box.itemText(i) for i in range(box.count())] == [p.name for p in EQUALIZER_PRESETS]
+    assert box.currentText() == "Flat"
+    assert box.focusPolicy() == Qt.FocusPolicy.NoFocus
+
+    speech = [p.name for p in EQUALIZER_PRESETS].index("Clearer speech")
+    preset = EQUALIZER_PRESETS[speech]
+    box.activated.emit(speech)  # chosen from the list
+    assert player.equalizer_gains == preset.gains
+    assert panel.slider(0).value() == round(preset.gains[0])
+    assert box.currentText() == "Clearer speech"
+    assert box.itemData(speech, Qt.ItemDataRole.ToolTipRole) == preset.description
+
+    # A moved slider: no preset's gains, so the box shows "Custom".
+    panel.slider(ONE_K).setValue(3)
+    assert box.currentIndex() == -1 and box.placeholderText() == "Custom"
+    # Gains that happen to be a preset's show it.
+    player.set_equalizer_gains(preset.gains)
+    assert box.currentText() == "Clearer speech"
+    panel.reset_button.click()
+    assert box.currentText() == "Flat"
+
+
+def test_clean_up_controls_set_the_filters_and_follow_the_player(window: MainWindow) -> None:
+    panel = audio_feature(window).panel
+    player = window.player
+    rumble, hum, noise = panel.rumble_box, panel.hum_box, panel.noise_box
+    assert not rumble.isChecked() and rumble.text() == "Cut below 80 Hz"
+    assert [hum.itemText(i) for i in range(hum.count())] == ["Off", "50 Hz", "60 Hz"]
+    assert [noise.itemText(i) for i in range(noise.count())] == ["Off", "Light", "Strong"]
+    assert hum.currentText() == "Off" and noise.currentText() == "Off"
+    for control in (rumble, hum, noise):
+        assert control.focusPolicy() == Qt.FocusPolicy.NoFocus
+
+    rumble.click()
+    assert player.audio_cleanup == AudioCleanup(rumble=True)
+    hum.activated.emit(2)
+    noise.activated.emit(1)
+    assert player.audio_cleanup == AudioCleanup(rumble=True, hum=60, noise=NoiseReduction.LIGHT)
+    # The equalizer is left as it was.
+    assert player.equalizer_gains == FLAT
+
+    player.set_audio_cleanup(AudioCleanup(hum=50, noise=NoiseReduction.STRONG))
+    assert not rumble.isChecked()
+    assert hum.currentText() == "50 Hz" and noise.currentText() == "Strong"
+    player.set_audio_cleanup(CLEANUP_OFF)
+    assert hum.currentText() == "Off" and noise.currentText() == "Off"
 
 
 def test_reset_equalizer_in_the_audio_menu(window: MainWindow) -> None:

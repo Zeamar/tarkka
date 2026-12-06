@@ -73,27 +73,52 @@ download instructions.
 - **Audio level meter** on the control bar, per channel. It measures the
   file's own signal, regardless of Tarkka's volume and mute, so you can
   tell a silent file from a muted or misrouted system. With the equalizer
-  in use, it shows the level after the equalizer.
+  or the clean-up filters in use, it shows the level after them.
 
 ## Audio
 
-The **Audio panel** (`A`) has an equalizer with seven bands for making
-speech and other sounds easier to hear. The outer sliders are the bass
+The **Audio panel** (`A`) makes speech and other sounds easier to hear.
+Its **clean-up** filters remove what is in the way, and its **equalizer**
+balances what is left.
+
+Clean-up, each on its own:
+
+- **Rumble: Cut below 80 Hz** removes low rumble such as traffic, wind and
+  handling noise. Voices are hardly affected; the lowest notes of music
+  are.
+- **Mains hum: 50 Hz / 60 Hz** removes the hum of mains electricity and its
+  overtones (up to four times the frequency). Mains electricity is 50 Hz in
+  most of the world and 60 Hz in the Americas and parts of Asia; if one
+  does not help, try the other.
+- **Noise reduction: Light / Strong** lowers steady background noise such
+  as hiss, by about 6 or 15 dB. It finds the noise by itself. Where a voice
+  is quieter than the noise, it cannot tell them apart and lowers both, and
+  strong reduction can make the sound dull, so start with Light. It learns
+  the noise from pauses, so after a jump, or each time an A–B loop starts
+  over, the noise can be heard until the next pause.
+
+The equalizer has seven bands. The outer sliders are the bass
 (below about 100 Hz) and treble (above about 8 kHz) controls; the five
 between them raise or lower the ranges around 250 Hz, 500 Hz, 1 kHz,
 2 kHz and 4 kHz. Each goes from -12 to +12 dB and works live during
 playback. Reset, or Audio → Reset equalizer, sets every band back to 0, and
-the sound is then exactly as in the file.
+with the clean-up filters off the sound is then exactly as in the file.
+
+**Presets** set all bands at once: *Clearer speech* (less bass, more
+2–4 kHz, where the consonants are), *Less boom* (the booming low range of
+small rooms and close microphones), *Less hiss* (softer high frequencies)
+and *Flat*. Moving a slider afterwards shows the preset as *Custom*.
+Presets never change the clean-up filters.
 
 The panel starts as a tab beside Transcript and Bookmarks; `A` brings it to
 the front, and pressing it again closes it and shows the transcript. The
-equalizer stays as set when another file is opened, but starts flat each
-time Tarkka starts.
+equalizer and the clean-up filters stay as set when another file is opened,
+but start flat and off each time Tarkka starts.
 
-Some tips for speech: lower the bass to cut rumble and boom, raise 2k and 4k
-for clearer consonants, and lower the treble against hiss. Raising a band
-makes loud passages louder too; if they start to distort, turn the volume
-down.
+Some tips for speech: start with *Clearer speech*; turn on the rumble
+filter for outdoor and handheld recordings, and the hum filter when a steady
+low tone runs under everything. Raising a band makes loud passages louder
+too; if they start to distort, turn the volume down.
 
 ## Keyboard shortcuts
 
@@ -125,7 +150,7 @@ while the list is open.
 | `0` | Fit the whole frame (reset zoom) |
 | `1` | Actual size, 1:1 (shows the resolution) |
 | `P` | Show / hide the Picture panel |
-| `A` | Show / hide the Audio panel (equalizer) |
+| `A` | Show / hide the Audio panel (clean-up, equalizer) |
 | `Ctrl+S` | Screenshot of the view (as shown) |
 | `Ctrl+Shift+S` | Screenshot of the whole frame (full size) |
 | `B` | Bookmark the current frame |

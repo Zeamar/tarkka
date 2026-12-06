@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, Signal
 
+from tarkka.core.audio_cleanup import CLEANUP_OFF, AudioCleanup
 from tarkka.core.equalizer import FLAT
 from tarkka.core.media_info import MediaInfo
 from tarkka.core.picture import Adjustment, ScalingMode, ScreenshotKind
@@ -105,6 +106,9 @@ class Player(QObject):
     #: The equalizer's gains changed. Argument: tuple of gains in dB, one per
     #: band of :data:`~tarkka.core.equalizer.EQUALIZER_BANDS`.
     equalizer_changed = Signal(object)
+    #: The clean-up filters changed. Argument:
+    #: :class:`~tarkka.core.audio_cleanup.AudioCleanup`.
+    audio_cleanup_changed = Signal(object)
 
     # -- media -----------------------------------------------------------
 
@@ -118,8 +122,9 @@ class Player(QObject):
         Playback stops, and what belonged to the file is cleared and reported
         before :attr:`media_closed`: the duration (0.0), the subtitle tracks
         and the shown track, the video size, the media information and the
-        A–B loop. Volume, mute, speed, image adjustments, the equalizer and
-        audio metering stay. The next :meth:`load` starts playing, as after start-up.
+        A–B loop. Volume, mute, speed, image adjustments, the equalizer, the
+        audio clean-up and audio metering stay. The next :meth:`load` starts
+        playing, as after start-up.
         """
         raise NotImplementedError
 
@@ -322,9 +327,9 @@ class Player(QObject):
     def set_audio_metering(self, enabled: bool) -> None:
         """Measure the audio's level and report it with :attr:`audio_levels_changed`.
 
-        The levels are those of the decoded audio after the equalizer, before
-        volume and mute, timed to match what is being heard. Metering stays on
-        across files.
+        The levels are those of the decoded audio after the clean-up filters
+        and the equalizer, before volume and mute, timed to match what is
+        being heard. Metering stays on across files.
         """
         raise NotImplementedError
 
@@ -339,6 +344,19 @@ class Player(QObject):
         The gains are clamped and rounded with
         :func:`~tarkka.core.equalizer.clamp_gains` and reported with
         :attr:`equalizer_changed` when they change. They stay across files.
+        """
+        raise NotImplementedError
+
+    @property
+    def audio_cleanup(self) -> AudioCleanup:
+        """The clean-up filters that are on (:data:`~tarkka.core.audio_cleanup.CLEANUP_OFF`)."""
+        return CLEANUP_OFF
+
+    def set_audio_cleanup(self, cleanup: AudioCleanup) -> None:
+        """Turn the clean-up filters on or off; applies live.
+
+        They work on the audio before the equalizer. Changes are reported
+        with :attr:`audio_cleanup_changed`; the filters stay across files.
         """
         raise NotImplementedError
 

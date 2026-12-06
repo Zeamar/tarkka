@@ -71,7 +71,9 @@ after the filters:
   only, and a flat equalizer sets the chain again without them. After
   every `audio-reconfig` (a new file, another audio track) the backend
   sends all gains again. These calls wait for a renderer option change that
-  is under way, like other synchronous calls (ADR 0021).
+  is under way, like other synchronous calls (ADR 0021). (Superseded by
+  ADR 0027: mpv also recreates the filters from the `af` text after every
+  seek, so every change now sets the chain with the gains in the text.)
 - **Level meter after the equalizer**: the meter's filter is now the last
   entry of the chain, which the backend sets as a whole (`af set`) when the
   meter is turned on or off, instead of inserted at the front (`af pre`,
@@ -84,7 +86,8 @@ after the filters:
 - **Presets for listening** (clearer speech, less rumble or hum, noise
   reduction) come next, in the same panel. They set the bands and switch
   filters that are not equalizer bands: a high-pass filter, a 50/60 Hz notch
-  and FFmpeg's `afftdn`.
+  and FFmpeg's `afftdn`. (ADR 0027 made the filters clean-up controls of
+  their own beside the presets, and uses `afwtdn` instead of `afftdn`.)
 
 ## Consequences
 
