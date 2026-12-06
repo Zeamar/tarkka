@@ -9,10 +9,7 @@ from tarkka.core.equalizer import EQUALIZER_BANDS, BandShape
 
 LABEL_PREFIX = "tarkka-eq-"
 
-#: The FFmpeg filter of each band shape. Its name is also the target of the
-#: band's ``af-command``: with the default target ``all`` FFmpeg returns the
-#: answer of the graph's last filter, and mpv reports a failure although the
-#: gain has changed.
+#: The FFmpeg filter of each band shape.
 FILTER_NAMES = {
     BandShape.LOW_SHELF: "lowshelf",
     BandShape.PEAK: "equalizer",
@@ -45,11 +42,11 @@ def filter_spec(index: int, gain: float) -> str:
 
 
 def filter_chain(gains: Sequence[float]) -> str:
-    """All bands at these gains, as entries of mpv's ``af`` list."""
+    """All bands at these gains, as entries of mpv's ``af`` list.
+
+    The gains go into the text, not through ``af-command``: mpv recreates
+    the filters from the text after every seek and for every new file, and
+    recreating a changed band clicks no more than ``af-command`` does
+    (ADR 0027).
+    """
     return ",".join(filter_spec(index, gain) for index, gain in enumerate(gains))
-
-
-def gain_command(index: int, gain: float) -> tuple[str, ...]:
-    """The mpv command that sets band ``index`` to ``gain`` dB while audio plays."""
-    shape = EQUALIZER_BANDS[index].shape
-    return ("af-command", label(index), "g", _gain_text(gain), FILTER_NAMES[shape])

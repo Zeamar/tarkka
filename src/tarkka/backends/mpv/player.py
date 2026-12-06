@@ -20,12 +20,14 @@ import re
 import time
 from collections import deque
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import mpv
 from PySide6.QtCore import Qt, QTimer, Signal, Slot
 
+from tarkka.backends.mpv import cleanup as cleanup_filters
 from tarkka.backends.mpv import equalizer
 from tarkka.backends.mpv.async_setter import AsyncPropertySetter
 from tarkka.backends.mpv.layout import FIT_LAYOUT, RenderLayout, render_layout
@@ -36,6 +38,7 @@ from tarkka.backends.mpv.media_info import (
     media_info_from_properties,
 )
 from tarkka.backends.screenshot import ScreenshotWriter
+from tarkka.core.audio_cleanup import CLEANUP_OFF, AudioCleanup, NoiseReduction
 from tarkka.core.equalizer import FLAT, clamp_gains, is_flat
 from tarkka.core.media_info import AudioLevels, MediaInfo
 from tarkka.core.picture import (
@@ -190,7 +193,8 @@ _IDLE_MEDIA_INFO = "media-info"
 _IDLE_LEVELS = "levels"
 _IDLE_VIDEO_OUT_PARAMS = "video-out-params"
 _IDLE_UNLOAD = "unload"
-_IDLE_EQUALIZER = "equalizer"
+_IDLE_AUDIO_FILTERS = "audio-filters"
+_IDLE_NOISE_STRENGTH = "noise-strength"
 
 
 def is_software_renderer(renderer: str | None) -> bool:
@@ -397,11 +401,12 @@ class MpvPlayer(Player):
         self._audio_output_failed = False
         self._metering = False
         self._equalizer = FLAT
-        #: The gains in mpv's equalizer filters; None while they are not in
-        #: the chain (a flat equalizer).
-        self._equalizer_in_mpv: tuple[float, ...] | None = None
-        #: mpv rebuilt its filters from the ``af`` text: send every gain again.
-        self._equalizer_resend = False
+        self._cleanup = CLEANUP_OFF
+        #: The noise reduction strength in the ``af`` text of the noise
+        #: filter; None while it is not in the chain. Changing the strength
+        #: keeps that text, so that mpv keeps the filter and the noise it has
+        #: learnt, and sets the strength with ``af-command`` (ADR 0027).
+        self._noise_in_text: NoiseReduction | None = None
         #: Level readings waiting until the audio they measure is heard: (time, levels).
         self._level_queue: deque[tuple[float, AudioLevels]] = deque()
         #: The filter's last raw result; it stays the same while no audio is filtered.
@@ -779,7 +784,7 @@ class MpvPlayer(Player):
         if enabled == self._metering or self._shut_down:
             return
         self._metering = enabled
-        self._set_audio_filters()
+        self._render_options.when_idle(self._set_audio_filters, _IDLE_AUDIO_FILTERS)
         self._update_level_timer()
 
     @property
@@ -793,7 +798,18 @@ class MpvPlayer(Player):
         self._equalizer = gains
         self.equalizer_changed.emit(gains)
         # Synchronous calls: not while a renderer option change is under way.
-        self._render_options.when_idle(self._apply_equalizer, _IDLE_EQUALIZER)
+        self._render_options.when_idle(self._set_audio_filters, _IDLE_AUDIO_FILTERS)
+
+    @property
+    def audio_cleanup(self) -> AudioCleanup:
+        return self._cleanup
+
+    def set_audio_cleanup(self, cleanup: AudioCleanup) -> None:
+        if cleanup == self._cleanup or self._shut_down:
+            return
+        self._cleanup = cleanup
+        self.audio_cleanup_changed.emit(cleanup)
+        self._render_options.when_idle(self._set_audio_filters, _IDLE_AUDIO_FILTERS)
 
     # -- Player interface: lifecycle ---------------------------------------
 
@@ -1069,6 +1085,8 @@ class MpvPlayer(Player):
         self._render_options.when_idle(self._read_video_out_params, _IDLE_VIDEO_OUT_PARAMS)
         # Levels measured before a seek are not going to be heard.
         self._level_queue.clear()
+        # mpv recreated the audio filters from the af text.
+        self._render_options.when_idle(self._sync_noise_strength, _IDLE_NOISE_STRENGTH)
 
     def _read_video_out_params(self) -> None:
         self._on_video_out_params(self._get_property("video_out_params"))
@@ -1094,44 +1112,47 @@ class MpvPlayer(Player):
         self._audio_output_failed = True
         self._schedule_media_info_update()
 
-    # -- equalizer (ADR 0025) ----------------------------------------------------
+    # -- audio filters: clean-up and equalizer (ADR 0025, 0027) -----------------
 
     def _on_audio_reconfig(self, _value: None) -> None:
-        # A new file or audio track rebuilt the filters from the af text,
-        # with the gains they were added with: send the current ones.
-        if self._equalizer_in_mpv is not None:
-            self._equalizer_resend = True
-            self._render_options.when_idle(self._apply_equalizer, _IDLE_EQUALIZER)
-
-    def _apply_equalizer(self) -> None:
-        """Bring mpv's equalizer filters to the wanted gains (synchronous calls)."""
-        if self._shut_down:
-            return
-        wanted, in_mpv = self._equalizer, self._equalizer_in_mpv
-        resend, self._equalizer_resend = self._equalizer_resend, False
-        if is_flat(wanted) or in_mpv is None:
-            if (in_mpv is None) != is_flat(wanted):
-                self._set_audio_filters()  # the bands come or go
-            return
-        for index, (gain, old) in enumerate(zip(wanted, in_mpv, strict=True)):
-            if resend or gain != old:
-                self._command(*equalizer.gain_command(index, gain))
-        self._equalizer_in_mpv = wanted
+        # A new file or audio track rebuilt the filters from the af text.
+        self._render_options.when_idle(self._sync_noise_strength, _IDLE_NOISE_STRENGTH)
 
     def _set_audio_filters(self) -> None:
-        """Set mpv's user filter chain: the equalizer bands (unless flat), then the level meter.
+        """Set mpv's user filter chain: clean-up, equalizer bands (unless flat), level meter.
 
         One ``af set`` for the whole chain (mpv deprecates several filters in
-        one ``af pre``). mpv rebuilds the chain in place, keeping filters
-        whose entry has not changed, and the audio does not stop.
+        one ``af pre``). mpv rebuilds the chain in place, recreating only the
+        entries whose text has changed, and the audio does not stop. The
+        text always holds the current gains: mpv also recreates the filters
+        from it after every seek, which loses values set by ``af-command``.
         """
-        entries = []
+        if self._shut_down:
+            return
+        cleanup = self._cleanup
+        entries = cleanup_filters.filter_entries(replace(cleanup, noise=NoiseReduction.OFF))
+        if cleanup.noise is NoiseReduction.OFF:
+            self._noise_in_text = None
+        else:
+            if self._noise_in_text is None:
+                self._noise_in_text = cleanup.noise
+            entries.append(cleanup_filters.noise_entry(self._noise_in_text))
         if not is_flat(self._equalizer):
             entries.append(equalizer.filter_chain(self._equalizer))
         if self._metering:
             entries.append(LEVEL_FILTER)
         self._command("af", "set", ",".join(entries))
-        self._equalizer_in_mpv = None if is_flat(self._equalizer) else self._equalizer
+        self._sync_noise_strength()
+
+    def _sync_noise_strength(self) -> None:
+        """Give the noise filter the current strength if its af text has another one.
+
+        Needed after the text was made and whenever mpv recreates the filter
+        from it: a seek, a new file, another audio track.
+        """
+        noise = self._cleanup.noise
+        if self._noise_in_text is not None and noise is not self._noise_in_text:
+            self._command(*cleanup_filters.strength_command(noise))
 
     # -- media information and levels ----------------------------------------
 

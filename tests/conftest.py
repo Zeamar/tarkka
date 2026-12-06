@@ -261,6 +261,36 @@ def kilohertz_tone_clip(media_dir: Path) -> Path:
     return path
 
 
+@pytest.fixture(scope="session")
+def hum_clip(media_dir: Path) -> Path:
+    """Ten seconds of a 50 Hz hum and a 1 kHz sine, each at -20 dBFS, stereo 16-bit audio.
+
+    For the clean-up filters (ADR 0027): the hum filter and the rumble
+    filter remove the 50 Hz tone and leave the 1 kHz one.
+    """
+    path = media_dir / "hum-50.flac"
+    tones = "0.1*sin(2*PI*50*t)+0.1*sin(2*PI*1000*t)"
+    _run_ffmpeg(
+        "-f", "lavfi", "-i", f"aevalsrc='{tones}|{tones}':s=48000:d=10",
+        "-c:a", "flac", "-sample_fmt", "s16",
+        str(path),
+    )  # fmt: skip
+    return path
+
+
+@pytest.fixture(scope="session")
+def noise_clip(media_dir: Path) -> Path:
+    """Ten seconds of white noise at -40 dBFS RMS, stereo 16-bit audio (ADR 0027)."""
+    path = media_dir / "noise.flac"
+    noise = "anoisesrc=c=white:a=0.0245:r=48000:d=10:s=1,aformat=channel_layouts=stereo"
+    _run_ffmpeg(
+        "-f", "lavfi", "-i", noise,
+        "-c:a", "flac", "-sample_fmt", "s16",
+        str(path),
+    )  # fmt: skip
+    return path
+
+
 #: Peak levels (dBFS) of the 5.1 channels in ``surround_clip``, in channel order.
 SURROUND_PEAKS = (-12.0, -18.0, -24.0, -30.0, -36.0, -42.0)
 

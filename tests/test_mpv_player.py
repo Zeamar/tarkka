@@ -828,7 +828,7 @@ def wait_for_rms(qtbot, player: MpvPlayer, expected: float) -> None:
     qtbot.waitUntil(near, timeout=TIMEOUT_MS)
 
 
-def test_the_equalizer_changes_the_level_live_and_keeps_it_across_files(
+def test_the_equalizer_changes_the_level_live_and_keeps_it_across_seeks_and_files(
     qtbot, player: MpvPlayer, kilohertz_tone_clip: Path
 ) -> None:
     from tarkka.backends.mpv import equalizer
@@ -859,12 +859,21 @@ def test_the_equalizer_changes_the_level_live_and_keeps_it_across_files(
     assert labels() == [*band_labels, LEVEL_FILTER_LABEL]
     wait_for_rms(qtbot, player, flat + 6)
 
-    gains[one_k] = -6.0  # while playing: af-command
+    gains[one_k] = -6.0  # while playing
     player.set_equalizer_gains(gains)
     wait_for_rms(qtbot, player, flat - 6)
 
-    # A new file rebuilds the filters from the af text (+6 dB); the gains
-    # are sent again as soon as its audio starts.
+    # mpv recreates the filters from the af text after a seek, and an A-B
+    # loop seeks every time round: the text has the current gains.
+    player.seek(1.0)
+    qtbot.wait(500)
+    assert filter_rms(player) == pytest.approx(flat - 6, abs=0.3)
+    player.set_ab_loop(player.position + 0.2, player.position + 0.7)
+    qtbot.wait(1500)  # round the loop twice
+    assert filter_rms(player) == pytest.approx(flat - 6, abs=0.3)
+    player.set_ab_loop(None, None)
+
+    # So does a new file.
     load(qtbot, player, kilohertz_tone_clip)
     player.play()
     qtbot.waitUntil(lambda: player.position > 0.5, timeout=TIMEOUT_MS)
@@ -886,6 +895,111 @@ def test_equalizer_gains_are_clamped_and_rounded(player: MpvPlayer) -> None:
     assert player.equalizer_gains == (-12.0, 0.0, 3.0, 0.0, 0.0, 0.0, 12.0)
     with pytest.raises(ValueError):
         player.set_equalizer_gains((1.0, 2.0))
+
+
+def test_the_clean_up_filters_work_live_before_the_equalizer_and_stay_across_files(
+    qtbot, player: MpvPlayer, hum_clip: Path
+) -> None:
+    from tarkka.backends.mpv import cleanup, equalizer
+    from tarkka.backends.mpv.player import LEVEL_FILTER_LABEL
+    from tarkka.core.audio_cleanup import CLEANUP_OFF, AudioCleanup, NoiseReduction
+    from tarkka.core.equalizer import EQUALIZER_BANDS, FLAT
+
+    def labels() -> list:
+        return [entry.get("label") for entry in player._get_property("af", [])]
+
+    both, tone = -20.0, -23.0  # RMS of the hum and the tone together, of the tone alone
+    changes: list = []
+    player.audio_cleanup_changed.connect(changes.append)
+    player.set_audio_metering(True)
+    load(qtbot, player, hum_clip)
+    player.play()
+    wait_for_rms(qtbot, player, both)
+
+    hum = AudioCleanup(hum=50)
+    player.set_audio_cleanup(hum)
+    assert player.audio_cleanup == hum and changes == [hum]
+    assert labels() == [cleanup.HUM_LABEL, LEVEL_FILTER_LABEL]
+    wait_for_rms(qtbot, player, tone)
+
+    # Notches at 60 Hz and its multiples leave a 50 Hz hum.
+    player.set_audio_cleanup(AudioCleanup(hum=60))
+    wait_for_rms(qtbot, player, both)
+
+    # The rumble filter takes the 50 Hz tone down by 16 dB: -22.9 dB in all.
+    player.set_audio_cleanup(AudioCleanup(rumble=True))
+    wait_for_rms(qtbot, player, tone)
+
+    # Everything on, and the equalizer: the clean-up comes first. The noise
+    # reduction finds no noise in two pure tones and leaves them as they are.
+    everything = AudioCleanup(rumble=True, hum=50, noise=NoiseReduction.STRONG)
+    player.set_audio_cleanup(everything)
+    gains = list(FLAT)
+    gains[[band.label for band in EQUALIZER_BANDS].index("1k")] = 6.0
+    player.set_equalizer_gains(gains)
+    band_labels = [equalizer.label(index) for index in range(len(EQUALIZER_BANDS))]
+    assert labels() == [
+        cleanup.RUMBLE_LABEL,
+        cleanup.HUM_LABEL,
+        cleanup.NOISE_LABEL,
+        *band_labels,
+        LEVEL_FILTER_LABEL,
+    ]
+    wait_for_rms(qtbot, player, tone + 6)
+
+    # A new file rebuilds the chain from the af text, with the same filters.
+    load(qtbot, player, hum_clip)
+    player.play()
+    qtbot.waitUntil(lambda: player.position > 0.5, timeout=TIMEOUT_MS)
+    wait_for_rms(qtbot, player, tone + 6)
+    assert player.audio_cleanup == everything
+
+    player.set_equalizer_gains(FLAT)
+    player.set_audio_cleanup(CLEANUP_OFF)
+    assert labels() == [LEVEL_FILTER_LABEL]
+    wait_for_rms(qtbot, player, both)
+
+
+def test_noise_reduction_strength_changes_without_recreating_the_filter(
+    qtbot, player: MpvPlayer, noise_clip: Path
+) -> None:
+    from tarkka.backends.mpv import cleanup
+    from tarkka.core.audio_cleanup import AudioCleanup, NoiseReduction
+
+    def noise_entry() -> dict:
+        entries = player._get_property("af", [])
+        (entry,) = [e for e in entries if e.get("label") == cleanup.NOISE_LABEL]
+        return entry
+
+    def wait_for_level(expected: float) -> None:
+        def near() -> bool:
+            value = filter_rms(player)
+            return value is not None and abs(value - expected) < 1.0
+
+        qtbot.waitUntil(near, timeout=TIMEOUT_MS)
+
+    noise = -40.0
+    player.set_audio_metering(True)
+    load(qtbot, player, noise_clip)
+    player.play()
+    wait_for_level(noise)
+
+    player.set_audio_cleanup(AudioCleanup(noise=NoiseReduction.LIGHT))
+    wait_for_level(noise - 6)
+    light = noise_entry()
+    # Strong: the same filter, which keeps the noise it has learnt; only
+    # its strength changes.
+    player.set_audio_cleanup(AudioCleanup(noise=NoiseReduction.STRONG))
+    assert noise_entry() == light
+    wait_for_level(noise - 15)
+    # A seek recreates the filter from the text (light); it gets the
+    # strength again and learns the noise anew.
+    player.seek(5.0)
+    qtbot.wait(300)
+    wait_for_level(noise - 15)
+    # The equalizer's entries change around it; the noise filter stays.
+    player.set_equalizer_gains((0, 0, 0, 0, 0, 0, 3))
+    assert noise_entry() == light
 
 
 # -- closing the media ----------------------------------------------------------

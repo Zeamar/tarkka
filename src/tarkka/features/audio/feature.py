@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The audio feature: an equalizer whose outer bands are bass and treble (ADR 0025)."""
+"""The audio feature: clean-up filters and an equalizer with presets (ADR 0025, 0027)."""
 
 from __future__ import annotations
 

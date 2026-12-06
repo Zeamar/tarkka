@@ -35,6 +35,8 @@ every file; hide the panels you do not need.
   next to the file in an [open format](docs/bookmark-format.md).
 - **Precise navigation:** frame stepping, times to the millisecond, speeds
   from 0.1× to 4×, and an A–B loop.
+- **Hear speech better:** an equalizer with presets for listening, and
+  filters against low rumble, mains hum and steady noise.
 - **Screenshots of what you see,** zoomed and adjusted, or of the whole
   frame at full size.
 - **Know the file:** media information (codecs, the real resolution, frame

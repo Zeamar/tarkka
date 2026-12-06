@@ -59,12 +59,3 @@ def test_mpv_filters() -> None:
     )
     chain = mpv_equalizer.filter_chain(FLAT).split(",")
     assert [entry.split(":", 1)[0] for entry in chain] == [f"@tarkka-eq-{i}" for i in range(7)]
-    # The filter's name as the target: with "all", mpv reports a failure.
-    assert mpv_equalizer.gain_command(0, 4) == ("af-command", "tarkka-eq-0", "g", "4", "lowshelf")
-    assert mpv_equalizer.gain_command(2, -1.0) == (
-        "af-command",
-        "tarkka-eq-2",
-        "g",
-        "-1",
-        "equalizer",
-    )
