@@ -422,7 +422,9 @@ class MainWindow(QMainWindow):
         """Show a panel in front of its tabs, bring it forward, or close it.
 
         A panel behind another tab is open but cannot be seen; its key brings
-        it to the front first and closes it on the next press.
+        it to the front first and closes it on the next press. A closed tab
+        hands the front to the panel it is a tab of by default (Bookmarks and
+        Audio to the Transcript), not to whichever tab Qt picks.
         """
         if dock.isHidden():
             dock.show()
@@ -430,7 +432,12 @@ class MainWindow(QMainWindow):
         elif self._is_behind_another_tab(dock):
             dock.raise_()
         else:
+            partner = self._tab_partners.get(dock)
+            if partner not in self.tabifiedDockWidgets(dock):
+                partner = None  # moved away by the user, or no partner
             dock.close()
+            if partner is not None:
+                partner.raise_()
         self._panel_actions[dock].setChecked(not dock.isHidden())
 
     def _is_behind_another_tab(self, dock: QDockWidget) -> bool:

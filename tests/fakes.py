@@ -3,11 +3,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QWidget
 
+from tarkka.core.equalizer import FLAT, clamp_gains
 from tarkka.core.media_info import AudioLevels, AudioTrackInfo, MediaInfo, VideoTrackInfo
 from tarkka.core.picture import (
     ADJUSTMENT_NEUTRAL,
@@ -86,6 +88,7 @@ class FakePlayer(Player):
         self.scaling_modes: list[ScalingMode] = []
         self._media_info: MediaInfo | None = None
         self._metering = False
+        self._equalizer = FLAT
         self.shut_down = False
 
     # -- test helpers ------------------------------------------------------------
@@ -333,6 +336,16 @@ class FakePlayer(Player):
 
     def set_audio_metering(self, enabled: bool) -> None:
         self._metering = bool(enabled)
+
+    @property
+    def equalizer_gains(self) -> tuple[float, ...]:
+        return self._equalizer
+
+    def set_equalizer_gains(self, gains: Sequence[float]) -> None:
+        gains = clamp_gains(gains)
+        if gains != self._equalizer:
+            self._equalizer = gains
+            self.equalizer_changed.emit(gains)
 
     def create_video_widget(self, parent: QWidget | None = None) -> QWidget:
         widget = QWidget(parent)

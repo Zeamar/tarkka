@@ -126,6 +126,13 @@ as if it were public already; Git history is permanent.
 - Help → Keyboard shortcuts lists the menus' actions and the window's own
   `QAction`s. A window key that is in no menu must be a `QAction` with a
   text added with `addAction()`, not a `QShortcut`, or the list misses it.
+- mpv's audio filters (ADR 0025): `af-command` to an FFmpeg filter needs
+  the filter's name as the last argument; with the default `all`, FFmpeg
+  answers for the graph's last filter and mpv reports a failure although
+  the change was made. A new file rebuilds the filters from the `af` text,
+  so values changed by `af-command` are lost; the backend sends them again
+  after `audio-reconfig`. Set the chain with one `af set` (mpv 0.37
+  deprecates several filters in one `af pre`).
 - Do not use `QToolTip` over the control bar: near the screen's bottom edge
   it covers the cursor and swallows clicks (see `HoverTimeLabel`).
 - With a software OpenGL renderer (llvmpipe, as on CI under Xvfb) and

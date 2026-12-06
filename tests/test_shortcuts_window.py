@@ -112,10 +112,12 @@ def test_lists_the_menus_and_the_actions_of_features(window: MainWindow) -> None
         "Transcript panel",
         "Picture panel",
         "Bookmarks panel",
+        "Audio panel",
     ]
     assert shown["View"]["Transcript panel"] == native("T")
     assert shown["View"]["Picture panel"] == native("P")
     assert shown["View"]["Bookmarks panel"] == native("Ctrl+B")
+    assert shown["View"]["Audio panel"] == native("A")
     # Keys of the window that are in no menu.
     assert shown[OTHER_GROUP] == {"Leave fullscreen": native("Esc")}
 

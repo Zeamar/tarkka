@@ -156,13 +156,15 @@ def test_broken_feature_does_not_stop_the_window(qtbot, settings) -> None:
 
 def test_builtin_features(qtbot, settings) -> None:
     window, _player = make_window(qtbot, settings, builtin_features())
-    transcript, picture, bookmarks = window.panels
+    transcript, picture, bookmarks, audio = window.panels
     assert transcript.windowTitle() == "Transcript"
     assert picture.windowTitle() == "Picture"
     assert bookmarks.windowTitle() == "Bookmarks"
-    # Bookmarks start as a tab behind the transcript.
-    assert window.tabifiedDockWidgets(transcript) == [bookmarks]
+    assert audio.windowTitle() == "Audio"
+    # Bookmarks and Audio start as tabs behind the transcript.
+    assert window.tabifiedDockWidgets(transcript) == [bookmarks, audio]
     assert window.panel_action(bookmarks).shortcut().toString() == "Ctrl+B"
+    assert window.panel_action(audio).shortcut().toString() == "A"
     for dock in (transcript, picture):
         assert window.dockWidgetArea(dock) == Qt.DockWidgetArea.RightDockWidgetArea
     # The Picture panel sits under the transcript.
@@ -184,7 +186,7 @@ def in_front(window: MainWindow, dock) -> bool:
 
 def test_a_panel_behind_a_tab_comes_forward_before_it_closes(qtbot, settings) -> None:
     window, _player = make_window(qtbot, settings, builtin_features())
-    transcript, _picture, bookmarks = window.panels
+    transcript, _picture, bookmarks, _audio = window.panels
     action = window.panel_action(bookmarks)
     assert in_front(window, transcript) and not in_front(window, bookmarks)
     assert action.isChecked()  # open, behind the transcript
@@ -199,7 +201,7 @@ def test_a_panel_behind_a_tab_comes_forward_before_it_closes(qtbot, settings) ->
 
 def test_a_panel_shown_again_opens_in_front_of_its_tabs(qtbot, settings) -> None:
     window, _player = make_window(qtbot, settings, builtin_features())
-    transcript, _picture, bookmarks = window.panels
+    transcript, _picture, bookmarks, _audio = window.panels
     action = window.panel_action(transcript)
     action.trigger()  # in front: closes
     assert transcript.isHidden() and not action.isChecked()
@@ -213,7 +215,7 @@ def test_a_panel_shown_again_opens_in_front_of_its_tabs(qtbot, settings) -> None
 
 def test_the_panel_action_follows_the_dock(qtbot, settings) -> None:
     window, _player = make_window(qtbot, settings, builtin_features())
-    _transcript, picture, _bookmarks = window.panels
+    _transcript, picture, _bookmarks, _audio = window.panels
     action = window.panel_action(picture)
     picture.close()  # the dock's own close button
     assert not action.isChecked()

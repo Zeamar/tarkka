@@ -86,7 +86,8 @@ Measured on the development machine (mpv 0.37.0, FFmpeg 6.1):
 - **Levels**: `Player.set_audio_metering(True)` inserts
   `@tarkka-level:lavfi=[astats=metadata=1:reset=1:measure_perchannel=Peak_level+RMS_level:measure_overall=none]`
   at the front of the user filter chain (`af pre`), and `af remove` takes
-  it out again, leaving any other filter alone. While audio plays, the
+  it out again, leaving any other filter alone. (Since ADR 0025 the
+  whole chain is set with `af set`, the meter last, after the equalizer.) While audio plays, the
   backend reads the result every 10 ms, so that no audio frame is skipped,
   skips unchanged results (no new audio between reads, at the end, after a
   seek) and emits `audio_levels_changed(AudioLevels)` for each reading
