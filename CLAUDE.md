@@ -126,13 +126,23 @@ as if it were public already; Git history is permanent.
 - Help → Keyboard shortcuts lists the menus' actions and the window's own
   `QAction`s. A window key that is in no menu must be a `QAction` with a
   text added with `addAction()`, not a `QShortcut`, or the list misses it.
-- mpv's audio filters (ADR 0025): `af-command` to an FFmpeg filter needs
-  the filter's name as the last argument; with the default `all`, FFmpeg
+- mpv's audio filters (ADR 0025, 0027): mpv recreates every lavfi filter
+  from the `af` text after each seek (an A-B loop seeks each time round)
+  and for each new file, so values changed by `af-command` are lost. Keep
+  the values in the text (the equalizer's gains); only the noise filter,
+  which learns the noise, takes its strength by `af-command`, sent again
+  after `playback-restart` and `audio-reconfig`. `af-command` needs the
+  filter's name as the last argument; with the default `all`, FFmpeg
   answers for the graph's last filter and mpv reports a failure although
-  the change was made. A new file rebuilds the filters from the `af` text,
-  so values changed by `af-command` are lost; the backend sends them again
-  after `audio-reconfig`. Set the chain with one `af set` (mpv 0.37
-  deprecates several filters in one `af pre`).
+  the change was made. Set the chain with one `af set` (mpv 0.37
+  deprecates several filters in one `af pre`); mpv recreates only the
+  entries whose text changed.
+- FFmpeg's biquads at low frequencies need `precision=f64`: in single
+  precision a 50 Hz notch removes only about 33 dB. `afftdn` delays its
+  output by 21–25 ms against the timestamps and needs a known noise floor;
+  the noise reduction uses `afwtdn=adaptive=1` (ADR 0027). Leave afwtdn's
+  `samples` and `levels` at their defaults: other `levels` crashed FFmpeg
+  6.1 at the end of the audio.
 - Do not use `QToolTip` over the control bar: near the screen's bottom edge
   it covers the cursor and swallows clicks (see `HoverTimeLabel`).
 - With a software OpenGL renderer (llvmpipe, as on CI under Xvfb) and

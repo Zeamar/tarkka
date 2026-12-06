@@ -20,11 +20,11 @@ phases plug in.
                │                │  loop (A–B)   screenshot     │
                │                │  bookmarks (panel, notes)    │
                │                │  media_info   audio_meter    │
-               │                │  audio (equalizer panel)     │
+               │                │  audio (clean-up, equalizer) │
                │                └─────────────┬────────────────┘
 ┌──────────────▼──────────── core ────────────▼────────────────┐
 │  Player (abstract)   media_info   timefmt   media   view      │
-│  picture   speed   equalizer                                  │
+│  picture   speed   equalizer   audio_cleanup                  │
 │  subtitles: model, srt, ffmpeg, cache, SubtitleStore, search  │
 │  bookmarks: files next to the video, BookmarkStore            │
 └──────────────▲───────────────────────────────────────────────┘
@@ -250,11 +250,21 @@ result, and frames pass every 20–25 ms) and emits
 The equalizer (`Player.set_equalizer_gains()`, bands in
 `core/equalizer.py`) is one FFmpeg biquad per band in the same chain,
 labelled `@tarkka-eq-<n>` (`backends/mpv/equalizer.py`). The backend sets
-the whole chain with one `af set` when the bands come or go (a flat
-equalizer is not in the chain) or the meter is switched, changes gains live
-with `af-command` naming the band's filter, and sends every gain again after
-mpv's `audio-reconfig`, because a new file rebuilds the filters from the
-`af` text ([ADR 0025](decisions/0025-audio-equalizer.md)).
+the whole chain with one `af set` whenever a gain, a clean-up filter or the
+meter changes (a flat equalizer is not in the chain). mpv recreates only
+the entries whose text changed, and it recreates every filter from the
+text after a seek and for a new file, so the text always holds the current
+gains ([ADR 0025](decisions/0025-audio-equalizer.md),
+[ADR 0027](decisions/0027-audio-clean-up-and-equalizer-presets.md)).
+
+The clean-up filters (`Player.set_audio_cleanup()`, settings in
+`core/audio_cleanup.py`, entries in `backends/mpv/cleanup.py`) come first
+in the chain: `@tarkka-rumble` (a 4th-order high-pass at 80 Hz),
+`@tarkka-hum` (notches at 50 or 60 Hz and multiples, in double precision)
+and `@tarkka-noise` (`afwtdn`). The noise filter learns the noise as it
+plays, so its strength is changed with `af-command` and its text kept;
+the backend sends the strength again after every playback restart and
+`audio-reconfig`, when mpv has recreated the filter from that text.
 
 ## User interface
 
@@ -402,9 +412,10 @@ Two more show what is in the file
   video once per file, explains itself when clicked, and switches metering
   off when hidden (View → Audio level meter).
 - **audio** (`features/audio/`) has the Audio panel (`A`, a tab with
-  Transcript and Bookmarks): one vertical slider per equalizer band, the
-  gains in dB and Reset, also in the Audio menu. It follows
-  `equalizer_changed`.
+  Transcript and Bookmarks): the clean-up filters (a checkbox and two
+  lists), the equalizer's presets, one vertical slider per band, the gains
+  in dB and Reset, also in the Audio menu. It follows `equalizer_changed`
+  and `audio_cleanup_changed`.
 
 The picture feature shows the resolution when 1:1 is chosen
 (`ZoomController.actual_size_shown`).

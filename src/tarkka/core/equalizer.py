@@ -52,6 +52,44 @@ GAIN_MAX_DB = 12.0
 FLAT: tuple[float, ...] = (0.0,) * len(EQUALIZER_BANDS)
 
 
+@dataclass(frozen=True)
+class EqualizerPreset:
+    """Named gains for listening: one gain per band."""
+
+    name: str
+    gains: tuple[float, ...]
+    description: str
+
+
+#: Presets for listening to speech and recordings rather than music
+#: (docs/decisions/0027). Each starts from flat, so choosing one replaces
+#: the gains instead of adding to them.
+EQUALIZER_PRESETS: tuple[EqualizerPreset, ...] = (
+    EqualizerPreset("Flat", FLAT, "Every band at 0 dB: the sound as it was recorded"),
+    EqualizerPreset(
+        "Clearer speech",
+        (-9.0, -3.0, 0.0, 0.0, 4.0, 4.0, 0.0),
+        "Less bass and boom, more of the 2 to 4 kHz range that carries the consonants",
+    ),
+    EqualizerPreset(
+        "Less boom",
+        (-4.0, -6.0, -2.0, 0.0, 0.0, 0.0, 0.0),
+        "Less of the booming low range of small rooms and close microphones",
+    ),
+    EqualizerPreset(
+        "Less hiss",
+        (0.0, 0.0, 0.0, 0.0, 0.0, -3.0, -9.0),
+        "Softer high frequencies, where hiss is; voices sound duller",
+    ),
+)
+
+
+def matching_preset(gains: Sequence[float]) -> EqualizerPreset | None:
+    """The preset with exactly these gains, if any."""
+    gains = tuple(float(gain) for gain in gains)
+    return next((preset for preset in EQUALIZER_PRESETS if preset.gains == gains), None)
+
+
 def format_frequency(hz: float) -> str:
     return f"{hz / 1000:g} kHz" if hz >= 1000 else f"{hz:g} Hz"
 

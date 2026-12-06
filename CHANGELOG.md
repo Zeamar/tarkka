@@ -13,11 +13,15 @@ All notable changes are documented here. The format follows
   250 Hz to 4 kHz, each from -12 to +12 dB, live during playback. Reset
   (also Audio → Reset equalizer) returns to the unaltered sound (P5.13,
   ADR 0025).
+- Equalizer presets for listening (Clearer speech, Less boom, Less hiss)
+  and clean-up filters in the Audio panel: cut low rumble, remove 50 or
+  60 Hz mains hum, and reduce steady noise lightly or strongly (P5.14,
+  ADR 0027).
 
 ### Changed
 
-- The audio level meter measures after the equalizer, so it shows what the
-  equalizer does.
+- The audio level meter measures after the equalizer and the clean-up
+  filters, so it shows what they do.
 - Closing a panel that is a tab (Bookmarks, Audio) with its key now shows
   the Transcript panel again, not whichever tab is next to it.
 
