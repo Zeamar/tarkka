@@ -44,6 +44,9 @@ packages = ["src/tarkka"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 qt_api = "pyside6"
+# A test still running after this many seconds prints the stack of every
+# thread, so that a hang on CI shows where it waits. The test goes on.
+faulthandler_timeout = 120
 markers = [
     "integration: needs libmpv and ffmpeg installed on the system",
 ]
