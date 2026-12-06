@@ -35,6 +35,7 @@ The [user guide](user-guide.md) lists the command-line options.
 .venv/bin/ruff format src tests     # format
 .venv/bin/python scripts/make_sample_media.py   # sample videos into samples/
 python3 scripts/privacy_check.py --install-hook  # check for secrets/personal data before each push
+.venv/bin/python scripts/measure_loop_gap.py     # A–B loop audio dropout (Linux, PipeWire; ADR 0026)
 ```
 
 The privacy check scans the commits about to be pushed for secrets, e-mail

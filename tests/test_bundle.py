@@ -153,6 +153,8 @@ def test_unknown_mpv_options_are_left_out() -> None:
 
     supported = library.supported_options(("pause", "no-such-option", "keep-open"))
     assert supported == ["pause", "keep-open"]
+    # Options that are not yes/no are tried with a value of their own.
+    assert library.supported_options(("no-such-option", "volume"), "20") == ["volume"]
     # mpv's on-screen controller is one of the built-in Lua scripts. The
     # Windows package's libmpv is built without Lua (ADR 0024) and has none.
     if sys.platform != "win32":

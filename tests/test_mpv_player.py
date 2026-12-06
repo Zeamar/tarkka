@@ -556,6 +556,21 @@ def test_ab_loop_repeats_and_is_cleared_on_load(qtbot, player: MpvPlayer, video_
     qtbot.waitUntil(lambda: player.ab_loop == (None, None), timeout=TIMEOUT_MS)
 
 
+def test_pipewire_is_asked_for_a_short_audio_buffer(player: MpvPlayer) -> None:
+    """A shorter audio dropout where the loop jumps back (ADR 0026).
+
+    The dropout itself can only be measured with a sound server and a
+    recording of its output (scripts/measure_loop_gap.py); null outputs do
+    not model PipeWire's periods.
+    """
+    from tarkka.backends.mpv.library import supported_options
+    from tarkka.backends.mpv.player import PIPEWIRE_BUFFER_MS
+
+    if not supported_options(("pipewire-buffer",), str(PIPEWIRE_BUFFER_MS)):
+        pytest.skip("this libmpv has no PipeWire audio output")
+    assert player._mpv["pipewire-buffer"] == PIPEWIRE_BUFFER_MS
+
+
 def test_inspection_calls_without_media_are_ignored(player: MpvPlayer) -> None:
     player.step_frame()
     player.step_frame(forward=False)
