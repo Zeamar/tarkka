@@ -329,3 +329,21 @@ def c_numeric_locale(qapp):
     """libmpv needs LC_NUMERIC=C, which QApplication resets from the environment."""
     locale.setlocale(locale.LC_NUMERIC, "C")
     return qapp
+
+
+@pytest.fixture(scope="session", autouse=True)
+def garbage_collected_on_the_gui_thread(qapp):
+    """As in the application, cyclic garbage is collected on the GUI thread only.
+
+    Otherwise the collector can free a Qt object on python-mpv's event thread,
+    which deadlocks with the GUI thread (ADR 0028).
+    """
+    from tarkka.garbage_collector import GarbageCollector
+
+    # QApplication has reset LC_NUMERIC; tests that use libmpv set it again
+    # with c_numeric_locale, the rest must not depend on when qapp was made.
+    locale.setlocale(locale.LC_NUMERIC, "C")
+    collector = GarbageCollector(qapp)
+    collector.start()
+    yield
+    collector.stop()

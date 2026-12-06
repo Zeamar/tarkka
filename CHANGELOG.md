@@ -31,6 +31,9 @@ All notable changes are documented here. The format follows
   is about a quarter as long on Linux with PipeWire (about 11 ms instead of
   43 ms). mpv always lets the audio run dry at the jump in a video file, so
   a short dropout remains (ADR 0026).
+- A rare hang of the whole window: Python's garbage collector could free a
+  Qt object on mpv's event thread or a worker thread, which deadlocked with
+  the window. Garbage is now collected on the GUI thread only (ADR 0028).
 
 ## [0.4.3] - 2026-12-06
 

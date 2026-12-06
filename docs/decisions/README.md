@@ -34,6 +34,7 @@ be appended as a dated follow-up section.
 | [0025](0025-audio-equalizer.md) | One audio equalizer, with bass and treble as its outer bands | accepted |
 | [0026](0026-a-b-loop-audio-gap.md) | A shorter audio dropout where the A–B loop jumps back | accepted |
 | [0027](0027-audio-clean-up-and-equalizer-presets.md) | Audio clean-up filters and equalizer presets for listening | accepted |
+| [0028](0028-garbage-collection-on-the-gui-thread.md) | Cyclic garbage is collected on the GUI thread only | accepted |
 
 Template for a new record:
 
