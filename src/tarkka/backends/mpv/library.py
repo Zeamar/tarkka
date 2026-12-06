@@ -70,11 +70,13 @@ def loaded_library(module: ModuleType) -> Path | None:
     return Path(name) if name else None
 
 
-def supported_options(names: Iterable[str]) -> list[str]:
-    """Those of the given yes/no options that this libmpv knows.
+def supported_options(names: Iterable[str], value: str = "no") -> list[str]:
+    """Those of the given options that this libmpv knows.
 
-    Tried on a separate, never initialised mpv handle: setting an unknown
-    option while creating the real player would fail.
+    Each is tried with ``value``, which must be valid for all of them (the
+    default suits yes/no options). Tried on a separate, never initialised mpv
+    handle: setting an unknown option while creating the real player would
+    fail.
     """
     module = import_mpv()
     handle = module._mpv_create()
@@ -84,7 +86,7 @@ def supported_options(names: Iterable[str]) -> list[str]:
     try:
         for name in names:
             try:
-                module._mpv_set_option_string(handle, name.encode(), b"no")
+                module._mpv_set_option_string(handle, name.encode(), value.encode())
             except AttributeError:  # MPV_ERROR_OPTION_NOT_FOUND
                 continue
             supported.append(name)

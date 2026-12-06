@@ -21,6 +21,13 @@ All notable changes are documented here. The format follows
 - Closing a panel that is a tab (Bookmarks, Audio) with its key now shows
   the Transcript panel again, not whichever tab is next to it.
 
+### Fixed
+
+- The audio dropout where the A–B loop jumps back from the end to the start
+  is about a quarter as long on Linux with PipeWire (about 11 ms instead of
+  43 ms). mpv always lets the audio run dry at the jump in a video file, so
+  a short dropout remains (ADR 0026).
+
 ## [0.4.3] - 2026-12-06
 
 Two Help windows (keyboard shortcuts and system information), panels that

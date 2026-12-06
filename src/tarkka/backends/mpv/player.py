@@ -79,6 +79,15 @@ _LOG_LEVELS: dict[str, int] = {
 
 MAX_VOLUME = 100.0
 
+#: Latency (ms) asked of PipeWire for the audio stream (mpv's
+#: ``pipewire-buffer``). With a video track, every A–B loop round lets the
+#: audio output run dry (mpv plays the old audio to the end before it starts
+#: the new), and the silence lasts until PipeWire next asks for audio: two
+#: 1024-sample periods (43 ms) at PipeWire's default. 20 ms makes the period
+#: 512 samples and the gap 11 ms (ADR 0026). Only libmpv builds with PipeWire
+#: output know the option; others leave it out.
+PIPEWIRE_BUFFER_MS = 20
+
 #: Chroma scaler used whenever hardware decoding is enabled (ADR 0010).
 HARDWARE_DECODING_CHROMA_SCALER = "bilinear"
 
@@ -329,6 +338,11 @@ class MpvPlayer(Player):
             # libmpv without Lua and JavaScript has none of these options,
             # not even load-scripts (ADR 0024).
             **dict.fromkeys(supported_options(("load-scripts", *BUILTIN_SCRIPT_OPTIONS)), False),
+            # A shorter audio dropout where the A–B loop jumps back (ADR 0026).
+            **dict.fromkeys(
+                supported_options(("pipewire-buffer",), str(PIPEWIRE_BUFFER_MS)),
+                PIPEWIRE_BUFFER_MS,
+            ),
             # Show subtitle files next to the video with the same base name.
             "sub_auto": "exact",
             # Size text subtitles relative to the fitted picture. mpv's default

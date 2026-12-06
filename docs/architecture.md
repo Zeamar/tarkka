@@ -202,7 +202,10 @@ only after the previous one has moved the position; presses in between
 (`speed_changed` reports it); `tarkka.core.speed` has the steps the UI
 offers. `set_ab_loop(start, end)` loops between two times (mpv
 `ab-loop-a/b`, reported by `ab_loop_changed`); `load()` clears the loop,
-because mpv would keep it for the next file.
+because mpv would keep it for the next file. In a video file mpv lets the
+audio run dry at each jump back to A; `MpvPlayer` asks PipeWire for a 20 ms
+latency (`pipewire-buffer`) so that the dropout is short
+([ADR 0026](decisions/0026-a-b-loop-audio-gap.md)).
 
 ### Screenshots
 

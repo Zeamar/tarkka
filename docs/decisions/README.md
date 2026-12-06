@@ -32,6 +32,7 @@ be appended as a dated follow-up section.
 | [0023](0023-bookmark-file-compatibility.md) | Bookmark files: additive fields keep version 1 and survive rewrites | accepted |
 | [0024](0024-source-code-of-bundled-binaries.md) | Source code of the bundled binaries: build the Windows media libraries ourselves | accepted |
 | [0025](0025-audio-equalizer.md) | One audio equalizer, with bass and treble as its outer bands | accepted |
+| [0026](0026-a-b-loop-audio-gap.md) | A shorter audio dropout where the A–B loop jumps back | accepted |
 
 Template for a new record:
 
