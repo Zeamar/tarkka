@@ -45,7 +45,7 @@ Source layout (`src/tarkka/`):
 | `backends/` | Implementations of `Player`. Currently only mpv. A backend also provides the widget that shows its video. `backends/screenshot.py` writes screenshots for any backend. | `core`, any Qt module, its engine library |
 | `features/` | Feature modules and their interface (`features/api.py`). Built-in: `transcript`, `picture`, `loop`, `screenshot`, `bookmarks`, `media_info`, `audio_meter`, `audio`. | `core`, Qt widgets, `features.api`; not `ui` or `backends` |
 | `ui/` | Windows and controls; hosts the features (`ui/feature_host.py`). Talks to the engine only through `Player`. | `core`, `features`, Qt widgets, `backends` only through `backends.create_player()` |
-| `app.py` | Command line parsing, application setup. `system_info.py`: `--system-info`, and the same report for Help → System information, which `app.py` hands to the main window (`ui` does not import the backend). | everything |
+| `app.py` | Command line parsing, application setup. `system_info.py`: `--system-info`, and the same report for Help → System information, which `app.py` hands to the main window (`ui` does not import the backend). `garbage_collector.py`: cyclic garbage collection on the GUI thread only. | everything |
 
 ### Dependency rules
 
@@ -126,6 +126,16 @@ replacing a waiting one. While a change is under way, work that needs
 synchronous calls (zoom and pan, screenshots, level meter readings, media
 information) waits until mpv has answered. See
 [ADR 0021](decisions/0021-renderer-options-without-waiting.md).
+
+Python code also runs on threads other than the GUI thread: python-mpv's
+event thread and the workers (subtitles, bookmarks, screenshots, system
+information). Python's cyclic garbage collector would run on whichever of
+them is busy when a collection falls due, and a Qt object freed there can
+deadlock the GUI thread (its destructor holds a Qt mutex while PySide waits
+for the GIL). `app.py` therefore turns the automatic collection off and
+collects from a timer on the GUI thread (`garbage_collector.py`); the tests
+do the same. See
+[ADR 0028](decisions/0028-garbage-collection-on-the-gui-thread.md).
 
 ### Locale
 

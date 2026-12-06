@@ -154,4 +154,12 @@ as if it were public already; Git history is permanent.
 - At a zoom, mpv shows whole source pixels stretched over the widget, so
   "4:1" is exactly 4:1 only for some widget sizes (ADR 0019, consequences);
   pixel tests depend on the widget size.
+- Python's cyclic garbage collector runs only on the GUI thread
+  (`GarbageCollector`, started in `app.py` and in the tests' session
+  fixture; ADR 0028). Freed by the collector on python-mpv's event thread or
+  a worker, a Qt object's destructor holds a Qt signal-slot mutex while
+  PySide waits for the GIL, and the GUI thread, holding the GIL, waits in
+  `connect()` for a mutex of the same pool: a hang that only faulthandler or
+  gdb shows. Never call `gc.enable()` or `gc.collect()` off the GUI thread,
+  and never let a worker hold the last reference to a Qt object.
 - Logs: `~/.local/state/tarkka/tarkka.log` and `crash.log`.

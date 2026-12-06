@@ -23,6 +23,7 @@ from tarkka.core.subtitles.cache import SubtitleCache
 from tarkka.core.subtitles.store import SubtitleStore
 from tarkka.diagnostics import setup_diagnostics
 from tarkka.features import builtin_features
+from tarkka.garbage_collector import GarbageCollector
 from tarkka.ui.main_window import MainWindow
 
 log = logging.getLogger(__name__)
@@ -133,6 +134,9 @@ def main(argv: list[str] | None = None) -> int:
     # QApplication is created) once packaging installs a desktop file.
     app = QApplication(sys.argv[:1])
     app.setWindowIcon(QIcon(str(resources.path("tarkka.svg"))))
+    # Cyclic garbage is collected on the GUI thread only, never on python-mpv's
+    # or a worker's thread (ADR 0028).
+    GarbageCollector(app).start()
 
     diagnostics = setup_diagnostics(debug=args.debug)
     log.info("Tarkka %s starting; log file: %s", __version__, diagnostics.log_path)
