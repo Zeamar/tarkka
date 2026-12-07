@@ -17,6 +17,13 @@ All notable changes are documented here. The format follows
   and clean-up filters in the Audio panel: cut low rumble, remove 50 or
   60 Hz mains hum, and reduce steady noise lightly or strongly (P5.14,
   ADR 0027).
+- A waveform of the whole file's loudness. Audio files without a moving
+  picture show it in place of the picture; under videos View → Waveform
+  (`W`) shows it in a strip above the control bar, whose top edge can be
+  dragged; in place of the picture a slider sets the waveform's height. It
+  zooms with the wheel, pans by dragging, follows playback, shows the seek
+  bar's marks, and a click jumps there. It is measured with FFmpeg once and
+  cached (P5.12, ADR 0029).
 
 ### Changed
 
@@ -24,6 +31,9 @@ All notable changes are documented here. The format follows
   filters, so it shows what they do.
 - Closing a panel that is a tab (Bookmarks, Audio) with its key now shows
   the Transcript panel again, not whichever tab is next to it.
+- FFmpeg's "h264: mmco: unref short failure", which some videos print after
+  a seek, is no longer logged as an error: it is routine, and the picture is
+  whole again from the next frames. It is still in the debug log.
 
 ### Fixed
 

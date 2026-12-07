@@ -11,6 +11,7 @@ phases plug in.
 │  MainWindow ── ControlBar (play/stop, SeekSlider, speed,     │
 │      │                     volume, feature indicators)       │
 │      ├── VideoArea (hint, overlays, messages + video widget) │
+│      ├── TimelineStrip (feature lanes, marks, zoom)          │
 │      └── WindowFeatureContext ──► feature panels (docks)     │
 └──────────────┬──────────────────────────────┬────────────────┘
                │ Player interface             │ FeatureContext
@@ -21,12 +22,14 @@ phases plug in.
                │                │  bookmarks (panel, notes)    │
                │                │  media_info   audio_meter    │
                │                │  audio (clean-up, equalizer) │
+               │                │  waveform (timeline lane)    │
                │                └─────────────┬────────────────┘
 ┌──────────────▼──────────── core ────────────▼────────────────┐
 │  Player (abstract)   media_info   timefmt   media   view      │
 │  picture   speed   equalizer   audio_cleanup                  │
 │  subtitles: model, srt, ffmpeg, cache, SubtitleStore, search  │
 │  bookmarks: files next to the video, BookmarkStore            │
+│  loudness: levels, ffmpeg, cache, LoudnessStore               │
 └──────────────▲───────────────────────────────────────────────┘
                │ implements
 ┌──────────────┴──────────── backends ────────────────────────┐
@@ -41,9 +44,9 @@ Source layout (`src/tarkka/`):
 
 | Package | Responsibility | May import |
 |---------|----------------|------------|
-| `core/` | UI-independent logic: the `Player` interface, media information and audio level types (`media_info`), time formatting, media file classification, zoom and pan arithmetic (`view`), scaling, adjustment and screenshot types (`picture`), speed steps (`speed`), subtitles (model, FFmpeg extraction, cache, store, search), bookmarks (files, store), running from a release build (`bundle`). | Python stdlib, `PySide6.QtCore` only |
+| `core/` | UI-independent logic: the `Player` interface, media information and audio level types (`media_info`), time formatting, media file classification, zoom and pan arithmetic (`view`), scaling, adjustment and screenshot types (`picture`), speed steps (`speed`), subtitles (model, FFmpeg extraction, cache, store, search), bookmarks (files, store), the loudness of a whole audio track (`loudness`: measuring, cache, store), running from a release build (`bundle`). | Python stdlib, `PySide6.QtCore` only |
 | `backends/` | Implementations of `Player`. Currently only mpv. A backend also provides the widget that shows its video. `backends/screenshot.py` writes screenshots for any backend. | `core`, any Qt module, its engine library |
-| `features/` | Feature modules and their interface (`features/api.py`). Built-in: `transcript`, `picture`, `loop`, `screenshot`, `bookmarks`, `media_info`, `audio_meter`, `audio`. | `core`, Qt widgets, `features.api`; not `ui` or `backends` |
+| `features/` | Feature modules and their interface (`features/api.py`). Built-in: `transcript`, `picture`, `loop`, `screenshot`, `bookmarks`, `media_info`, `audio_meter`, `audio`, `waveform`. | `core`, Qt widgets, `features.api`; not `ui` or `backends` |
 | `ui/` | Windows and controls; hosts the features (`ui/feature_host.py`). Talks to the engine only through `Player`. | `core`, `features`, Qt widgets, `backends` only through `backends.create_player()` |
 | `app.py` | Command line parsing, application setup. `system_info.py`: `--system-info`, and the same report for Help → System information, which `app.py` hands to the main window (`ui` does not import the backend). `garbage_collector.py`: cyclic garbage collection on the GUI thread only. | everything |
 
@@ -303,6 +306,24 @@ the backend sends the strength again after every playback restart and
   not a tooltip window, which near the screen's bottom edge covered the
   cursor and swallowed clicks. Marks have a colour per source; ranges are
   translucent bands.
+- `TimelineStrip` (`ui/timeline_strip.py`) is a time axis for features
+  ([ADR 0029](decisions/0029-waveform-overview-on-a-timeline-strip.md)).
+  Features add lanes with `FeatureContext.add_timeline_lane()`; the window
+  shows the strip while media is open and a lane is visible. Under a moving
+  picture it shares a vertical `QSplitter` with the `VideoArea`, so the
+  user drags its height (remembered as `timeline/height`), and hides with
+  the controls in fullscreen. For media without one (an audio file,
+  perhaps with cover art) it is the `VideoArea`'s cover
+  (`VideoArea.set_cover()`): it fills the picture area on top of the video
+  widget, which stays in place and keeps its size, because mpv needs the
+  render context to open a file; there a slider at the strip's right edge
+  sets how much of the height the lanes take (`timeline/lane_height`). The
+  strip mirrors the seek bar's marks and
+  ranges (the feature host sends them to both), draws the playhead, seeks on
+  a click, and zooms like the picture: the wheel zooms towards the cursor,
+  a drag pans, a double-click shows everything, an overview lane appears
+  while zoomed, and a zoomed view follows playback. Lane pictures are
+  cached per view, so moving the playhead redraws only the marks.
 - The Playback menu has the transport commands: seek steps, frame steps
   (`.`, `,`) and speed (`C`, `X`, `Z`). Opening a file returns to normal
   speed.
@@ -346,6 +367,7 @@ class FeatureContext(ABC):
     def set_seekbar_range(self, start, end, *, group="", color=None) -> None
     def show_message(self, text, *, timeout_ms=2000) -> None
     def add_control_bar_widget(self, widget) -> None   # after the volume slider
+    def add_timeline_lane(self, paint) -> TimelineLane  # set_visible(), update()
     video: VideoSurface            # the video area (below)
 
 class VideoSurface(ABC):          # logical pixels; device_pixel_ratio() to output pixels
@@ -429,6 +451,13 @@ Two more show what is in the file
   lists), the equalizer's presets, one vertical slider per band, the gains
   in dB and Reset, also in the Audio menu. It follows `equalizer_changed`
   and `audio_cleanup_changed`.
+- **waveform** (`features/waveform/`) draws the loudness of the whole file
+  on a timeline lane: from the centre line outwards on a dB scale (-60 to
+  0 dBFS), the peak lighter and the RMS level darker, with the measuring
+  progress or the reason for no levels at the top right. The lane is
+  visible for media without a moving picture, and under videos when View →
+  Waveform (`W`, remembered) is on. Its `LoudnessStore` measures only while
+  the lane is visible.
 
 The picture feature shows the resolution when 1:1 is chosen
 (`ZoomController.actual_size_shown`).
@@ -453,6 +482,32 @@ Fields Tarkka does not know are kept when it rewrites a file: top-level
 and `video` fields in `BookmarkFile`/`Located.extra` and `video_extra`, a
 bookmark's own in `Bookmark.extra`, so they stay with their bookmark
 ([ADR 0023](decisions/0023-bookmark-file-compatibility.md)).
+
+## Loudness of a whole track
+
+`tarkka.core.loudness` measures the loudness of an audio track for the
+waveform ([ADR 0029](decisions/0029-waveform-overview-on-a-timeline-strip.md)).
+`ffmpeg.measure()` runs FFmpeg on the stream mpv plays
+(`AudioTrackInfo.stream_index`, mpv's `ff-index`): resampled to 48 kHz,
+cut into 20 ms blocks of 960 samples, with `astats` reporting each block's
+peak and RMS level over all channels. Timestamps are kept with `-copyts`,
+read as whole samples (`pts`; `pts_time` loses precision past 10 000 s)
+and shifted by `Player.start_time`, as for subtitles. Each frame takes the
+block after the previous frame's; its timestamp moves it only when it is a
+whole block or more away (a gap in the audio), because smaller differences
+are timestamp jitter, as at Ogg Vorbis block switches. `Levels`
+(`levels.py`) holds one byte per block and level, in 0.5 dB steps from
+-100 dB (0 means silence or no data), and answers the loudest block in a
+time range, which is what one pixel column shows.
+
+`LoudnessStore` follows the player like `SubtitleStore`: for each file and
+selected audio track it reads the cache or measures in a worker thread,
+which posts batches of blocks through a queued signal with a generation
+number. Results of an earlier file or track are dropped. External audio
+tracks are not measured, and neither is anything without FFmpeg; the
+store's status and message say why. `LoudnessCache` keeps the levels
+compressed in `~/.cache/tarkka/loudness/`, under the subtitle cache's key
+plus the stream number, and trims to 50 MB, least recently used first.
 
 ## Subtitle subsystem
 
@@ -553,6 +608,7 @@ folders; `tarkka --system-info` lists them.
 | Settings | `~/.config/tarkka/tarkka.conf` (`QSettings`) |
 | Log and crash files | `~/.local/state/tarkka/tarkka.log`, `crash.log` |
 | Extracted subtitles | `~/.cache/tarkka/subtitles/` (JSON, at most 100 MB) |
+| Measured waveforms | `~/.cache/tarkka/loudness/` (at most 50 MB) |
 | Bookmarks | `<video name>.tarkka.json` next to the video; `~/.local/share/tarkka/bookmarks/` when its folder is not writable |
 | Screenshots | `~/Pictures/Tarkka/` (changeable in the Picture menu) |
 

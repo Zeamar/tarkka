@@ -35,6 +35,7 @@ be appended as a dated follow-up section.
 | [0026](0026-a-b-loop-audio-gap.md) | A shorter audio dropout where the A–B loop jumps back | accepted |
 | [0027](0027-audio-clean-up-and-equalizer-presets.md) | Audio clean-up filters and equalizer presets for listening | accepted |
 | [0028](0028-garbage-collection-on-the-gui-thread.md) | Cyclic garbage is collected on the GUI thread only | accepted |
+| [0029](0029-waveform-overview-on-a-timeline-strip.md) | A waveform overview on a timeline strip | accepted |
 
 Template for a new record:
 

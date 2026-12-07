@@ -77,6 +77,8 @@ class VideoArea(QWidget):
         self._video.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self._video.installEventFilter(self)
         self._overlays: list[_Overlay] = []
+        #: A widget over the whole picture area (see set_cover()).
+        self._cover: QWidget | None = None
         self._cursor_hidden = False
         self._cursor_shape: Qt.CursorShape | None = None
         #: Where the left button went down, while it may still become a click.
@@ -112,6 +114,34 @@ class VideoArea(QWidget):
         """Show ``text`` on top of the video for a moment, replacing any earlier message."""
         self._message.show_message(text, timeout_ms)
 
+    def set_cover(self, widget: QWidget | None) -> None:
+        """Show ``widget`` over the whole picture area, or remove the one shown.
+
+        For media without a moving picture, whose waveform takes the picture's
+        place (ADR 0029). The video widget stays underneath with its size, so
+        its render context is kept. Overlays and messages stay on top. Mouse
+        movement over the cover counts as movement over the video
+        (:attr:`mouse_moved`), and the cursor hides over it as well. A
+        removed widget is hidden and has no parent.
+        """
+        layout = self.layout()
+        assert isinstance(layout, QStackedLayout)
+        if self._cover is not None:
+            self._cover.removeEventFilter(self)
+            self._cover.unsetCursor()
+            self._cover.hide()
+            layout.removeWidget(self._cover)
+            self._cover.setParent(None)  # type: ignore[call-overload]
+            layout.setCurrentWidget(self._hint)
+        self._cover = widget
+        if widget is not None:
+            layout.addWidget(widget)
+            layout.setCurrentWidget(widget)  # raises it above the video and the hint
+            widget.installEventFilter(self)
+            for overlay in self._overlays:
+                overlay.widget.raise_()
+            self._apply_cursor()
+
     # -- cursor ------------------------------------------------------------------
 
     def set_cursor_hidden(self, hidden: bool) -> None:
@@ -125,6 +155,11 @@ class VideoArea(QWidget):
         self._apply_cursor()
 
     def _apply_cursor(self) -> None:
+        if self._cover is not None:
+            if self._cursor_hidden:
+                self._cover.setCursor(Qt.CursorShape.BlankCursor)
+            else:
+                self._cover.unsetCursor()
         if self._cursor_hidden:
             self._video.setCursor(Qt.CursorShape.BlankCursor)
         elif self._cursor_shape is not None:
@@ -182,6 +217,9 @@ class VideoArea(QWidget):
                     moved = (event.position() - self._press_position).manhattanLength()
                     if moved >= QApplication.startDragDistance():
                         self._press_position = None  # a drag, not a click
+                self.mouse_moved.emit()
+        elif watched is self._cover:
+            if event.type() == QEvent.Type.MouseMove:
                 self.mouse_moved.emit()
         elif event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
             for overlay in self._overlays:

@@ -247,6 +247,39 @@ def audio_only_clip(media_dir: Path) -> Path:
 
 
 @pytest.fixture(scope="session")
+def pause_clip(media_dir: Path) -> Path:
+    """Three seconds of 44.1 kHz mono audio whose timestamps start at 10 s.
+
+    A 1 kHz sine with a peak of -6 dBFS (RMS -9 dBFS), one second of
+    silence from 1 s to 2 s, then the sine again (ADR 0029).
+    """
+    path = media_dir / "pause.mka"
+    _run_ffmpeg(
+        "-f", "lavfi",
+        "-i", "aevalsrc='if(between(t,1,2),0,0.5*sin(2*PI*1000*t))':s=44100:d=3",
+        "-c:a", "flac", "-output_ts_offset", "10",
+        str(path),
+    )  # fmt: skip
+    return path
+
+
+@pytest.fixture(scope="session")
+def late_clip(media_dir: Path) -> Path:
+    """Two seconds of a 1 kHz sine at 44.1 kHz whose timestamps start at 10 000 s.
+
+    From 10 000 s on, FFmpeg prints ``pts_time`` in tenths of a second only
+    (ADR 0029).
+    """
+    path = media_dir / "late.mka"
+    _run_ffmpeg(
+        "-f", "lavfi", "-i", "aevalsrc='0.5*sin(2*PI*1000*t)':s=44100:d=2",
+        "-c:a", "flac", "-output_ts_offset", "10000",
+        str(path),
+    )  # fmt: skip
+    return path
+
+
+@pytest.fixture(scope="session")
 def kilohertz_tone_clip(media_dir: Path) -> Path:
     """Ten seconds of a 1 kHz sine at -20 dBFS, stereo 16-bit audio without video.
 

@@ -17,7 +17,9 @@ from tarkka.features.api import (
     Feature,
     FeatureContext,
     FeatureSettings,
+    LanePainter,
     PanelArea,
+    TimelineLane,
     VideoSurface,
 )
 
@@ -112,12 +114,11 @@ class WindowFeatureContext(FeatureContext):
         color: QColor | None = None,
         labels: Sequence[str] | None = None,
     ) -> None:
+        source, times = f"{self._feature_id}:{group}", list(times)
         self._window.controls.set_markers(
-            f"{self._feature_id}:{group}",
-            list(times),
-            color,
-            list(labels) if labels is not None else None,
+            source, times, color, list(labels) if labels is not None else None
         )
+        self._window.timeline.set_markers(source, times, color)
 
     def set_seekbar_range(
         self,
@@ -127,7 +128,12 @@ class WindowFeatureContext(FeatureContext):
         group: str = "",
         color: QColor | None = None,
     ) -> None:
-        self._window.controls.set_range(f"{self._feature_id}:{group}", start, end, color)
+        source = f"{self._feature_id}:{group}"
+        self._window.controls.set_range(source, start, end, color)
+        self._window.timeline.set_range(source, start, end, color)
+
+    def add_timeline_lane(self, paint: LanePainter) -> TimelineLane:
+        return self._window.timeline.add_lane(paint)
 
     def add_control_bar_widget(self, widget: QWidget) -> None:
         self._window.controls.add_feature_widget(widget)
