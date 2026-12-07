@@ -34,9 +34,9 @@ upstream.tag = "v{version}"
 
 [windows-media.libiconv]
 name = "GNU libiconv"
-version = "1.18"
-url = "https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.18.tar.gz"
-sha256 = "3b08f5f4f9b4eb82f151a7040bfd6fe6c6fb922efe4b1659c66ea933276965e8"
+version = "1.19.1"
+url = "https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.19.1.tar.gz"
+sha256 = "9a06844846d664d7122161700c10a64480d7c7bcead3091925a785b38c91edab"
 licence = "LGPL-2.1-or-later"
 licences = { "COPYING.LIB" = "libiconv-COPYING.LIB.txt" }
 upstream.listing = "https://ftp.gnu.org/pub/gnu/libiconv/"
