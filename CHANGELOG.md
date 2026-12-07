@@ -34,6 +34,14 @@ All notable changes are documented here. The format follows
 - FFmpeg's "h264: mmco: unref short failure", which some videos print after
   a seek, is no longer logged as an error: it is routine, and the picture is
   whole again from the next frames. It is still in the debug log.
+- The Linux AppImage is less than half its size (69 MB instead of 151 MB):
+  libmpv 0.42 and FFmpeg 9.1 are built from pinned sources with only what
+  Tarkka uses, as for Windows, instead of Ubuntu's packages with all their
+  libraries. Linux now has the same mpv and FFmpeg as Windows; VA-API finds
+  the drivers on more distributions. Teletext subtitles, DVD and Blu-ray
+  discs and media inside archives no longer play (ADR 0031).
+- Releases attach one source archive for the media libraries of both
+  packages, `tarkka-<version>-media-sources.tar`, instead of a Windows one.
 
 ### Fixed
 

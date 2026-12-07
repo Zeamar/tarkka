@@ -12,20 +12,25 @@ ROOT = Path(SPECPATH).resolve().parent
 NATIVE = ROOT / "build" / "native"
 WINDOWS = sys.platform == "win32"
 
-# On Windows libmpv and FFmpeg come with the DLLs they need (ADR 0024).
-NATIVE_FILES = (
-    sorted(path.name for path in NATIVE.glob("*") if path.suffix in (".dll", ".exe"))
+# libmpv and FFmpeg come with the libraries built for them (ADR 0024, ADR 0031).
+NATIVE_FILES = sorted(
+    path.name
+    for path in NATIVE.glob("*")
+    if path.suffix in (".dll", ".exe") or ".so" in path.name or path.name in ("ffmpeg", "ffprobe")
+)
+REQUIRED = (
+    ["libmpv-2.dll", "ffmpeg.exe", "ffprobe.exe"]
     if WINDOWS
     else ["libmpv.so.2", "ffmpeg", "ffprobe"]
 )
-REQUIRED = ["libmpv-2.dll", "ffmpeg.exe", "ffprobe.exe"] if WINDOWS else NATIVE_FILES
 
 # Libraries every Linux desktop has and that must match the rest of the system
 # (graphics drivers, sound servers, fonts), taken from the AppImage project's
 # exclude list: https://github.com/AppImageCommunity/pkg2appimage/blob/master/excludelist
 # (as of commit 15a64c2, 2024-11-03). PyInstaller already leaves out glibc and
-# the GL libraries itself. The bundled libraries come from Ubuntu 24.04, so a
-# system new enough to run them (glibc 2.39) has these in a compatible version.
+# the GL libraries itself. The bundled libraries are built on Ubuntu 24.04, so
+# a system new enough to run them (glibc 2.39) has these in a compatible
+# version. libmpv, FFmpeg and libass are built against them (ADR 0031).
 LINUX_SYSTEM_LIBRARIES = re.compile(
     r"^(libstdc\+\+\.so|libgcc_s\.so|libglapi\.so|libgbm\.so|libxcb\.so|libX11\.so"
     r"|libX11-xcb\.so|libxcb-dri[23]\.so|libwayland-client\.so|libasound\.so|libjack\.so"

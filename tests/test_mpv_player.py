@@ -284,15 +284,17 @@ def test_video_view_maps_to_mpv_properties(c_numeric_locale, player: MpvPlayer) 
     assert (player._mpv.video_zoom, player._mpv.video_pan_x, player._mpv.video_pan_y) == (0, 0, 0)
 
 
-@pytest.mark.parametrize(("hwdec", "chroma"), [("no", ""), ("auto-safe", "bilinear")])
+@pytest.mark.parametrize(("hwdec", "chroma"), [("no", None), ("auto-safe", "bilinear")])
 def test_scaling_mode_changes_only_the_upscaler(
-    qtbot, c_numeric_locale, hwdec: str, chroma: str
+    qtbot, c_numeric_locale, hwdec: str, chroma: str | None
 ) -> None:
     from tarkka.core.picture import ScalingMode
 
     instance = MpvPlayer(video_output="null", audio_output="null", hardware_decoding=hwdec)
     try:
         default_scaler = instance._mpv.scale
+        if chroma is None:  # unset, following scale: '' before libmpv 0.42, 0 since
+            chroma = instance._mpv.cscale
         # The scaler is set asynchronously (ADR 0021).
         instance.set_scaling_mode(ScalingMode.SHARP)
         assert instance.scaling_mode is ScalingMode.SHARP

@@ -432,6 +432,9 @@ def test_zoom_renders_exact_pixels(qtbot, window: MainWindow, checker_clip: Path
     def grab(view: VideoView, mode: ScalingMode) -> QImage:
         player.set_scaling_mode(mode)
         player.set_video_view(view)
+        # Both are applied once mpv has taken the scaler, asynchronously
+        # (ADR 0021); with libmpv 0.42 a new scaler takes a few hundred ms.
+        qtbot.waitUntil(lambda: not player._render_options.busy, timeout=TIMEOUT_MS)
         widget.update()
         qtbot.wait(300)
         return widget.grabFramebuffer()

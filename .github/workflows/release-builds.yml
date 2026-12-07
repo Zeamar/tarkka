@@ -9,6 +9,8 @@
 #
 # Minutes: Windows runners count double on private repositories, so the
 # Windows job runs only the tests that matter there, and downloads are cached.
+# libmpv and FFmpeg for both packages are built from pinned sources on Linux
+# (ADR 0024, ADR 0031) and cached until those sources or the script change.
 
 name: Release builds
 
@@ -43,8 +45,46 @@ env:
   EXPECT_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && format('--expect-tag={0}', github.ref_name) || '' }}
 
 jobs:
+  linux-media:
+    name: Linux media libraries
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      # libmpv and FFmpeg for the AppImage, built from pinned sources against
+      # the libraries every Linux desktop has (ADR 0031).
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        id: cache
+        with:
+          path: build/media/linux/out
+          key: linux-media-${{ hashFiles('packaging/dependencies.toml', 'packaging/build_media.py', 'packaging/requirements-media.txt') }}
+
+      - name: Install the compilers' helpers, meson, ninja and the system libraries' headers
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nasm make pkgconf patchelf \
+            libfreetype-dev libfribidi-dev libharfbuzz-dev libfontconfig-dev \
+            libasound2-dev libpipewire-0.3-dev libpulse-dev libdrm-dev libdisplay-info-dev
+          python3 -m venv build/media-venv
+          build/media-venv/bin/pip install --require-hashes -r packaging/requirements-media.txt
+          echo "$PWD/build/media-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Build libmpv and FFmpeg for Linux
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: python3 packaging/build_media.py linux
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: linux-media
+          path: build/media/linux/out
+          retention-days: ${{ env.RETENTION_DAYS }}
+          if-no-files-found: error
+
   linux:
     name: Linux AppImage
+    needs: linux-media
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -56,12 +96,18 @@ jobs:
           cache: pip
           cache-dependency-path: packaging/requirements.txt
 
-      - name: Install libmpv, FFmpeg and the libraries Qt needs
+      # The built libmpv and FFmpeg use the system's sound, font and DRM
+      # libraries, and some Ubuntu libraries that are bundled (PulseAudio's,
+      # libdisplay-info). Ubuntu's FFmpeg only makes the test media, which
+      # needs libx264.
+      - name: Install the libraries Qt, libmpv and FFmpeg need
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libmpv2 ffmpeg xvfb libgl1-mesa-dri libegl1 libxcb-cursor0 \
-            libxkbcommon-x11-0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0
+            ffmpeg xvfb libgl1-mesa-dri libegl1 libxcb-cursor0 \
+            libxkbcommon-x11-0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 \
+            libpulse0 libdisplay-info1 libpipewire-0.3-0t64 libasound2t64 libdrm2 \
+            libfontconfig1 libfreetype6 libharfbuzz0b libfribidi0
 
       - name: Install build dependencies
         run: |
@@ -73,10 +119,25 @@ jobs:
           path: build/downloads
           key: downloads-linux-${{ hashFiles('packaging/dependencies.toml') }}
 
-      # Xvfb renders with Mesa's llvmpipe (no GPU), as a machine without a
-      # graphics driver would (ADR 0019).
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: linux-media
+          path: build/media/linux/out
+
+      - name: Put libmpv and FFmpeg in build/native
+        run: python packaging/build.py --fetch linux
+
+      # The whole suite against the libmpv and FFmpeg that go into the
+      # AppImage (tests.yml runs it against Ubuntu's). Xvfb renders with
+      # Mesa's llvmpipe (no GPU), as a machine without a graphics driver
+      # would (ADR 0019).
       - name: Test
-        run: xvfb-run -a python -m pytest -q
+        env:
+          TARKKA_TEST_FFMPEG: /usr/bin/ffmpeg
+        run: |
+          export TARKKA_TEST_LIBMPV="$PWD/build/native/libmpv.so.2"
+          export PATH="$PWD/build/native:$PATH"
+          xvfb-run -a python -m pytest -q
 
       - name: Build and check the AppImage
         run: python packaging/build.py ${{ env.EXPECT_TAG }}
@@ -99,14 +160,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       # libmpv and FFmpeg for Windows, cross-compiled from pinned sources
-      # (ADR 0024). Rebuilt only when the sources or the script change.
+      # (ADR 0024).
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         id: cache
         with:
-          path: |
-            build/windows-media/out
-            build/windows-media/windows-sources.tar
-          key: windows-media-${{ hashFiles('packaging/dependencies.toml', 'packaging/build_windows_media.py', 'packaging/requirements-windows-media.txt') }}
+          path: build/media/windows/out
+          key: windows-media-${{ hashFiles('packaging/dependencies.toml', 'packaging/build_media.py', 'packaging/requirements-media.txt') }}
 
       - name: Install the mingw-w64 cross compilers, meson and ninja
         if: steps.cache.outputs.cache-hit != 'true'
@@ -114,24 +173,41 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends mingw-w64 nasm make pkgconf
           python3 -m venv build/media-venv
-          build/media-venv/bin/pip install --require-hashes -r packaging/requirements-windows-media.txt
+          build/media-venv/bin/pip install --require-hashes -r packaging/requirements-media.txt
           echo "$PWD/build/media-venv/bin" >> "$GITHUB_PATH"
 
       - name: Build libmpv and FFmpeg for Windows
         if: steps.cache.outputs.cache-hit != 'true'
-        run: python3 packaging/build_windows_media.py
+        run: python3 packaging/build_media.py windows
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: windows-media
-          path: build/windows-media/out
+          path: build/media/windows/out
           retention-days: ${{ env.RETENTION_DAYS }}
           if-no-files-found: error
 
+  # The complete corresponding source of both packages' media libraries,
+  # attached to the release (ADR 0024, ADR 0031).
+  media-sources:
+    name: Media library sources
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: build/media/downloads
+          key: media-downloads-${{ hashFiles('packaging/dependencies.toml') }}
+
+      - name: Collect the source archives
+        run: python3 packaging/build_media.py sources
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: tarkka-windows-sources
-          path: build/windows-media/windows-sources.tar
+          name: tarkka-media-sources
+          path: build/media/media-sources.tar
           retention-days: ${{ env.RETENTION_DAYS }}
           compression-level: 0
           if-no-files-found: error
@@ -158,7 +234,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           name: windows-media
-          path: build/windows-media/out
+          path: build/media/windows/out
 
       - name: Put libmpv and FFmpeg in build/native
         run: python packaging/build.py --fetch windows
@@ -209,7 +285,7 @@ jobs:
   release:
     name: Draft release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows, windows-media]
+    needs: [linux, windows, media-sources]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -229,8 +305,8 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           python3 packaging/build.py --release-notes notes.md
-          sources="tarkka-${TAG#v}-windows-sources.tar"
-          mv dist/windows-sources.tar "dist/$sources"
+          sources="tarkka-${TAG#v}-media-sources.tar"
+          mv dist/media-sources.tar "dist/$sources"
           (cd dist && sha256sum "$sources" > SHA256SUMS-sources.txt)
           cat dist/SHA256SUMS-*.txt > dist/SHA256SUMS.txt
           gh release create "$TAG" --draft --verify-tag \

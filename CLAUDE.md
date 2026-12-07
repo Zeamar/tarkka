@@ -177,4 +177,13 @@ as if it were public already; Git history is permanent.
 - A widget hidden before it is added to a `QSplitter` leaves its handle
   hidden when shown later; call `QSplitter.refresh()` after showing or
   hiding the timeline strip.
+- Both packages bundle libmpv 0.42 and FFmpeg 9.1 built by
+  `packaging/build_media.py` without Lua (ADR 0024, ADR 0031); running
+  from source uses the system's (0.37 and 6.1 on the dev machine). Code
+  must work with both: mpv 0.42 reads an unset `cscale` as 0, not `""`,
+  and a scaler change through `_render_options` takes a few hundred ms
+  instead of about 10, so tests wait for `_render_options.busy` to clear
+  rather than a fixed time. Run the tests against the built libraries
+  with `TARKKA_TEST_LIBMPV`, `TARKKA_TEST_FFMPEG` and `PATH`
+  (docs/development.md); the built FFmpeg cannot make the test media.
 - Logs: `~/.local/state/tarkka/tarkka.log` and `crash.log`.

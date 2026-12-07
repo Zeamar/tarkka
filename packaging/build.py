@@ -13,17 +13,14 @@ Results in dist/:
 - Linux: ``Tarkka-<version>-x86_64.AppImage``
 
 plus ``SHA256SUMS-<platform>.txt``. Run it with a Python that has
-packaging/requirements.txt installed, from anywhere. On Linux, libmpv and
-FFmpeg must be installed (``apt install libmpv2 ffmpeg``); they are bundled
-together with the libraries they need. Windows gets them from
-build/windows-media/out, built from pinned sources by
-packaging/build_windows_media.py (ADR 0024).
+packaging/requirements.txt installed, from anywhere. libmpv and FFmpeg come
+from build/media/<platform>/out, built from pinned sources by
+packaging/build_media.py (ADR 0024, ADR 0031).
 """
 
 from __future__ import annotations
 
 import argparse
-import ctypes.util
 import filecmp
 import hashlib
 import importlib.metadata
@@ -45,7 +42,7 @@ BUILD = ROOT / "build"
 DOWNLOADS = BUILD / "downloads"
 NATIVE = BUILD / "native"
 NOTICES = BUILD / "licenses"
-WINDOWS_MEDIA = BUILD / "windows-media" / "out"  # from build_windows_media.py (ADR 0024)
+MEDIA = BUILD / "media"  # from build_media.py (ADR 0024, ADR 0031)
 DIST = ROOT / "dist"
 BUNDLE = DIST / "tarkka"
 ICON_SIZES = (16, 24, 32, 48, 64, 128, 256)
@@ -161,42 +158,30 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def media_out(platform_name: str) -> Path:
+    """Where packaging/build_media.py puts the platform's libmpv and FFmpeg."""
+    return MEDIA / platform_name / "out"
+
+
 def prepare_native(platform_name: str) -> None:
-    """Put libmpv, ffmpeg and ffprobe for the platform into build/native."""
+    """Put libmpv, ffmpeg, ffprobe and their libraries for the platform into build/native."""
     NATIVE.mkdir(parents=True, exist_ok=True)
     NOTICES.mkdir(parents=True, exist_ok=True)
-    if platform_name == "windows":
-        if not (WINDOWS_MEDIA / "libmpv-2.dll").is_file():
-            raise SystemExit(
-                f"No Windows media libraries in {WINDOWS_MEDIA}: build them on Linux with "
-                "packaging/build_windows_media.py, or unpack the windows-media artifact there"
-            )
-        for path in WINDOWS_MEDIA.iterdir():
-            if path.suffix in (".dll", ".exe"):
-                shutil.copy2(path, NATIVE / path.name)
-        for path in (WINDOWS_MEDIA / "LICENSES").iterdir():
-            shutil.copy2(path, NOTICES / path.name)
-    else:
-        libmpv = system_library("libmpv.so.2")
-        shutil.copy2(libmpv, NATIVE / "libmpv.so.2")
-        for program in ("ffmpeg", "ffprobe"):
-            found = shutil.which(program)
-            if found is None:
-                raise SystemExit(f"{program} is not installed (apt install ffmpeg)")
-            shutil.copy2(found, NATIVE / program)
+    out = media_out(platform_name)
+    libmpv = "libmpv-2.dll" if platform_name == "windows" else "libmpv.so.2"
+    if not (out / libmpv).is_file():
+        raise SystemExit(
+            f"No media libraries in {out}: build them with packaging/build_media.py "
+            f"{platform_name}, or unpack the {platform_name}-media artifact there"
+        )
+    for path in out.iterdir():
+        if path.is_file() and path.suffix != ".txt":
+            shutil.copy2(path, NATIVE / path.name)
+            if platform_name == "linux":  # workflow artifacts lose the executable bit
+                (NATIVE / path.name).chmod(0o755)
+    for path in (out / "LICENSES").iterdir():
+        shutil.copy2(path, NOTICES / path.name)
     print("Native files:", ", ".join(sorted(path.name for path in NATIVE.iterdir())))
-
-
-def system_library(soname: str) -> Path:
-    """Path of an installed shared library, from the dynamic loader's cache."""
-    output = subprocess.run(["ldconfig", "-p"], capture_output=True, text=True, check=True).stdout
-    for line in output.splitlines():
-        name, _, path = line.strip().partition(" => ")
-        if name.split(" ", 1)[0] == soname and "x86-64" in name:
-            return Path(path).resolve()
-    if ctypes.util.find_library(soname.split(".so")[0].removeprefix("lib")) is None:
-        raise SystemExit(f"{soname} is not installed (apt install libmpv2)")
-    raise SystemExit(f"Cannot locate {soname}")
 
 
 # -- icons -----------------------------------------------------------------------
@@ -330,8 +315,7 @@ def component_list(platform_name: str) -> list[str]:
     ):  # fmt: skip
         version = importlib.metadata.version(name)
         lines.append(f"- {name} {version}: {licence}, {source}")
-    if platform_name == "windows":
-        lines += windows_media_components()
+    lines += media_components(platform_name)
     for entry in dependencies(platform_name).values():
         if entry["name"].startswith("AppImage type 2 runtime"):
             lines.append(
@@ -349,21 +333,27 @@ MINGW_RUNTIME_LICENCES = {
 }
 
 
-def windows_media_components() -> list[str]:
+def media_components(platform_name: str) -> list[str]:
     """libmpv, FFmpeg and their libraries, built from the sources attached to the release."""
-    sources = f"tarkka-{tarkka_version()}-windows-sources.tar"
+    sources = f"tarkka-{tarkka_version()}-media-sources.tar"
+    built = (
+        "libmpv, FFmpeg and the libraries they use"
+        if platform_name == "windows"
+        else "libmpv, FFmpeg and the libraries listed here"
+    )
     intro = (
-        f"libmpv, FFmpeg and the libraries they use were built from the source archives in "
-        f"{sources}, attached to the release next to this package, with the script and "
-        f"dependency list in it (ADR 0024). Each archive is also available from the location "
-        f"given:"
+        f"{built} were built from the source archives in {sources}, attached to the release "
+        f"next to this package, with the script and dependency list in it (ADR 0024, "
+        f"ADR 0031). Each archive is also available from the location given:"
     )
     lines = ["", textwrap.fill(intro, width=79, break_on_hyphens=False)]
-    for entry in dependencies("windows-media").values():
-        if not entry.get("build_only"):
+    for entry in dependencies("media").values():
+        if platform_name in entry["platforms"] and not entry.get("build_only"):
             name, version, licence = entry["name"], entry["version"], entry["licence"]
             lines.append(f"- {name} {version}: {licence}\n  Source: {entry['url']}")
-    runtime = WINDOWS_MEDIA / "runtime.txt"
+    if platform_name != "windows":
+        return lines
+    runtime = media_out("windows") / "runtime.txt"
     for line in runtime.read_text(encoding="utf-8").splitlines() if runtime.is_file() else []:
         dll, package, version = [*line.split("\t"), "", ""][:3]
         licence = MINGW_RUNTIME_LICENCES.get(dll, "see the copyright file")
@@ -384,7 +374,7 @@ def debian_packages(directory: Path) -> list[str]:
     # Python from actions/setup-python has files named like Ubuntu's.
     bundled: dict[str, Path] = {}
     for path in sorted((BUNDLE / "_internal").rglob("*")):
-        if path.is_file() and (".so" in path.name or path.name in ("ffmpeg", "ffprobe")):
+        if path.is_file() and ".so" in path.name:
             bundled.setdefault(path.name, path)
     packages: dict[str, str] = {}
     for name, path in bundled.items():
@@ -401,8 +391,9 @@ def debian_packages(directory: Path) -> list[str]:
             break
     lines = [
         "",
-        "Libraries and programs from Ubuntu packages (source: apt-get source <package>=<version>,",
-        "or https://launchpad.net/ubuntu/+source/<source package>):",
+        "Other libraries, which Qt and the libraries above use, from Ubuntu 24.04 packages",
+        "(source: apt-get source <package>=<version>, or",
+        "https://launchpad.net/ubuntu/+source/<source package>):",
     ]
     for package in sorted(packages):
         query = subprocess.run(

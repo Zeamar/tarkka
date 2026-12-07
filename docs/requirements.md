@@ -127,7 +127,7 @@ phase; 0.4.0, after phases 1–4, is the first release
 
 | ID | Requirement | Status |
 |----|-------------|--------|
-| PK.1 | Linux AppImage: a single file, nothing to install, libmpv and FFmpeg included. | done (needs glibc 2.39+: Ubuntu 24.04, Mint 22, Debian 13, Fedora 40 or newer) |
+| PK.1 | Linux AppImage: a single file, nothing to install, libmpv and FFmpeg included. | done (needs glibc 2.39+: Ubuntu 24.04, Mint 22, Debian 13, Fedora 40 or newer; libmpv and FFmpeg built from pinned sources, ADR 0031) |
 | PK.2 | Windows portable zip: unzip and run, libmpv and FFmpeg included. | done (tested on two Windows 11 machines; picture adjustments and zoom smooth since ADR 0021) |
 | PK.3 | Built by GitHub Actions: version tags create a draft release, manual runs keep the files as workflow artifacts. | done |
 | PK.4 | Each package carries the licence texts of its components and says where their source code is. | done |

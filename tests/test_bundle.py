@@ -156,6 +156,10 @@ def test_unknown_mpv_options_are_left_out() -> None:
     # Options that are not yes/no are tried with a value of their own.
     assert library.supported_options(("no-such-option", "volume"), "20") == ["volume"]
     # mpv's on-screen controller is one of the built-in Lua scripts. The
-    # Windows package's libmpv is built without Lua (ADR 0024) and has none.
-    if sys.platform != "win32":
-        assert "osc" in library.supported_options(library.BUILTIN_SCRIPT_OPTIONS)
+    # packages' libmpv is built without scripting (ADR 0024, ADR 0031): it has
+    # none of these options, not even load-scripts.
+    scripts = library.supported_options(library.BUILTIN_SCRIPT_OPTIONS)
+    if library.supported_options(("load-scripts",)):
+        assert "osc" in scripts
+    else:
+        assert scripts == []
