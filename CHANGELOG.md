@@ -24,6 +24,11 @@ All notable changes are documented here. The format follows
   zooms with the wheel, pans by dragging, follows playback, shows the seek
   bar's marks, and a click jumps there. It is measured with FFmpeg once and
   cached (P5.12, ADR 0029).
+- Notice of updates to what the release packages bundle: a monthly
+  workflow lists newer upstream releases of FFmpeg, mpv and the other
+  pinned components in a GitHub issue, point releases first, and
+  Dependabot updates the pinned Python packages and actions (PK.7,
+  ADR 0030).
 
 ### Changed
 

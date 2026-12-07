@@ -1,0 +1,57 @@
+# Dependabot (ADR 0030): monthly pull requests that update the pinned Python
+# packages and GitHub Actions, one per group, so that a month brings one or
+# two. Security updates for known vulnerabilities come as soon as GitHub
+# knows of them, grouped the same way. The native components pinned in
+# packaging/dependencies.toml (FFmpeg, mpv, ...) are not Dependabot's: the
+# Upstream updates workflow reports them in an issue.
+#
+# The requirement files are compiled with `uv pip compile --universal
+# --generate-hashes`. The "uv" ecosystem compiles them again with the same
+# options and keeps their header; the "pip" ecosystem would run pip-tools,
+# which drops the platform markers of --universal.
+#
+# What to do with these pull requests: docs/development.md, "Keeping the
+# bundled components up to date".
+
+version: 2
+
+updates:
+  # PySide6 (Qt), python-mpv and PyInstaller go into every release package;
+  # meson and ninja build the Windows media libraries. Such a pull request
+  # runs the Release builds workflow, which builds and tests both packages.
+  - package-ecosystem: "uv"
+    directory: "/packaging"
+    schedule:
+      interval: "monthly"
+    cooldown:
+      default-days: 7
+    groups:
+      packaging:
+        patterns: ["*"]
+      packaging-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  # ruff for the Tests workflow; not bundled. Formatting changes between
+  # ruff versions, so the local ruff is updated with it.
+  - package-ecosystem: "uv"
+    directory: "/.github"
+    schedule:
+      interval: "quarterly"
+    cooldown:
+      default-days: 7
+
+  # The actions are pinned to commits; Dependabot updates the commit and the
+  # version comment after it.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+      actions-security:
+        applies-to: security-updates
+        patterns: ["*"]

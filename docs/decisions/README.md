@@ -36,6 +36,7 @@ be appended as a dated follow-up section.
 | [0027](0027-audio-clean-up-and-equalizer-presets.md) | Audio clean-up filters and equalizer presets for listening | accepted |
 | [0028](0028-garbage-collection-on-the-gui-thread.md) | Cyclic garbage is collected on the GUI thread only | accepted |
 | [0029](0029-waveform-overview-on-a-timeline-strip.md) | A waveform overview on a timeline strip | accepted |
+| [0030](0030-notice-of-upstream-updates.md) | Notice of upstream updates to the bundled components | accepted |
 
 Template for a new record:
 
