@@ -8,6 +8,12 @@
 # `files` maps a file name inside the archive (found by its base name,
 # wherever it sits in the archive) to the name it gets in the bundle.
 # `licences` are copied into the bundle's LICENSES folder, under `notices`.
+#
+# `upstream` says where newer releases are found: the tags of a GitHub or Git
+# repository (`tag` is a release's tag, `{version}` standing for the
+# version), or a download page that lists the archives (`file`). A monthly
+# workflow reports newer releases in a GitHub issue (ADR 0030); the format
+# is described in scripts/check_upstream.py. Every entry needs one.
 
 # The Windows media libraries: libmpv and the FFmpeg programs, built from these
 # sources by packaging/build_windows_media.py (ADR 0024), in this order. Every
@@ -23,6 +29,8 @@ url = "https://github.com/madler/zlib/releases/download/v1.4/zlib-1.4.tar.xz"
 sha256 = "4f11c512053d7bab8d9e9b89bde3575add3e4c50a383b42ef6cb837035fc5a7c"
 licence = "Zlib"
 licences = { "LICENSE" = "zlib-LICENSE.txt" }
+upstream.github = "madler/zlib"
+upstream.tag = "v{version}"
 
 [windows-media.libiconv]
 name = "GNU libiconv"
@@ -31,6 +39,9 @@ url = "https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.18.tar.gz"
 sha256 = "3b08f5f4f9b4eb82f151a7040bfd6fe6c6fb922efe4b1659c66ea933276965e8"
 licence = "LGPL-2.1-or-later"
 licences = { "COPYING.LIB" = "libiconv-COPYING.LIB.txt" }
+upstream.listing = "https://ftp.gnu.org/pub/gnu/libiconv/"
+upstream.file = "libiconv-{version}.tar.gz"
+upstream.notes = "https://www.gnu.org/software/libiconv/"
 
 [windows-media.dav1d]
 name = "dav1d"
@@ -39,6 +50,8 @@ url = "https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.x
 sha256 = "ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e"
 licence = "BSD-2-Clause"
 licences = { "COPYING" = "dav1d-COPYING.txt" }
+upstream.github = "videolan/dav1d"
+upstream.notes = "https://code.videolan.org/videolan/dav1d/-/releases/{tag}"
 
 [windows-media.lcms2]
 name = "Little CMS"
@@ -47,6 +60,8 @@ url = "https://github.com/mm2/Little-CMS/releases/download/lcms2.20/lcms2-2.20.t
 sha256 = "18ff5504fa9cc8a2b1f3591180d90ead16c8a2ea78e530523b46eab70e1ca6b9"
 licence = "MIT"
 licences = { "LICENSE" = "lcms2-LICENSE.txt" }
+upstream.github = "mm2/Little-CMS"
+upstream.tag = "lcms{version}"
 
 [windows-media.freetype]
 name = "FreeType"
@@ -55,6 +70,9 @@ url = "https://download.savannah.gnu.org/releases/freetype/freetype-2.15.0.tar.x
 sha256 = "93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5"
 licence = "FTL or GPL-2.0-or-later"
 licences = { "LICENSE.TXT" = "FreeType-LICENSE.txt", "docs/FTL.TXT" = "FreeType-FTL.txt" }
+upstream.github = "freetype/freetype"
+upstream.tag = "VER-{version}"
+upstream.notes = "https://gitlab.freedesktop.org/freetype/freetype/-/blob/{tag}/docs/CHANGES"
 
 [windows-media.fribidi]
 name = "GNU FriBidi"
@@ -63,6 +81,8 @@ url = "https://github.com/fribidi/fribidi/releases/download/v1.0.18/fribidi-1.0.
 sha256 = "1de5e8073d035388b71d0b2d452b1da1f8caeea8a7702997b401fe1b6250727f"
 licence = "LGPL-2.1-or-later"
 licences = { "COPYING" = "fribidi-COPYING.txt" }
+upstream.github = "fribidi/fribidi"
+upstream.tag = "v{version}"
 
 [windows-media.harfbuzz]
 name = "HarfBuzz"
@@ -71,6 +91,7 @@ url = "https://github.com/harfbuzz/harfbuzz/releases/download/15.2.0/harfbuzz-15
 sha256 = "e2ec49090744383cdbe7df808c1cedaafba06a97be8dc4211fe546ba585f12cb"
 licence = "MIT-Modern-Variant"
 licences = { "COPYING" = "harfbuzz-COPYING.txt" }
+upstream.github = "harfbuzz/harfbuzz"
 
 [windows-media.libass]
 name = "libass"
@@ -79,6 +100,7 @@ url = "https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.t
 sha256 = "2dca25c0e0c837ddf00b52011b3f82cac1e4ddd3ad018227806b0c2288864acc"
 licence = "ISC"
 licences = { "COPYING" = "libass-COPYING.txt" }
+upstream.github = "libass/libass"
 
 [windows-media.ffmpeg]
 name = "FFmpeg"
@@ -87,6 +109,9 @@ url = "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz"
 sha256 = "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
 licence = "LGPL-2.1-or-later"
 licences = { "COPYING.LGPLv2.1" = "FFmpeg-COPYING.LGPLv2.1.txt", "LICENSE.md" = "FFmpeg-LICENSE.md" }
+upstream.github = "FFmpeg/FFmpeg"
+upstream.tag = "n{version}"
+upstream.notes = "https://ffmpeg.org/security.html"
 
 [windows-media.libplacebo]
 name = "libplacebo"
@@ -95,6 +120,9 @@ url = "https://github.com/haasn/libplacebo/archive/refs/tags/v7.387.0.tar.gz"
 sha256 = "f9e62d3774a9c4cfd198ec3abaa88294aaade2e31c04d5ab02bcf4abc98b1df5"
 licence = "LGPL-2.1-or-later"
 licences = { "LICENSE" = "libplacebo-LICENSE.txt" }
+upstream.github = "haasn/libplacebo"
+upstream.tag = "v{version}"
+upstream.notes = "https://code.videolan.org/videolan/libplacebo/-/tags/{tag}"
 
 [windows-media.glad]
 name = "glad (OpenGL loader generator, generated code built into libplacebo)"
@@ -104,6 +132,7 @@ sha256 = "33dbeae44d8315ece57e14eba4b1b4a02ac5406d1c4f49cd20048c91522a6b9a"
 licence = "MIT (generator); generated code from Khronos specifications, Apache-2.0"
 licences = { "LICENSE" = "glad-LICENSE.txt" }
 into = "libplacebo/3rdparty/glad"
+upstream.follows = "libplacebo"
 
 [windows-media.fast_float]
 name = "fast_float (header library built into libplacebo)"
@@ -113,6 +142,7 @@ sha256 = "2b132274539286e41f37857cac22aa8441d21bd86d55de825a3342b149f66801"
 licence = "MIT or Apache-2.0 or BSL-1.0"
 licences = { "LICENSE-MIT" = "fast_float-LICENSE-MIT.txt" }
 into = "libplacebo/3rdparty/fast_float"
+upstream.follows = "libplacebo"
 
 [windows-media.vulkan_headers]
 name = "Vulkan-Headers (headers libplacebo compiles against, also without Vulkan)"
@@ -122,6 +152,7 @@ sha256 = "75967a8288ff16044a86d1af462b96d2e75c435937efb75f2bb4102ab0382f29"
 licence = "Apache-2.0 or MIT"
 licences = { "LICENSE.md" = "Vulkan-Headers-LICENSE.md" }
 into = "libplacebo/3rdparty/Vulkan-Headers"
+upstream.follows = "libplacebo"
 
 [windows-media.jinja]
 name = "Jinja (template engine used by libplacebo's build)"
@@ -131,6 +162,7 @@ sha256 = "b88a20dcc2e34072fcf4159325bc6c34cd4b29a81a8b83d15d2f28ba561da296"
 licence = "BSD-3-Clause"
 into = "libplacebo/3rdparty/jinja"
 build_only = true
+upstream.follows = "libplacebo"
 
 [windows-media.markupsafe]
 name = "MarkupSafe (used by Jinja in libplacebo's build)"
@@ -140,6 +172,7 @@ sha256 = "da7c010c9c81a66ac73036558c1fcb6212b50482f43211cd1254035b94f82414"
 licence = "BSD-3-Clause"
 into = "libplacebo/3rdparty/markupsafe"
 build_only = true
+upstream.follows = "libplacebo"
 
 [windows-media.mpv]
 name = "mpv (libmpv)"
@@ -148,6 +181,8 @@ url = "https://github.com/mpv-player/mpv/archive/refs/tags/v0.42.0.tar.gz"
 sha256 = "bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd"
 licence = "GPL-2.0-or-later"
 licences = { "LICENSE.GPL" = "mpv-LICENSE.GPL.txt", "Copyright" = "mpv-Copyright.txt" }
+upstream.github = "mpv-player/mpv"
+upstream.tag = "v{version}"
 
 [linux.appimagetool]
 name = "appimagetool (build tool, not bundled except for the AppImage runtime)"
@@ -156,6 +191,7 @@ url = "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimage
 sha256 = "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
 licence = "MIT"
 source = "https://github.com/AppImage/appimagetool/tree/1.9.1"
+upstream.github = "AppImage/appimagetool"
 
 [linux.runtime]
 name = "AppImage type 2 runtime (the start-up part of the AppImage file)"
@@ -164,3 +200,4 @@ url = "https://github.com/AppImage/type2-runtime/releases/download/20251108/runt
 sha256 = "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
 licence = "MIT (statically linked with libfuse, LGPL-2.1, and squashfuse, BSD-2-Clause)"
 source = "https://github.com/AppImage/type2-runtime/tree/20251108"
+upstream.github = "AppImage/type2-runtime"

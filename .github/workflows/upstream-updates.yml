@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Upstream updates (ADR 0030): once a month, look for newer releases of the
+# components pinned in packaging/dependencies.toml (FFmpeg, mpv and the
+# libraries built into the Windows package, the AppImage tools) and list
+# them in a GitHub issue, so that the maintainer is notified by e-mail. The
+# script comments on the issue only when something new appears, and closes
+# it when every pin is current. Python packages and actions are Dependabot's
+# (.github/dependabot.yml).
+#
+# GitHub disables scheduled workflows in a public repository after 60 days
+# without activity; docs/development.md says how to enable this one again.
+
+name: Upstream updates
+
+on:
+  schedule:
+    # 06:23 UTC on the 2nd of each month, the day after Dependabot's run.
+    - cron: "23 6 2 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: upstream-updates
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check upstream releases
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The runner's Python 3.12 is enough: the script uses only the
+      # standard library and git.
+      - name: Report newer releases in an issue
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ISSUE_ASSIGNEE: ${{ github.repository_owner }}
+        run: python3 scripts/check_upstream.py --issue

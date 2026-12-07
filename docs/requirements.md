@@ -133,6 +133,7 @@ phase; 0.4.0, after phases 1–4, is the first release
 | PK.4 | Each package carries the licence texts of its components and says where their source code is. | done |
 | PK.5 | Before the repository and its releases become public: decide whether to mirror the source of bundled GPL binaries next to releases; Windows code signing; an AppImage for older distributions. | partly done (sources: [ADR 0024](decisions/0024-source-code-of-bundled-binaries.md), the Windows media libraries are built from pinned sources and each release attaches them; signing and older distributions can follow later) |
 | PK.6 | macOS build (needs code signing). | idea |
+| PK.7 | Newer releases of the bundled components, security fixes above all, announce themselves through GitHub notifications, also when nobody follows the news or develops the project for months. | done ([ADR 0030](decisions/0030-notice-of-upstream-updates.md); the Ubuntu packages in the AppImage are not covered) |
 
 ## Open questions
 

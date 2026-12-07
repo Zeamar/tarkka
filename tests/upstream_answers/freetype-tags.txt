@@ -1,0 +1,5 @@
+c740f0fda4274d6ffd2e5b64a25b06ef69803a07	refs/tags/VER-2-14-3
+631ee12ce7693c9ba9ea33f0235da99218045420	refs/tags/VER-2-15-0
+60b0a9b642d65b7e35ce399691c7a72be998ff89	refs/tags/VER-2-BETA3
+0fe7cfad5db9ccf518d29a492682b48bb048f905	refs/tags/freetype2
+0885e67303048adab74c5d226af10c9a2f462888	refs/tags/start
