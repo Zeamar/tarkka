@@ -38,6 +38,7 @@ be appended as a dated follow-up section.
 | [0029](0029-waveform-overview-on-a-timeline-strip.md) | A waveform overview on a timeline strip | accepted |
 | [0030](0030-notice-of-upstream-updates.md) | Notice of upstream updates to the bundled components | accepted |
 | [0031](0031-linux-media-libraries-from-source.md) | Linux media libraries built from pinned sources | accepted |
+| [0032](0032-stripped-libraries-in-the-appimage.md) | Stripped libraries in the AppImage | accepted |
 
 Template for a new record:
 

@@ -76,4 +76,6 @@ exe = EXE(
     debug=False,
 )
 
+# No strip here: on Linux, build.py strips only the libraries that still have
+# symbols (Python's, ICU's) and leaves the media libraries as built (ADR 0032).
 coll = COLLECT(exe, a.binaries, a.datas, name="tarkka", upx=False, strip=False)
