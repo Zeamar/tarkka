@@ -39,6 +39,9 @@ All notable changes are documented here. The format follows
 - FFmpeg's "h264: mmco: unref short failure", which some videos print after
   a seek, is no longer logged as an error: it is routine, and the picture is
   whole again from the next frames. It is still in the debug log.
+- Windows: GNU libiconv 1.19.1 (was 1.18), with a fix in its GB18030
+  converter and support for Windows' UTF-8 setting; neither release lists
+  a security fix.
 
 ### Fixed
 
