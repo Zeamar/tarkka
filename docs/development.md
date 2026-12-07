@@ -36,6 +36,7 @@ The [user guide](user-guide.md) lists the command-line options.
 .venv/bin/python scripts/make_sample_media.py   # sample videos into samples/
 python3 scripts/privacy_check.py --install-hook  # check for secrets/personal data before each push
 .venv/bin/python scripts/measure_loop_gap.py     # A–B loop audio dropout (Linux, PipeWire; ADR 0026)
+python3 scripts/check_upstream.py                # newer releases of the bundled components (ADR 0030)
 ```
 
 The privacy check scans the commits about to be pushed for secrets, e-mail
@@ -99,6 +100,95 @@ a draft release with both packages. Right after the release, set the version
 to the next minor version with `.dev0` (after 0.4.1: `0.5.0.dev0`) and add an
 empty `[Unreleased]` section, so that the source between releases does not
 claim to be the last release.
+
+## Keeping the bundled components up to date
+
+The release packages bundle FFmpeg, mpv, Qt and other libraries. A bundled
+copy gets no security updates from the user's system, so Tarkka has to
+release new packages with fixed versions
+([ADR 0030](decisions/0030-notice-of-upstream-updates.md)). Three things
+announce updates by e-mail, provided GitHub's notification settings send
+e-mail (Settings → Notifications; on by default):
+
+- **The Upstream updates issue.** On the 2nd of each month,
+  `.github/workflows/upstream-updates.yml` runs `scripts/check_upstream.py`,
+  which compares the pins in `packaging/dependencies.toml` with the
+  upstream releases. Newer releases are listed in an issue titled "Newer
+  upstream releases of bundled components", point releases first. The
+  workflow comments on the issue when it finds something new and closes it
+  when every pin is current. A new issue is assigned to the repository's
+  owner and gets such a comment at once: the e-mail about the assignment
+  names only the issue, the comment's e-mail lists the releases. To run it
+  now: Actions → Upstream updates →
+  Run workflow, or `gh workflow run upstream-updates.yml`. Locally,
+  `python3 scripts/check_upstream.py` prints the same report without
+  touching the issue.
+- **Dependabot pull requests**, on the 1st of each month: one for the
+  Python packages in `packaging/` (PySide6, python-mpv, PyInstaller, and
+  meson and ninja for the media libraries), one for the workflows' actions,
+  and every three months one for ruff. A security update comes as soon as
+  GitHub knows of the vulnerability.
+- **Dependabot alerts**, when a pinned Python package or action has a
+  known vulnerability.
+
+When the issue lists a component:
+
+1. Start with the point releases; they usually fix security issues. The
+   issue links each release's notes (for FFmpeg, its security page).
+2. In `packaging/dependencies.toml` change the entry's `version`, `url`
+   and `sha256` together. The checksum is on the release page for GitHub
+   releases; otherwise download the archive and run `sha256sum` on it. A
+   new libplacebo also needs its submodules (glad, fast_float,
+   Vulkan-Headers, Jinja, MarkupSafe) at the commits it names:
+
+   ```bash
+   gh api "repos/haasn/libplacebo/contents/3rdparty?ref=v<version>" --jq '.[] | "\(.name) \(.sha)"'
+   ```
+
+3. Add a line to `CHANGELOG.md`, for example "FFmpeg 9.1.1, with its
+   security fixes". The issue's Package column says which packages bundle
+   the component.
+4. Open a pull request. The Release builds workflow builds the media
+   libraries of both packages from the new sources (the Windows build
+   takes about 16 minutes), checks the checksums and runs the tests on
+   both packages. A new major or minor version of FFmpeg or mpv can change
+   behaviour; try the AppImage and the Windows zip from the workflow's
+   artifacts by hand before releasing.
+5. Merge, and release a new version (see Release builds above).
+
+The next monthly run closes the issue; run the workflow by hand to close it
+at once. To skip an update, close the issue: it stays closed until a newer
+release appears. A component listed under "Could not check" month after
+month has probably moved or renamed its tags; fix its `upstream` settings
+(described in `scripts/check_upstream.py`). A new entry in
+`dependencies.toml` needs them too, or the tests fail.
+
+When a Dependabot pull request arrives, the Tests workflow runs on it, and
+for `packaging/` also Release builds. If they pass, merge it locally like
+any pull request (`git fetch origin`, then
+`git merge --no-ff origin/dependabot/<branch>`, the privacy check, push).
+Do not squash it: Dependabot's commits are already on GitHub, so the
+privacy check skips them, but a squashed commit would carry Dependabot's
+sign-off address into a new commit, which the check rejects. An update of
+the packages in `packaging/` reaches users only with a new release. For a
+ruff update, install the same ruff locally
+(`uv pip install --python .venv/bin/python ruff==<version>`), run
+`ruff format src tests` and commit any changes to the pull request's
+branch. If a pull request cannot be built, comment `@dependabot recreate`
+on it, or close it and update the pin by hand.
+
+Keeping the automation running when nothing else happens:
+
+- GitHub disables a scheduled workflow in a public repository after 60
+  days without activity in the repository. A merged Dependabot pull
+  request counts as activity. If the Actions tab shows Upstream updates as
+  disabled, open it and choose "Enable workflow" (or run
+  `gh workflow enable upstream-updates.yml`), then run it by hand.
+- Dependabot pauses, security updates included, when its pull requests
+  have been left untouched for 90 days, and shows a banner on them.
+  Merging or closing one resumes it. Alerts continue meanwhile.
+- A failed scheduled run is e-mailed to whoever last changed the
+  workflow's schedule.
 
 ## Documentation
 

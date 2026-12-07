@@ -33,7 +33,8 @@ the pinned sources the Windows build uses**, with the same versions (mpv
 Ubuntu 24.04, so the glibc 2.39 baseline stays. One script builds both
 platforms: `packaging/build_media.py windows|linux`, with the sources in
 `[media.*]` of `packaging/dependencies.toml` and a `platforms` field on
-each.
+each, which the report of upstream releases (ADR 0030) also shows as the
+package.
 
 - **Against the system's libraries.** Libraries that are already left to
   the system (FreeType, FriBidi, HarfBuzz, Fontconfig, zlib, ALSA,

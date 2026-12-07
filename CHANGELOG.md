@@ -24,6 +24,11 @@ All notable changes are documented here. The format follows
   zooms with the wheel, pans by dragging, follows playback, shows the seek
   bar's marks, and a click jumps there. It is measured with FFmpeg once and
   cached (P5.12, ADR 0029).
+- Notice of updates to what the release packages bundle: a monthly
+  workflow lists newer upstream releases of FFmpeg, mpv and the other
+  pinned components in a GitHub issue, point releases first, and
+  Dependabot updates the pinned Python packages and actions (PK.7,
+  ADR 0030).
 
 ### Changed
 
@@ -42,6 +47,9 @@ All notable changes are documented here. The format follows
   discs and media inside archives no longer play (ADR 0031).
 - Releases attach one source archive for the media libraries of both
   packages, `tarkka-<version>-media-sources.tar`, instead of a Windows one.
+- Windows: GNU libiconv 1.19.1 (was 1.18), with a fix in its GB18030
+  converter and support for Windows' UTF-8 setting; neither release lists
+  a security fix.
 
 ### Fixed
 
