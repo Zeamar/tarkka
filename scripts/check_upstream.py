@@ -35,7 +35,9 @@ If ISSUE_ASSIGNEE is set, a new issue is assigned to that user, so that its
 comments reach them. The issue is found by a marker in its body, which also
 records what it reported: a comment (which sends notifications) is added
 only when something new appears, an issue closed by hand stays closed until
-then, and the open issue is closed when every pin is current.
+then, and the open issue is closed when every pin is current. A new issue
+gets such a comment too: the e-mail about its assignment does not show
+what is new, the comment's e-mail does.
 
 The exit status is 0 also when some component could not be checked (the
 report lists it), and non-zero when the configuration is wrong or the
@@ -566,7 +568,10 @@ def sync_issue(issues: Issues, report: Report, assignee: str | None = None) -> s
     if not new:
         return "nothing new to report" if state else "every pin is current"
     number = issues.create(TITLE, report.body(), assignee)
-    return f"opened #{number}"
+    # The e-mail about the assignment names only the issue; a comment's
+    # e-mail carries its text.
+    issues.comment(number, report.news(new))
+    return f"opened #{number} and commented on what is new"
 
 
 # Main --------------------------------------------------------------------

@@ -96,7 +96,10 @@ e-mail (Settings → Notifications; on by default):
   upstream releases. Newer releases are listed in an issue titled "Newer
   upstream releases of bundled components", point releases first. The
   workflow comments on the issue when it finds something new and closes it
-  when every pin is current. To run it now: Actions → Upstream updates →
+  when every pin is current. A new issue is assigned to the repository's
+  owner and gets such a comment at once: the e-mail about the assignment
+  names only the issue, the comment's e-mail lists the releases. To run it
+  now: Actions → Upstream updates →
   Run workflow, or `gh workflow run upstream-updates.yml`. Locally,
   `python3 scripts/check_upstream.py` prints the same report without
   touching the issue.
