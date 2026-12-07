@@ -49,30 +49,50 @@ this project) and is not stored in the repository.
 ## Release builds
 
 Release builds (see [ADR 0018](decisions/0018-release-builds.md)) are made
-by GitHub Actions on version tags and on demand. To build the package for the
-current platform locally (on Linux, with `libmpv2` and `ffmpeg` installed):
+by GitHub Actions on version tags and on demand. Both packages bundle libmpv
+and FFmpeg built by the workflow itself from the source archives pinned in
+`packaging/dependencies.toml` (`[media.*]`, each with a SHA256 checksum and
+the platforms that use it): `packaging/build_media.py` cross-compiles them
+for Windows with mingw-w64
+([ADR 0024](decisions/0024-source-code-of-bundled-binaries.md)) and builds
+them natively for Linux against the libraries every Linux desktop has
+([ADR 0031](decisions/0031-linux-media-libraries-from-source.md)), both on
+Ubuntu 24.04. Every release attaches those archives with the script as
+`tarkka-<version>-media-sources.tar`. To update a library, change its
+version, URL and checksum there; the jobs' caches are keyed on those files.
+
+The script needs the meson and ninja pinned in
+`packaging/requirements-media.txt`, and Ubuntu packages: for Windows
+`mingw-w64 nasm make pkgconf`, for Linux the list in the script's
+docstring (compilers' helpers and the headers of the system libraries).
+To build the AppImage locally:
 
 ```bash
+uv venv --python 3.12 build/media-venv
+uv pip install --python build/media-venv/bin/python --require-hashes -r packaging/requirements-media.txt
+PATH="$PWD/build/media-venv/bin:$PATH" python3 packaging/build_media.py linux   # → build/media/linux/out
+
 uv venv --python 3.12 build/venv
 uv pip install --python build/venv/bin/python --require-hashes -r packaging/requirements.txt
 uv pip install --python build/venv/bin/python --no-deps .
 build/venv/bin/python packaging/build.py      # → dist/Tarkka-<version>-x86_64.AppImage
 ```
 
-The Windows package bundles libmpv and FFmpeg built by the workflow itself
-([ADR 0024](decisions/0024-source-code-of-bundled-binaries.md)):
-`packaging/build_windows_media.py` cross-compiles them on Ubuntu 24.04 with
-mingw-w64 from the source archives pinned in `packaging/dependencies.toml`
-(`[windows-media.*]`, each with a SHA256 checksum), and every release
-attaches those archives with the script as
-`tarkka-<version>-windows-sources.tar`. To update a library, change its
-version, URL and checksum there; the job's cache is keyed on those files.
-The script needs `mingw-w64`, `nasm`, `make`, `pkgconf` and the meson and
-ninja pinned in `packaging/requirements-windows-media.txt`:
+`python3 packaging/build_media.py windows` builds the Windows libraries into
+`build/media/windows/out`; `packaging/build.py` on Windows takes them from
+there.
+
+Running from source uses the system's libmpv and FFmpeg. To run the tests
+against the ones built for the AppImage, as the release workflow does:
 
 ```bash
-python3 packaging/build_windows_media.py      # → build/windows-media/out
+TARKKA_TEST_LIBMPV="$PWD/build/media/linux/out/libmpv.so.2" \
+TARKKA_TEST_FFMPEG=/usr/bin/ffmpeg \
+PATH="$PWD/build/media/linux/out:$PATH" .venv/bin/python -m pytest
 ```
+
+The test media is made by `TARKKA_TEST_FFMPEG`, which needs libx264; the
+built FFmpeg has no encoders from outside FFmpeg.
 
 A release: set the version in `src/tarkka/__init__.py`, date its section in
 `CHANGELOG.md`, commit, and push a tag `v<version>`; the workflow then creates
@@ -105,7 +125,7 @@ e-mail (Settings → Notifications; on by default):
   touching the issue.
 - **Dependabot pull requests**, on the 1st of each month: one for the
   Python packages in `packaging/` (PySide6, python-mpv, PyInstaller, and
-  meson and ninja for the Windows build), one for the workflows' actions,
+  meson and ninja for the media libraries), one for the workflows' actions,
   and every three months one for ruff. A security update comes as soon as
   GitHub knows of the vulnerability.
 - **Dependabot alerts**, when a pinned Python package or action has a
@@ -125,13 +145,15 @@ When the issue lists a component:
    gh api "repos/haasn/libplacebo/contents/3rdparty?ref=v<version>" --jq '.[] | "\(.name) \(.sha)"'
    ```
 
-3. Add a line to `CHANGELOG.md`, for example "Windows: FFmpeg 9.1.1, with
-   its security fixes".
-4. Open a pull request. The Release builds workflow builds the Windows
-   media libraries from the new sources (about 16 minutes), checks the
-   checksums and runs the tests on both packages. A new major or minor
-   version of FFmpeg or mpv can change behaviour; try the Windows zip from
-   the workflow's artifacts by hand before releasing.
+3. Add a line to `CHANGELOG.md`, for example "FFmpeg 9.1.1, with its
+   security fixes". The issue's Package column says which packages bundle
+   the component.
+4. Open a pull request. The Release builds workflow builds the media
+   libraries of both packages from the new sources (the Windows build
+   takes about 16 minutes), checks the checksums and runs the tests on
+   both packages. A new major or minor version of FFmpeg or mpv can change
+   behaviour; try the AppImage and the Windows zip from the workflow's
+   artifacts by hand before releasing.
 5. Merge, and release a new version (see Release builds above).
 
 The next monthly run closes the issue; run the workflow by hand to close it

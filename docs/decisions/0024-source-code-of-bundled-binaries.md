@@ -124,3 +124,14 @@ Alternatives considered:
   dependency. That covers the FFmpeg programs but not libmpv.
 - **Copies of the Ubuntu sources** with every release. Several hundred
   megabytes per release, for sources that Ubuntu keeps anyway.
+
+## Follow-up 2026-12-07: one script and one source archive for both packages
+
+The Linux AppImage's libmpv and FFmpeg are now built from pinned sources
+too ([ADR 0031](0031-linux-media-libraries-from-source.md)). The script
+became `packaging/build_media.py` (`windows`, `linux` or `sources`), the
+pins moved to `[media.*]` in `packaging/dependencies.toml`, and each
+release attaches one archive for both packages,
+`tarkka-<version>-media-sources.tar`, instead of
+`tarkka-<version>-windows-sources.tar`. The Windows build itself is
+unchanged.

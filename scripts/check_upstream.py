@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Report newer upstream releases of the components that the release packages bundle.
 
-The Windows package bundles libraries built from source archives pinned in
-packaging/dependencies.toml (ADR 0024), and the Linux build pins its
-AppImage tools there. Nothing updates these pins by itself, so this script,
+Both packages bundle libmpv and FFmpeg built from source archives pinned
+in packaging/dependencies.toml (ADR 0024, ADR 0031), and the Linux build
+pins its AppImage tools there. Nothing updates these pins by itself, so this script,
 run monthly by .github/workflows/upstream-updates.yml, looks for newer
 releases and reports them in a GitHub issue (ADR 0030).
 
@@ -71,7 +71,7 @@ MARKER = "check-upstream"
 MARKER_PATTERN = re.compile(r"<!-- " + MARKER + r" (\{.*?\}) -->", re.DOTALL)
 USER_AGENT = "tarkka-check-upstream"
 RETRY_DELAYS = (10.0, 30.0)
-PACKAGES = {"windows-media": "Windows", "linux": "Linux"}
+PACKAGES = {"windows": "Windows", "linux": "Linux"}
 UPSTREAM_KEYS = {"github", "git", "tag", "listing", "file", "notes", "follows"}
 SOURCE_KEYS = ("github", "git", "listing", "follows")
 VERSION = re.compile(r"[0-9]+(?:[._-][0-9]+)*")
@@ -87,10 +87,11 @@ class ConfigError(Exception):
 
 @dataclass(frozen=True)
 class Component:
-    key: str  # "windows-media.ffmpeg"
+    key: str  # "media.ffmpeg"
     name: str
     version: str
     upstream: Mapping[str, str]
+    platforms: tuple[str, ...] = ()  # the packages that bundle it; default: the section's
 
     @property
     def title(self) -> str:
@@ -99,8 +100,8 @@ class Component:
 
     @property
     def package(self) -> str:
-        section = self.key.split(".", 1)[0]
-        return PACKAGES.get(section, section)
+        names = self.platforms or (self.key.split(".", 1)[0],)
+        return ", ".join(PACKAGES.get(name, name) for name in names)
 
     @property
     def follows(self) -> str | None:
@@ -219,6 +220,7 @@ def load_components(path: Path = DEPENDENCIES) -> list[Component]:
             entry["name"],
             entry["version"],
             dict(entry.get("upstream", {})),
+            tuple(entry.get("platforms", ())),
         )
         for section, entries in data.items()
         for key, entry in entries.items()

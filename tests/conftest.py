@@ -3,10 +3,19 @@
 
 Tests run on Qt's ``offscreen`` platform, so no window appears on screen.
 Media clips are generated with FFmpeg on the fly; none are stored in the repo.
+
+The tests can also run against another libmpv and FFmpeg than the system's,
+such as the ones built for the release packages (ADR 0031):
+``TARKKA_TEST_LIBMPV`` names the libmpv file to load, and Tarkka takes the
+FFmpeg programs from ``PATH`` as usual. Those builds have no H.264 encoder,
+so the test media is made by ``TARKKA_TEST_FFMPEG`` (default: ``ffmpeg``
+from ``PATH``), which needs libx264.
 """
 
 from __future__ import annotations
 
+import ctypes.util
+import importlib
 import locale
 import os
 import shutil
@@ -19,17 +28,34 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 CLIP_SECONDS = 3
 
+#: The FFmpeg program that makes the test media.
+MEDIA_FFMPEG = os.environ.get("TARKKA_TEST_FFMPEG", "ffmpeg")
+
+
+def _import_mpv_from(library: str) -> None:
+    """Import python-mpv with the given libmpv; Tarkka then uses that module."""
+    original = ctypes.util.find_library
+    ctypes.util.find_library = lambda name: library if "mpv" in name else original(name)
+    try:
+        importlib.import_module("mpv")
+    finally:
+        ctypes.util.find_library = original
+
+
+if os.environ.get("TARKKA_TEST_LIBMPV"):
+    _import_mpv_from(os.environ["TARKKA_TEST_LIBMPV"])
+
 
 def _run_ffmpeg(*args: str) -> None:
     subprocess.run(
-        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args],
+        [MEDIA_FFMPEG, "-hide_banner", "-loglevel", "error", "-y", *args],
         check=True,
     )
 
 
 @pytest.fixture(scope="session")
 def media_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    if shutil.which("ffmpeg") is None:
+    if shutil.which(MEDIA_FFMPEG) is None:
         pytest.skip("ffmpeg is not installed")
     return tmp_path_factory.mktemp("media")
 

@@ -49,27 +49,25 @@ def versions(releases: list[Any]) -> list[str]:
     return sorted((r.version for r in releases), key=check_upstream.parse_version)
 
 
-def component(key: str = "windows-media.ffmpeg", version: str = "9.1", **upstream: str) -> Any:
+def component(key: str = "media.ffmpeg", version: str = "9.1", **upstream: str) -> Any:
     if not upstream:
         upstream = {
             "github": "FFmpeg/FFmpeg",
             "tag": "n{version}",
             "notes": "https://ffmpeg.org/security.html",
         }
-    return Component(key, f"{key.split('.')[-1]} (test entry)", version, upstream)
+    return Component(key, f"{key.split('.')[-1]} (test entry)", version, upstream, ("windows",))
 
 
 FFMPEG = component()
 LIBICONV = component(
-    "windows-media.libiconv",
+    "media.libiconv",
     "1.18",
     listing="https://ftp.gnu.org/pub/gnu/libiconv/",
     file="libiconv-{version}.tar.gz",
 )
-LIBPLACEBO = component(
-    "windows-media.libplacebo", "7.360.0", github="haasn/libplacebo", tag="v{version}"
-)
-GLAD = component("windows-media.glad", "73db193f853e (submodule)", follows="libplacebo")
+LIBPLACEBO = component("media.libplacebo", "7.360.0", github="haasn/libplacebo", tag="v{version}")
+GLAD = component("media.glad", "73db193f853e (submodule)", follows="libplacebo")
 
 
 # The repository's own configuration --------------------------------------
@@ -78,11 +76,19 @@ GLAD = component("windows-media.glad", "73db193f853e (submodule)", follows="libp
 def test_every_pinned_component_says_where_its_releases_are() -> None:
     components = check_upstream.load_components()
     keys = {c.key for c in components}
-    assert {"windows-media.ffmpeg", "windows-media.mpv", "linux.runtime"} <= keys
+    assert {"media.ffmpeg", "media.mpv", "linux.runtime"} <= keys
     checked = [c for c in components if not c.follows]
     assert all(check_upstream.source(c)[1].startswith("https://") for c in checked)
-    followers = {c.key for c in components if c.follows == "windows-media.libplacebo"}
-    assert "windows-media.vulkan_headers" in followers
+    followers = {c.key for c in components if c.follows == "media.libplacebo"}
+    assert "media.vulkan_headers" in followers
+
+
+def test_the_package_comes_from_the_platforms() -> None:
+    packages = {c.key: c.package for c in check_upstream.load_components()}
+    assert packages["media.ffmpeg"] == "Windows, Linux"
+    assert packages["media.zlib"] == "Windows"
+    assert packages["media.libva"] == "Linux"
+    assert packages["linux.runtime"] == "Linux"
 
 
 def test_the_configuration_is_checked() -> None:
@@ -190,7 +196,7 @@ def test_a_new_version_without_a_point_release() -> None:
 
 def test_trailing_zeros_do_not_make_a_release_newer() -> None:
     releases = check_upstream.releases_from_tags(tags("v1.4", "v1.4.0"), "v{version}")
-    zlib = component("windows-media.zlib", "1.4", github="madler/zlib", tag="v{version}")
+    zlib = component("media.zlib", "1.4", github="madler/zlib", tag="v{version}")
     assert check_upstream.compare(zlib, releases) == Finding(zlib)
 
 
@@ -268,7 +274,7 @@ def test_fetching_is_tried_again_after_a_failure() -> None:
 
 def test_release_notes_links() -> None:
     freetype = component(
-        "windows-media.freetype",
+        "media.freetype",
         "2.15.0",
         github="freetype/freetype",
         tag="VER-{version}",
@@ -278,7 +284,7 @@ def test_release_notes_links() -> None:
     assert check_upstream.notes_url(freetype, release) == (
         "https://gitlab.freedesktop.org/freetype/freetype/-/blob/VER-2-15-1/docs/CHANGES"
     )
-    mpv = component("windows-media.mpv", "0.42.0", github="mpv-player/mpv", tag="v{version}")
+    mpv = component("media.mpv", "0.42.0", github="mpv-player/mpv", tag="v{version}")
     assert check_upstream.notes_url(mpv, Release("0.42.1", "v0.42.1")) == (
         "https://github.com/mpv-player/mpv/releases/tag/v0.42.1"
     )
@@ -300,9 +306,9 @@ def test_the_report_lists_point_releases_first() -> None:
     body = report(NEWER, POINT, FAILED).body()
     assert body.startswith("<!-- check-upstream ")
     assert check_upstream.recorded_state(body) == {
-        "windows-media.ffmpeg": ["9.1.1", "10.0"],
-        "windows-media.libplacebo": ["7.387.0"],
-        "windows-media.libiconv": ["not checked"],
+        "media.ffmpeg": ["9.1.1", "10.0"],
+        "media.libplacebo": ["7.387.0"],
+        "media.libiconv": ["not checked"],
     }
     assert body.index("### Point releases") < body.index("### New versions")
     assert body.index("### New versions") < body.index("### Could not check")
@@ -327,7 +333,7 @@ def test_a_report_with_nothing_newer_records_an_empty_state() -> None:
 
 
 def test_the_news_comment_names_only_what_is_new() -> None:
-    news = report(POINT, NEWER, FAILED).news(["windows-media.ffmpeg", "windows-media.libiconv"])
+    news = report(POINT, NEWER, FAILED).news(["media.ffmpeg", "media.libiconv"])
     assert "- ffmpeg 9.1.1 (point release)" in news
     assert "- libiconv could not be checked" in news
     assert "libplacebo" not in news

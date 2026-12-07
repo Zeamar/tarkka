@@ -15,14 +15,17 @@
 # workflow reports newer releases in a GitHub issue (ADR 0030); the format
 # is described in scripts/check_upstream.py. Every entry needs one.
 
-# The Windows media libraries: libmpv and the FFmpeg programs, built from these
-# sources by packaging/build_windows_media.py (ADR 0024), in this order. Every
-# archive goes into tarkka-<version>-windows-sources.tar with the release.
-# `licences` maps files in the source tree to names in the bundle's LICENSES
-# folder; `into` puts an archive inside another one's tree (git submodules).
-# `build_only` marks tools that run during the build but are not in the bundle.
+# The media libraries: libmpv and the FFmpeg programs with the libraries they
+# use, built from these sources by packaging/build_media.py (ADR 0024 for
+# Windows, ADR 0031 for Linux), in this order. `platforms` names the builds
+# that use an entry. Every archive goes into tarkka-<version>-media-sources.tar
+# with the release. `licences` maps files in the source tree to names in the
+# bundle's LICENSES folder; `into` puts an archive inside another one's tree
+# (git submodules), so it must come after that one. `build_only` marks tools
+# that run during the build but are not in the bundle.
 
-[windows-media.zlib]
+[media.zlib]
+platforms = ["windows"]
 name = "zlib"
 version = "1.4"
 url = "https://github.com/madler/zlib/releases/download/v1.4/zlib-1.4.tar.xz"
@@ -32,7 +35,8 @@ licences = { "LICENSE" = "zlib-LICENSE.txt" }
 upstream.github = "madler/zlib"
 upstream.tag = "v{version}"
 
-[windows-media.libiconv]
+[media.libiconv]
+platforms = ["windows"]
 name = "GNU libiconv"
 version = "1.19.1"
 url = "https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.19.1.tar.gz"
@@ -43,7 +47,8 @@ upstream.listing = "https://ftp.gnu.org/pub/gnu/libiconv/"
 upstream.file = "libiconv-{version}.tar.gz"
 upstream.notes = "https://www.gnu.org/software/libiconv/"
 
-[windows-media.dav1d]
+[media.dav1d]
+platforms = ["windows", "linux"]
 name = "dav1d"
 version = "1.5.5"
 url = "https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz"
@@ -53,7 +58,8 @@ licences = { "COPYING" = "dav1d-COPYING.txt" }
 upstream.github = "videolan/dav1d"
 upstream.notes = "https://code.videolan.org/videolan/dav1d/-/releases/{tag}"
 
-[windows-media.lcms2]
+[media.lcms2]
+platforms = ["windows", "linux"]
 name = "Little CMS"
 version = "2.20"
 url = "https://github.com/mm2/Little-CMS/releases/download/lcms2.20/lcms2-2.20.tar.gz"
@@ -63,7 +69,8 @@ licences = { "LICENSE" = "lcms2-LICENSE.txt" }
 upstream.github = "mm2/Little-CMS"
 upstream.tag = "lcms{version}"
 
-[windows-media.freetype]
+[media.freetype]
+platforms = ["windows"]
 name = "FreeType"
 version = "2.15.0"
 url = "https://download.savannah.gnu.org/releases/freetype/freetype-2.15.0.tar.xz"
@@ -74,7 +81,8 @@ upstream.github = "freetype/freetype"
 upstream.tag = "VER-{version}"
 upstream.notes = "https://gitlab.freedesktop.org/freetype/freetype/-/blob/{tag}/docs/CHANGES"
 
-[windows-media.fribidi]
+[media.fribidi]
+platforms = ["windows"]
 name = "GNU FriBidi"
 version = "1.0.18"
 url = "https://github.com/fribidi/fribidi/releases/download/v1.0.18/fribidi-1.0.18.tar.xz"
@@ -84,7 +92,8 @@ licences = { "COPYING" = "fribidi-COPYING.txt" }
 upstream.github = "fribidi/fribidi"
 upstream.tag = "v{version}"
 
-[windows-media.harfbuzz]
+[media.harfbuzz]
+platforms = ["windows"]
 name = "HarfBuzz"
 version = "15.2.0"
 url = "https://github.com/harfbuzz/harfbuzz/releases/download/15.2.0/harfbuzz-15.2.0.tar.xz"
@@ -93,7 +102,31 @@ licence = "MIT-Modern-Variant"
 licences = { "COPYING" = "harfbuzz-COPYING.txt" }
 upstream.github = "harfbuzz/harfbuzz"
 
-[windows-media.libass]
+[media.libva]
+platforms = ["linux"]
+name = "libva (VA-API)"
+version = "2.24.1"
+url = "https://github.com/intel/libva/releases/download/2.24.1/libva-2.24.1.tar.bz2"
+sha256 = "eec6050b52876f229bd35e9df17cd31a06785e18e6f7990c445b584628483d67"
+licence = "MIT"
+licences = { "COPYING" = "libva-COPYING.txt" }
+upstream.github = "intel/libva"
+
+[media.nvcodec]
+platforms = ["linux"]
+name = "nv-codec-headers (NVDEC headers and loader built into FFmpeg and libmpv)"
+version = "12.1.14.0"
+url = "https://github.com/FFmpeg/nv-codec-headers/archive/refs/tags/n12.1.14.0.tar.gz"
+sha256 = "2fefaa227d2a3b4170797796425a59d1dd2ed5fd231db9b4244468ba327acd0b"
+licence = "MIT"
+licences = { "include/ffnvcodec/dynlink_loader.h" = "nv-codec-headers-dynlink_loader.h", "include/ffnvcodec/dynlink_cuviddec.h" = "nv-codec-headers-dynlink_cuviddec.h" }
+# Newer headers need a newer NVIDIA driver (12.1: 530.41, 13.0: 570); see the README.
+upstream.github = "FFmpeg/nv-codec-headers"
+upstream.tag = "n{version}"
+upstream.notes = "https://github.com/FFmpeg/nv-codec-headers/blob/{tag}/README"
+
+[media.libass]
+platforms = ["windows", "linux"]
 name = "libass"
 version = "0.17.5"
 url = "https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.tar.xz"
@@ -102,7 +135,8 @@ licence = "ISC"
 licences = { "COPYING" = "libass-COPYING.txt" }
 upstream.github = "libass/libass"
 
-[windows-media.ffmpeg]
+[media.ffmpeg]
+platforms = ["windows", "linux"]
 name = "FFmpeg"
 version = "9.1"
 url = "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz"
@@ -113,7 +147,8 @@ upstream.github = "FFmpeg/FFmpeg"
 upstream.tag = "n{version}"
 upstream.notes = "https://ffmpeg.org/security.html"
 
-[windows-media.libplacebo]
+[media.libplacebo]
+platforms = ["windows", "linux"]
 name = "libplacebo"
 version = "7.387.0"
 url = "https://github.com/haasn/libplacebo/archive/refs/tags/v7.387.0.tar.gz"
@@ -124,7 +159,8 @@ upstream.github = "haasn/libplacebo"
 upstream.tag = "v{version}"
 upstream.notes = "https://code.videolan.org/videolan/libplacebo/-/tags/{tag}"
 
-[windows-media.glad]
+[media.glad]
+platforms = ["windows", "linux"]
 name = "glad (OpenGL loader generator, generated code built into libplacebo)"
 version = "73db193f853e (libplacebo's submodule)"
 url = "https://github.com/Dav1dde/glad/archive/73db193f853e2ee079bf3ca8a64aa2eaf6459043.tar.gz"
@@ -134,7 +170,8 @@ licences = { "LICENSE" = "glad-LICENSE.txt" }
 into = "libplacebo/3rdparty/glad"
 upstream.follows = "libplacebo"
 
-[windows-media.fast_float]
+[media.fast_float]
+platforms = ["windows", "linux"]
 name = "fast_float (header library built into libplacebo)"
 version = "97b54ca9e75f (libplacebo's submodule)"
 url = "https://github.com/fastfloat/fast_float/archive/97b54ca9e75f5303507699d27c6b4f4efe4641a1.tar.gz"
@@ -144,7 +181,8 @@ licences = { "LICENSE-MIT" = "fast_float-LICENSE-MIT.txt" }
 into = "libplacebo/3rdparty/fast_float"
 upstream.follows = "libplacebo"
 
-[windows-media.vulkan_headers]
+[media.vulkan_headers]
+platforms = ["windows", "linux"]
 name = "Vulkan-Headers (headers libplacebo compiles against, also without Vulkan)"
 version = "74d8a6cb930c (libplacebo's submodule)"
 url = "https://github.com/KhronosGroup/Vulkan-Headers/archive/74d8a6cb930c68ef617b202c3ff3c59d919e086b.tar.gz"
@@ -154,7 +192,8 @@ licences = { "LICENSE.md" = "Vulkan-Headers-LICENSE.md" }
 into = "libplacebo/3rdparty/Vulkan-Headers"
 upstream.follows = "libplacebo"
 
-[windows-media.jinja]
+[media.jinja]
+platforms = ["windows", "linux"]
 name = "Jinja (template engine used by libplacebo's build)"
 version = "15206881c006 (libplacebo's submodule)"
 url = "https://github.com/pallets/jinja/archive/15206881c006c79667fe5154fe80c01c65410679.tar.gz"
@@ -164,7 +203,8 @@ into = "libplacebo/3rdparty/jinja"
 build_only = true
 upstream.follows = "libplacebo"
 
-[windows-media.markupsafe]
+[media.markupsafe]
+platforms = ["windows", "linux"]
 name = "MarkupSafe (used by Jinja in libplacebo's build)"
 version = "297fc8e356e6 (libplacebo's submodule)"
 url = "https://github.com/pallets/markupsafe/archive/297fc8e356e6836a62087949245d09a28e9f1b13.tar.gz"
@@ -174,7 +214,8 @@ into = "libplacebo/3rdparty/markupsafe"
 build_only = true
 upstream.follows = "libplacebo"
 
-[windows-media.mpv]
+[media.mpv]
+platforms = ["windows", "linux"]
 name = "mpv (libmpv)"
 version = "0.42.0"
 url = "https://github.com/mpv-player/mpv/archive/refs/tags/v0.42.0.tar.gz"
