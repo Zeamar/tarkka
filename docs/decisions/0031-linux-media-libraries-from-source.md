@@ -77,12 +77,15 @@ package.
 
 ## Consequences
 
-- The AppImage is 69 MB instead of 151 MB (0.4.3); unpacked, its
-  `_internal` folder is 184 MB instead of 385 MB. libmpv, FFmpeg and the
-  libraries built for them are 37 MB. Most of what remains is Qt
-  (100 MB unpacked), Python, and GTK 3 with its libraries, which Qt's GTK
-  platform theme plugin loads; PulseAudio's client library brings
-  libsndfile with a few small codec libraries.
+- The AppImage built by the release workflow is 81 MB instead of 151 MB
+  (0.4.3); unpacked, its `_internal` folder is 225 MB instead of 402 MB.
+  libmpv, FFmpeg and the libraries built for them are 37 MB. Most of what
+  remains is Qt (100 MB unpacked), Python, and GTK 3 with its libraries,
+  which Qt's GTK platform theme plugin loads; PulseAudio's client library
+  brings libsndfile with a few small codec libraries. The workflow's
+  Python (actions/setup-python) adds 12 MB: its `libpython3.12` keeps
+  its symbols (30 MB against Ubuntu's 9 MB), so the same AppImage built
+  with Ubuntu's Python is 69 MB.
 - Linux gets the same mpv 0.42 and FFmpeg 9.1 as Windows, while running
   from source keeps the system's (0.37 and 6.1 on the development
   machine). Behaviour that depends on the libmpv version, such as the
@@ -93,8 +96,9 @@ package.
   `packaging/dependencies.toml` by hand, as for Windows. Fewer libraries
   are bundled, so there is less to update.
 - The Linux build takes about four minutes on the 32-thread development
-  machine and longer on GitHub's runner; it is cached until the pinned
-  sources or the script change, like the Windows one.
+  machine and five on GitHub's runner (under seven with installing the
+  tools); it is cached until the pinned sources or the script change, like
+  the Windows one.
 - With libmpv 0.42 a new scaler takes a few hundred milliseconds to apply
   through the asynchronous setter (ADR 0021), against about 10 ms with
   0.37, so a change of the scaling mode shows slightly later; playback
