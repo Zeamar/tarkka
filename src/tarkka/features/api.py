@@ -8,7 +8,8 @@ interface is exercised by real features from the start.
 A feature gets a :class:`FeatureContext` when it is activated. Through it the
 feature controls playback, reads subtitles, stores settings, adds menu
 actions with keyboard shortcuts, adds panels (dock widgets), marks times and
-ranges on the seek bar, shows short messages on the video, puts small
+ranges on the seek bar, draws lanes on the timeline strip (see
+:class:`TimelineLane`), shows short messages on the video, puts small
 indicators on the control bar, and works on the video area (mouse input,
 overlays, cursor; see :class:`VideoSurface`). A
 feature should not reach into the main window or other features by any other
@@ -25,7 +26,8 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from PySide6.QtCore import QObject, QSettings, QSize, Qt
 
 if TYPE_CHECKING:
-    from PySide6.QtGui import QAction, QColor
+    from PySide6.QtCore import QRectF
+    from PySide6.QtGui import QAction, QColor, QPainter
     from PySide6.QtWidgets import QDockWidget, QWidget
 
     from tarkka.core.player import Player
@@ -91,6 +93,23 @@ class VideoSurface(ABC):
         While the controls are hidden in fullscreen, the cursor stays hidden
         and this shape is used again once it reappears.
         """
+
+
+#: Draws a timeline lane: ``paint(painter, rect, start, end)`` with the times
+#: in seconds on the player's timeline.
+LanePainter = Callable[["QPainter", "QRectF", float, float], None]
+
+
+class TimelineLane(ABC):
+    """A lane of the timeline strip, from :meth:`FeatureContext.add_timeline_lane` (ADR 0029)."""
+
+    @abstractmethod
+    def set_visible(self, visible: bool) -> None:
+        """Show or hide the lane. The strip is shown while media is open and a lane is visible."""
+
+    @abstractmethod
+    def update(self) -> None:
+        """Draw the lane again, because its content changed."""
 
 
 class FeatureSettings:
@@ -208,6 +227,21 @@ class FeatureContext(ABC):
         """Shade the seek bar from ``start`` to ``end`` (seconds); None clears it.
 
         Each ``group`` has one range, replacing its earlier one.
+        """
+
+    @abstractmethod
+    def add_timeline_lane(self, paint: LanePainter) -> TimelineLane:
+        """Add a lane to the timeline strip between the picture and the control bar.
+
+        ``paint(painter, rect, start, end)`` draws the lane's content for the
+        times ``start`` to ``end`` (seconds on the player's timeline) into
+        ``rect``. The strip draws the playhead, the seek bar's marks and
+        ranges over it, and handles seeking and zoom. ``paint`` is called for
+        the zoomed view and, while zoomed, for the strip's overview of the
+        whole file. The lane starts hidden.
+
+        When the media has no moving picture (an audio file, perhaps with
+        cover art), the strip fills the picture area instead.
         """
 
     @abstractmethod

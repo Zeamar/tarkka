@@ -1,0 +1,122 @@
+# 0029. A waveform overview on a timeline strip
+
+- Status: accepted
+- Date: 2026-12-07
+
+## Context
+
+P5.12 asks for a waveform overview: the loudness of the whole file along the
+timeline, as in an audio editor, so that pauses and speech stand out in a
+long recording and a click seeks there. It is useful for the audio of videos
+as much as for audio files. Three questions had to be settled: how the
+loudness is measured, where it is drawn, and whether the view is fixed to the
+whole file or can be zoomed.
+
+**Measuring.** FFmpeg's `astats` filter can report the peak and RMS level of
+every block of samples (`astats=metadata=1:reset=1`, blocks cut with
+`asetnsamples`, results printed with `ametadata=mode=print`). Measured on the
+development machine (FFmpeg 6.1) with a 10-minute stereo AAC file at 48 kHz:
+
+| Block                  | Time   |
+|------------------------|-------:|
+| decoding only          | 0.6 s  |
+| 10 ms                  | 2.6 s  |
+| 20 ms                  | 1.9 s  |
+| 100 ms                 | 1.1 s  |
+
+The cost is per block rather than per sample: `measure_overall` limits what
+is reported, not what is computed. Reading raw samples into Python and
+computing the levels there took as long (2.6 s with `math.sumprod`, which
+needs Python 3.12) and gives no timestamps. Downmixing to mono first saves a
+third but lets out-of-phase channels cancel.
+
+**Placement.** The seek bar is about 30 pixels high and always shows the
+whole file, so a waveform drawn into it cannot be zoomed, and the marks
+already on it would cover it. A dock panel can be moved to a side, where a
+timeline is too narrow. Between the picture and the control bar, a strip
+has the window's full width and its time axis lines up with the seek bar's.
+In an audio file the picture area is otherwise empty.
+
+## Decision
+
+**Measure with FFmpeg's `astats` in 20 ms blocks**, from the audio stream that
+mpv plays (`ff-index` of the selected track), in a worker thread. The audio
+is resampled to 48 kHz first and cut into blocks of 960 samples. The
+stream's own rate cannot be trusted for the block size: FFmpeg reports
+HE-AAC at half the rate it decodes to, and a block of the wrong length would
+put every level at the wrong time. The peak and the RMS level are measured
+over all channels together. Timestamps are kept with `-copyts` and shifted by
+`Player.start_time`, as for subtitles (ADR 0008). They are read as whole
+samples (`pts` after `asettb=1/48000`), not as `pts_time`, which FFmpeg
+prints with six significant digits: from 10 000 s (2 h 46 min) on it has
+only tenths of a second, and four blocks in five were lost. Even whole
+samples jitter: in Ogg Vorbis, at each switch from long to short blocks
+(which the encoder makes at sharp sounds, such as clicks), FFmpeg's
+timestamps run 10 ms ahead of the samples for a frame or two, although no
+audio is missing; a recording of three hours had 13 681 such places, and
+placing frames by their timestamps left a block empty at some of them. The
+frames follow each other, so each one takes the block after the previous
+one's, and its timestamp moves it only when it is a whole block (20 ms) or
+more away: a real gap in the audio, which then shows as one. The worker posts the
+levels in batches as FFmpeg reports them, so the waveform fills in from the
+start of the file while the rest is still being measured. 20 ms is fine
+enough to see syllables when zoomed in and keeps a two-hour file at about
+22 s on the development machine.
+
+**Cache the levels** next to the subtitle cache (`tarkka/loudness` in the
+user cache directory), under the same key (size, modification time and the
+ends of the file) plus the stream index. Each level is one byte in 0.5 dB
+steps from -100 dB, so two hours take about 700 KB before compression. The
+cache keeps the most recently used 50 MB.
+
+**Draw on a timeline strip owned by the window**, between the picture and the
+control bar. The strip has what every timeline view needs: the playhead,
+the seek bar's marks and ranges (bookmarks, search hits, the A–B loop),
+click to seek, and zoom. Features add *lanes* to it with
+`FeatureContext.add_timeline_lane()`; the waveform is a feature with one
+lane. A lane only draws its content for a given time range, so another
+feature can later draw, for example, subtitle lines under the waveform
+without reading the waveform's data. The strip is hidden while no lane is
+visible.
+
+**Zoom like the picture** (ADR 0011, 0013): the strip starts with the whole
+file; the mouse wheel zooms towards the cursor, dragging pans, a
+double-click shows the whole file again. While zoomed, a thin overview lane
+at the top shows the whole file with the zoomed range framed, like the
+picture's overview inset (P3.2); a click in it moves the view there. During
+playback a zoomed view scrolls to keep the playhead in sight.
+
+**Levels are drawn in dB**, -60 to 0 dB from the centre line outwards, the
+peak lighter and the RMS level darker. On a linear scale a quiet recording
+is a flat line and its pauses cannot be told from its speech.
+
+**Audio files show the waveform in the picture area.** When the media has no
+moving picture (no video track, or only a still image such as cover art),
+the strip takes the picture area's place. Under a video, the strip is shown
+when the user turns it on (View → Waveform, `W`); it is off by default,
+since it takes height from the picture, and the choice is remembered.
+
+**The user sets the heights.** Under a video the strip shares a vertical
+splitter with the picture, so its top edge is dragged like the edge of a
+side panel; the height is remembered. Filling the picture area, the strip
+has a vertical slider at its right edge that narrows the lanes towards the
+centre line (10–100 % of the height, remembered), for recordings whose
+waveform is more readable when it does not reach the edges.
+
+## Consequences
+
+- The first time a long file is opened, its waveform takes some seconds per
+  hour of audio to fill in; later openings read it from the cache at once.
+- Without FFmpeg there is no waveform; the strip says so instead.
+- Only audio inside the media file is measured. An external audio track
+  that mpv loads from another file gets no waveform, and neither does a
+  file that mpv plays from inside an archive (a ZIP file, possibly with a
+  media file's name), which FFmpeg cannot open; the strip says that FFmpeg
+  cannot read the audio.
+- Cache entries of the first format (whose levels past 10 000 s were
+  incomplete) are ignored and measured again.
+- Choosing another audio track measures that track (and caches it
+  separately).
+- The strip mirrors the seek bar's marks, so features keep using
+  `set_seekbar_markers()` and `set_seekbar_range()` and their marks appear
+  in both places.

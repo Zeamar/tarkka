@@ -139,6 +139,13 @@ def _int(value: Any) -> int | None:
     return int(value)
 
 
+def _index(value: Any) -> int | None:
+    """A stream number, which unlike the other numbers may be 0."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
 def _float(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, int | float) or value <= 0:
         return None
@@ -238,6 +245,7 @@ def _audio_track(
         decodable=_decodable(codec, decoders),
         default=bool(entry.get("default")),
         external=bool(entry.get("external")),
+        stream_index=None if entry.get("external") else _index(entry.get("ff-index")),
     )
 
 

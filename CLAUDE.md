@@ -162,4 +162,19 @@ as if it were public already; Git history is permanent.
   `connect()` for a mutex of the same pool: a hang that only faulthandler or
   gdb shows. Never call `gc.enable()` or `gc.collect()` off the GUI thread,
   and never let a worker hold the last reference to a Qt object.
+- Never hide the video widget or the `VideoArea` for media without a
+  moving picture: mpv needs the render context to open the next file. The
+  waveform covers the picture with `VideoArea.set_cover()` instead
+  (ADR 0029).
+- The loudness measuring resamples to 48 kHz before cutting 20 ms blocks:
+  FFmpeg reports HE-AAC at half the rate it decodes to, so blocks counted
+  in the reported rate would drift (ADR 0029).
+- `ametadata` prints `pts_time` with six significant digits, so from
+  10 000 s on it has only tenths of a second. Read `pts` in a known time
+  base (`asettb`) instead. Even `pts` jitters by about 10 ms at Ogg Vorbis
+  block switches with no audio missing, so loudness frames are placed one
+  after another and only a jump of a whole block counts (ADR 0029).
+- A widget hidden before it is added to a `QSplitter` leaves its handle
+  hidden when shown later; call `QSplitter.refresh()` after showing or
+  hiding the timeline strip.
 - Logs: `~/.local/state/tarkka/tarkka.log` and `crash.log`.

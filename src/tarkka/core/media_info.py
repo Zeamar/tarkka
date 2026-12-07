@@ -95,6 +95,9 @@ class AudioTrackInfo:
     decodable: bool | None = None
     default: bool = False
     external: bool = False
+    #: FFmpeg's number for the stream within the media file; None for an
+    #: external track or when the engine does not say.
+    stream_index: int | None = None
 
 
 class AudioStatus(enum.Enum):
@@ -146,6 +149,12 @@ class MediaInfo:
             if not track.still_image:
                 return track
         return None
+
+    @property
+    def has_moving_picture(self) -> bool:
+        """Whether there is video to watch, not just nothing or a still image (cover art)."""
+        video = self.video
+        return video is not None and not video.still_image
 
     @property
     def audio(self) -> AudioTrackInfo | None:

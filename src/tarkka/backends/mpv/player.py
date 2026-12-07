@@ -80,6 +80,14 @@ _LOG_LEVELS: dict[str, int] = {
     "info": logging.INFO,
 }
 
+#: Messages that mpv reports as errors but that are routine, logged at debug
+#: level: (component, start of the message).
+_ROUTINE_MESSAGES: tuple[tuple[str, str], ...] = (
+    # FFmpeg's H.264 decoder, when a seek starts decoding at a keyframe that
+    # refers to frames before it (open GOP); the next frames are whole again.
+    ("ffmpeg/video", "h264: mmco: unref short failure"),
+)
+
 MAX_VOLUME = 100.0
 
 #: Latency (ms) asked of PipeWire for the audio stream (mpv's
@@ -1244,6 +1252,8 @@ class MpvPlayer(Player):
     # Runs on mpv's threads.
     def _on_log(self, level: str, component: str, message: str) -> None:
         severity = _LOG_LEVELS.get(level, logging.DEBUG)
+        if any(component == c and message.startswith(m) for c, m in _ROUTINE_MESSAGES):
+            severity = logging.DEBUG
         log.log(severity, "mpv/%s: %s", component, message.rstrip())
         # mpv gives up on the audio device with this message and deselects
         # the audio track, just as when the audio cannot be decoded.

@@ -175,6 +175,7 @@ def test_file_video_audio_and_subtitles() -> None:
     assert audio.language == "fin"
     # The decoder's parameters replace the container's unknown layout.
     assert (audio.channels, audio.channel_layout, audio.sample_rate) == (1, "mono", 44100)
+    assert audio.stream_index == 1  # FFmpeg's number, for measuring its loudness
     assert info.audio_status is AudioStatus.PLAYING
 
 
@@ -232,6 +233,12 @@ def test_no_audio_track() -> None:
     assert info.audio_tracks == ()
     assert info.audio is None
     assert info.audio_status is AudioStatus.NO_TRACK
+
+
+def test_stream_numbers_start_at_0_and_external_tracks_have_none() -> None:
+    first = build(track_list=[{**AUDIO_ENTRY, "ff-index": 0}]).audio_tracks[0]
+    external = build(track_list=[{**AUDIO_ENTRY, "external": True}]).audio_tracks[0]
+    assert (first.stream_index, external.stream_index) == (0, None)
 
 
 def test_audio_without_a_decoder() -> None:

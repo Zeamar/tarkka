@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMenu,
     QMessageBox,
+    QSplitter,
     QVBoxLayout,
     QWidget,
 )
@@ -56,6 +57,7 @@ from tarkka.ui.control_bar import ControlBar
 from tarkka.ui.feature_host import WindowFeatureContext
 from tarkka.ui.shortcuts_window import ShortcutGroup, ShortcutsWindow, shortcut_groups
 from tarkka.ui.system_info_window import SystemInfoWindow
+from tarkka.ui.timeline_strip import MIN_STRIP_HEIGHT, STRIP_HEIGHT, TimelineStrip
 from tarkka.ui.video_area import VideoArea
 
 log = logging.getLogger(__name__)
@@ -85,6 +87,12 @@ KEY_RESIZE_TO_VIDEO = "window/resize_to_video"
 KEY_CLICK_TO_PAUSE = "video/click_to_pause"
 #: Object names of the panels that the saved dock layout (KEY_WINDOW_STATE) knows.
 KEY_PANELS = "window/panels"
+#: The timeline strip's height under videos, and its lanes' height in percent
+#: when it fills the picture area (ADR 0029).
+KEY_TIMELINE_HEIGHT = "timeline/height"
+KEY_LANE_HEIGHT = "timeline/lane_height"
+#: The picture keeps at least this height when the strip under it is dragged up.
+MIN_VIDEO_HEIGHT = 80
 
 
 def local_paths(mime: QMimeData) -> list[Path]:
@@ -178,11 +186,25 @@ class MainWindow(QMainWindow):
 
         self._video_area = VideoArea(player.create_video_widget())
         self._controls = ControlBar()
+        # Under the picture, its height dragged with a splitter, or over the
+        # picture for media without a moving picture (ADR 0029); hidden while
+        # no lane is shown.
+        self._timeline = TimelineStrip()
+        self._timeline.hide()
+        self._timeline_covers = False
+        self._timeline_under = False
+        self._controls_hidden = False
+        self._splitter = QSplitter(Qt.Orientation.Vertical)
+        self._splitter.setChildrenCollapsible(False)
+        self._splitter.addWidget(self._video_area)
+        self._splitter.addWidget(self._timeline)
+        self._splitter.setStretchFactor(0, 1)
+        self._splitter.setStretchFactor(1, 0)
         central = QWidget()
         layout = QVBoxLayout(central)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        layout.addWidget(self._video_area, 1)
+        layout.addWidget(self._splitter, 1)
         layout.addWidget(self._controls)
         self.setCentralWidget(central)
 
@@ -229,6 +251,10 @@ class MainWindow(QMainWindow):
     @property
     def video_area(self) -> VideoArea:
         return self._video_area
+
+    @property
+    def timeline(self) -> TimelineStrip:
+        return self._timeline
 
     def open_path(self, path: Path) -> None:
         """Open a media file, or add a subtitle file to the current media."""
@@ -586,6 +612,15 @@ class MainWindow(QMainWindow):
         player.subtitle_track_changed.connect(self._check_subtitle_track)
         player.video_size_changed.connect(self._on_video_size_changed)
         player.speed_changed.connect(controls.set_speed)
+        player.position_changed.connect(self._timeline.set_position)
+        player.duration_changed.connect(self._timeline.set_duration)
+        player.media_info_changed.connect(self._place_timeline)
+        self._timeline.seek_requested.connect(lambda seconds: player.seek(seconds))
+        self._timeline.lanes_changed.connect(self._place_timeline)
+        self._timeline.lane_height_changed.connect(
+            lambda percent: self._settings.setValue(KEY_LANE_HEIGHT, percent)
+        )
+        self._splitter.splitterMoved.connect(self._on_timeline_dragged)
 
         controls.play_pause_clicked.connect(player.toggle_pause)
         controls.stop_clicked.connect(player.stop)
@@ -632,6 +667,7 @@ class MainWindow(QMainWindow):
         self._click_to_pause_action.setChecked(
             self._settings.value(KEY_CLICK_TO_PAUSE, True, type=bool)
         )
+        self._timeline.set_lane_height(self._settings.value(KEY_LANE_HEIGHT, 100, type=int))
         volume = self._settings.value(KEY_VOLUME, DEFAULT_VOLUME, type=int)
         muted = self._settings.value(KEY_MUTED, False, type=bool)
         self._player.set_volume(volume)
@@ -713,6 +749,8 @@ class MainWindow(QMainWindow):
 
     def _on_file_loaded(self, path: str) -> None:
         self.setWindowTitle(f"{Path(path).name} — {APP_NAME}")
+        self._timeline.reset_zoom()
+        self._place_timeline()
         self._video_area.set_hint_visible(False)
         self._controls.set_media_loaded(True)
         self._close_action.setEnabled(True)
@@ -764,6 +802,8 @@ class MainWindow(QMainWindow):
         self._resize_to_video_pending = False
         self._pending_subtitles = []
         self.setWindowTitle(APP_NAME)
+        self._timeline.clear()
+        self._place_timeline()
         self._video_area.set_hint_visible(True)
         self._controls.set_media_loaded(False)
         self._close_action.setEnabled(False)
@@ -861,14 +901,59 @@ class MainWindow(QMainWindow):
     def _on_hide_timeout(self) -> None:
         if not self.isFullScreen():
             return
-        if self._controls.underMouse():
+        strip = self._timeline
+        if self._controls.underMouse() or (
+            strip.isVisible() and not self._timeline_covers and strip.underMouse()
+        ):
             self._hide_timer.start()
             return
         self._set_controls_hidden(True)
 
     def _set_controls_hidden(self, hidden: bool) -> None:
+        self._controls_hidden = hidden
         self._controls.setVisible(not hidden)
         self._video_area.set_cursor_hidden(hidden)
+        self._place_timeline()
+
+    def _place_timeline(self) -> None:
+        """Show the timeline strip under the picture, over it, or not at all (ADR 0029).
+
+        It is shown while media is open and a lane is visible. Media without
+        a moving picture (an audio file, perhaps with cover art) gets the
+        strip in the picture area; under a video it hides with the controls
+        in fullscreen.
+        """
+        info = self._player.media_info
+        shown = self._player.has_media and self._timeline.has_visible_lanes
+        covers = shown and info is not None and not info.has_moving_picture
+        if covers != self._timeline_covers:
+            self._timeline_covers = covers
+            self._timeline.set_fills_area(covers)
+            if covers:
+                self._video_area.set_cover(self._timeline)  # takes it out of the splitter
+            else:
+                self._video_area.set_cover(None)
+                self._splitter.addWidget(self._timeline)
+                self._splitter.setStretchFactor(1, 0)
+        visible = shown and (covers or not self._controls_hidden)
+        self._timeline.setVisible(visible)
+        self._splitter.refresh()  # shows or hides the handle with the strip
+        under = visible and not covers
+        if under and not self._timeline_under:
+            self._apply_timeline_height()
+        self._timeline_under = under
+
+    def _apply_timeline_height(self) -> None:
+        """Give the strip under the picture the height it was last dragged to."""
+        total = sum(self._splitter.sizes())
+        if total <= 0:
+            return
+        saved = self._settings.value(KEY_TIMELINE_HEIGHT, STRIP_HEIGHT, type=int)
+        height = max(MIN_STRIP_HEIGHT, min(saved, total - MIN_VIDEO_HEIGHT))
+        self._splitter.setSizes([total - height, height])
+
+    def _on_timeline_dragged(self, _position: int, _index: int) -> None:
+        self._settings.setValue(KEY_TIMELINE_HEIGHT, self._timeline.height())
 
     # -- Qt event handlers -----------------------------------------------------
 

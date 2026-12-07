@@ -37,6 +37,9 @@ every file; hide the panels you do not need.
   from 0.1× to 4×, and an A–B loop.
 - **Hear speech better:** an equalizer with presets for listening, and
   filters against low rumble, mains hum and steady noise.
+- **See the whole recording's loudness:** a zoomable waveform shows where
+  people speak and where it is quiet; click to jump there. Audio files show
+  it in place of the picture, videos under it with `W`.
 - **Screenshots of what you see,** zoomed and adjusted, or of the whole
   frame at full size.
 - **Know the file:** media information (codecs, the real resolution, frame

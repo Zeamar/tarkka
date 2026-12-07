@@ -9,6 +9,7 @@ from tarkka.features.api import (
     FeatureContext,
     FeatureSettings,
     PanelArea,
+    TimelineLane,
     VideoSurface,
 )
 
@@ -23,6 +24,7 @@ def builtin_features() -> list[Feature]:
     from tarkka.features.picture import PictureFeature
     from tarkka.features.screenshot import ScreenshotFeature
     from tarkka.features.transcript import TranscriptFeature
+    from tarkka.features.waveform import WaveformFeature
 
     return [
         TranscriptFeature(),
@@ -33,6 +35,7 @@ def builtin_features() -> list[Feature]:
         MediaInfoFeature(),
         AudioMeterFeature(),
         AudioFeature(),
+        WaveformFeature(),
     ]
 
 
@@ -42,6 +45,7 @@ __all__ = [
     "FeatureContext",
     "FeatureSettings",
     "PanelArea",
+    "TimelineLane",
     "VideoSurface",
     "builtin_features",
 ]

@@ -21,6 +21,7 @@ on:
       - ".github/workflows/release-builds.yml"
       - "packaging/**"
       - "src/tarkka/core/bundle.py"
+      - "src/tarkka/core/loudness/**"
       - "src/tarkka/backends/mpv/library.py"
       - "src/tarkka/backends/mpv/equalizer.py"
       - "src/tarkka/backends/mpv/cleanup.py"
@@ -171,14 +172,15 @@ jobs:
           python -m pytest -q -m "not integration"
 
       # The code paths that differ on Windows: FFmpeg pipes and processes,
-      # finding bundled files, loading libmpv, and the equalizer's and the
-      # clean-up's audio filters (newer mpv and FFmpeg than on Linux). Rendering needs a real GPU.
+      # finding bundled files, loading libmpv, the equalizer's and the
+      # clean-up's audio filters, and the waveform's astats measuring (newer
+      # mpv and FFmpeg than on Linux). Rendering needs a real GPU.
       - name: FFmpeg and bundling tests
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
           $env:PATH = "$PWD\build\native;$env:PATH"
-          python -m pytest -q -m integration tests/test_subtitle_extraction.py tests/test_bundle.py tests/test_system_info.py "tests/test_mpv_player.py::test_the_equalizer_changes_the_level_live_and_keeps_it_across_seeks_and_files" "tests/test_mpv_player.py::test_the_clean_up_filters_work_live_before_the_equalizer_and_stay_across_files"
+          python -m pytest -q -m integration tests/test_subtitle_extraction.py tests/test_loudness.py tests/test_bundle.py tests/test_system_info.py "tests/test_mpv_player.py::test_the_equalizer_changes_the_level_live_and_keeps_it_across_seeks_and_files" "tests/test_mpv_player.py::test_the_clean_up_filters_work_live_before_the_equalizer_and_stay_across_files"
 
       - name: Build and check the zip
         run: python packaging/build.py ${{ env.EXPECT_TAG }}

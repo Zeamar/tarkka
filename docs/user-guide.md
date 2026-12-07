@@ -70,10 +70,47 @@ download instructions.
   resolution (stored and display size), frame rate, bit depth, colour
   properties, every audio and subtitle track. It says plainly when a file
   has no audio track or its audio cannot be decoded.
+- **Waveform** of the whole file's loudness, to find speech, pauses and
+  loud moments at a glance (see below).
 - **Audio level meter** on the control bar, per channel. It measures the
   file's own signal, regardless of Tarkka's volume and mute, so you can
   tell a silent file from a muted or misrouted system. With the equalizer
   or the clean-up filters in use, it shows the level after them.
+
+## Waveform
+
+The waveform shows how loud the sound is over the whole file: where people
+speak, where it is quiet, where something loud happens. An audio file
+without a moving picture (only sound, perhaps with cover art) shows it in
+place of the picture. Under a video it is off at first; View → Waveform
+(`W`) shows it in a strip between the picture and the control bar, and
+Tarkka remembers the choice. Drag the strip's top edge to make it higher or
+lower, as with the side panels. In fullscreen the strip hides with the
+control bar. In place of the picture, the slider at the right edge makes
+the waveform lower, towards the centre line, if it reads better that way.
+Both heights are remembered.
+
+It is drawn on a decibel scale from the centre line outwards: the centre is
+-60 dB, the edges are full scale. The lighter outline is the peak level and
+the darker body the average (RMS) level, so speech stands out from the
+pauses even in a quiet recording. Bookmarks, search hits and the A–B loop
+are marked on it as on the seek bar, and the line across it is the
+current position.
+
+On the waveform, a click jumps to that moment, the wheel zooms in and out
+around the cursor, and dragging moves a zoomed view; a double-click shows
+the whole file again. While zoomed, a thin overview of the whole file
+appears at the top with a frame around the part shown; a click there moves
+the view. The zoomed view follows playback.
+
+The waveform is measured with FFmpeg when a file is first shown with it,
+which takes a few seconds for an hour of sound; it fills in from the start
+while the rest is measured. The result is kept in Tarkka's cache, so the
+next time it is there at once. Another audio track is measured on its own.
+Audio from a separate file (an external audio track) is not measured, and
+neither is a file that is really an archive (a ZIP file, perhaps renamed to
+look like a video): mpv plays it from inside the archive, but FFmpeg cannot
+read it. Extract the media file from the archive to get its waveform.
 
 ## Audio
 
@@ -151,6 +188,7 @@ while the list is open.
 | `1` | Actual size, 1:1 (shows the resolution) |
 | `P` | Show / hide the Picture panel |
 | `A` | Show / hide the Audio panel (clean-up, equalizer) |
+| `W` | Show / hide the waveform under videos |
 | `Ctrl+S` | Screenshot of the view (as shown) |
 | `Ctrl+Shift+S` | Screenshot of the whole frame (full size) |
 | `B` | Bookmark the current frame |
@@ -176,7 +214,8 @@ with a click on the video" turns this off), the wheel zooms towards the
 cursor, dragging with the left button pans while zoomed, the middle button
 fits the whole frame again, and a double-click toggles fullscreen. Over the
 seek bar, the time under the cursor is shown above it, with the note of a
-bookmark when the cursor is on one.
+bookmark when the cursor is on one. On the waveform, a click jumps, the wheel
+zooms, dragging pans while zoomed and a double-click shows the whole file.
 
 ## Command-line options
 

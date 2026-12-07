@@ -22,6 +22,7 @@ from PySide6.QtCore import QSettings, qVersion
 from tarkka import __version__
 from tarkka.core import bundle
 from tarkka.core.bookmarks import default_data_dir
+from tarkka.core.loudness.cache import default_cache_dir as default_loudness_cache_dir
 from tarkka.core.subtitles.cache import default_cache_dir
 from tarkka.core.subtitles.ffmpeg import FfmpegTools
 from tarkka.diagnostics import CRASH_FILE_NAME, LOG_FILE_NAME, default_log_dir
@@ -56,7 +57,7 @@ def collect() -> tuple[list[tuple[str, str]], bool]:
 
     tools = FfmpegTools.find()
     if tools is None:
-        lines.append(("FFmpeg programs", "NOT FOUND (subtitles inside videos cannot be read)"))
+        lines.append(("FFmpeg programs", "NOT FOUND (no subtitles from inside files, no waveform)"))
         complete = False
     else:
         origin = "bundled" if tools.bundled else "system"
@@ -69,6 +70,7 @@ def collect() -> tuple[list[tuple[str, str]], bool]:
         ("Log file", str(log_dir / LOG_FILE_NAME)),
         ("Crash log", str(log_dir / CRASH_FILE_NAME)),
         ("Subtitle cache", str(default_cache_dir())),
+        ("Waveform cache", str(default_loudness_cache_dir())),
         ("Bookmarks fallback", str(default_data_dir())),
         ("Screenshots (default)", str(default_screenshot_folder())),
         ("Settings", QSettings().fileName()),

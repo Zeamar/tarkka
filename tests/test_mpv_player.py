@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import time
 from collections.abc import Iterator
@@ -712,6 +713,17 @@ def test_failed_audio_device_is_reported(qtbot, player: MpvPlayer, video_clip: P
     player._on_log("error", "cplayer", "Could not open/initialize audio device -> no sound.")
     info = media_info(qtbot, player, lambda i: i.audio_output_failed)
     assert info.audio_output_failed
+
+
+def test_routine_decoder_errors_are_logged_for_debugging_only(
+    player: MpvPlayer, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="tarkka.backends.mpv.player")
+    player._on_log("error", "ffmpeg/video", "h264: mmco: unref short failure\n")
+    player._on_log("error", "ffmpeg/video", "h264: something else\n")
+    levels = {record.getMessage(): record.levelno for record in caplog.records}
+    assert levels["mpv/ffmpeg/video: h264: mmco: unref short failure"] == logging.DEBUG
+    assert levels["mpv/ffmpeg/video: h264: something else"] == logging.ERROR
 
 
 def collect_levels(qtbot, player: MpvPlayer, seconds: float) -> list:
