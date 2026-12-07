@@ -360,10 +360,19 @@ def issue_with(*findings: Any, open: bool = True) -> Any:
     return Issue(3, report(*findings).body(), open)
 
 
-def test_a_new_issue_is_assigned() -> None:
+OPENED = "opened #7 and commented on what is new"
+
+
+def test_a_new_issue_is_assigned_and_its_list_commented() -> None:
     issues = FakeIssues()
-    assert check_upstream.sync_issue(issues, report(POINT), "maintainer") == "opened #7"
-    assert issues.calls == [("create", check_upstream.TITLE, "maintainer")]
+    assert check_upstream.sync_issue(issues, report(POINT, NEWER), "maintainer") == OPENED
+    assert issues.calls[0] == ("create", check_upstream.TITLE, "maintainer")
+    # The assignment's e-mail shows no list; the comment's e-mail does.
+    kind, number, comment = issues.calls[1]
+    assert (kind, number) == ("comment", 7)
+    assert "- ffmpeg 9.1.1 (point release)" in comment
+    assert "- libplacebo 7.387.0" in comment
+    assert len(issues.calls) == 2
 
 
 def test_no_issue_when_every_pin_is_current() -> None:
@@ -407,12 +416,16 @@ def test_an_issue_closed_by_hand_stays_closed_until_something_is_new() -> None:
     issues = FakeIssues(issue_with(POINT, open=False))
     assert check_upstream.sync_issue(issues, report(POINT)) == "nothing new to report"
     assert issues.calls == []
-    assert check_upstream.sync_issue(issues, report(POINT, NEWER)) == "opened #7"
+    assert check_upstream.sync_issue(issues, report(POINT, NEWER)) == OPENED
+    # The comment lists only what is new since the issue was closed.
+    comment = issues.calls[-1][2]
+    assert "libplacebo" in comment
+    assert "ffmpeg" not in comment
 
 
 def test_after_an_issue_closed_as_current_the_next_update_opens_one() -> None:
     issues = FakeIssues(Issue(3, report(Finding(FFMPEG)).body(), False))
-    assert check_upstream.sync_issue(issues, report(POINT)) == "opened #7"
+    assert check_upstream.sync_issue(issues, report(POINT)) == OPENED
 
 
 class FakeResponse(io.BytesIO):

@@ -105,3 +105,12 @@ Alternatives considered:
 - **Keeping the scheduled workflow alive** with a commit or an API call
   from the workflow itself. A commit adds noise to the history; the API
   call needs `actions: write` and relies on undocumented behaviour.
+
+## Follow-up 2026-12-07: a comment on the new issue
+
+The first run opened the issue and assigned it to the owner. The owner was
+e-mailed only "Assigned #13 to @…", without the list; there was no e-mail
+about the new issue itself, presumably because the owner does not watch
+all activity in the repository. The assignment subscribes the owner to
+the issue, so comments arrive with their text. A new issue therefore gets
+a comment at once that lists what is new, as later comments do.
