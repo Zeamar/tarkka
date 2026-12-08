@@ -59,7 +59,10 @@ as if it were public already; Git history is permanent.
   getting started. Feature details and every shortcut go in
   `docs/user-guide.md`; source and release steps in `docs/development.md`.
 - When a requirement is implemented, update its status in
-  `docs/requirements.md` and add a line to `CHANGELOG.md`. Record significant
+  `docs/requirements.md` and add a line to `CHANGELOG.md` if users notice
+  the change. The changelog's section becomes the release notes, so
+  project upkeep that changes nothing in the program or the packages
+  (workflows, notices to the maintainer) stays out. Record significant
   choices as a new ADR.
 
 ## Pitfalls
