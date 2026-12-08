@@ -107,7 +107,8 @@ package.
   teletext subtitles (libzvbi), codec2, tracker music (libopenmpt) or SVG
   images, no longer play on Linux, as on Windows. Common formats use
   FFmpeg's own decoders; AV1 uses dav1d. DVD and Blu-ray folders and
-  images, and media inside archives, no longer open.
+  images, and media inside archives, no longer open (archives open again
+  since [ADR 0033](0033-media-inside-archives.md)).
 - VA-API stops working when a distribution's drivers are built for a
   newer VA-API than the bundled libva knows, until the pin is raised;
   software decoding is the default ([ADR 0005](0005-software-decoding-by-default.md)).

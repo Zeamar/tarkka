@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 import math
 import time
+import zipfile
 from collections.abc import Iterator
 from itertools import pairwise
 from pathlib import Path
@@ -257,6 +258,21 @@ def test_display_size_from_video_params() -> None:
     # The render API rotates by itself and reports the rotation separately.
     assert display_size_from_video_params({"dw": 320, "dh": 240, "rotate": 270}) == (240, 320)
     assert display_size_from_video_params({"dw": 0, "dh": 0}) is None
+
+
+@pytest.mark.parametrize("compression", [zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED])
+def test_media_inside_a_zip_archive_plays(
+    qtbot, player: MpvPlayer, video_clip: Path, tmp_path: Path, compression: int
+) -> None:
+    """mpv opens media inside archives through libarchive (ADR 0033), here a
+    ZIP file named like a video."""
+    archive = tmp_path / "clip-in-a-zip.mov"
+    with zipfile.ZipFile(archive, "w", compression) as zipped:
+        zipped.write(video_clip, "clip.mkv")
+    load(qtbot, player, archive)
+    qtbot.waitUntil(lambda: player.duration > 0, timeout=TIMEOUT_MS)
+    assert player.duration == pytest.approx(CLIP_SECONDS, abs=0.2)
+    qtbot.waitUntil(lambda: player.video_size == (320, 240), timeout=TIMEOUT_MS)
 
 
 def test_video_size_is_reported(qtbot, player: MpvPlayer, video_clip: Path) -> None:

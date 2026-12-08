@@ -186,4 +186,9 @@ as if it were public already; Git history is permanent.
   rather than a fixed time. Run the tests against the built libraries
   with `TARKKA_TEST_LIBMPV`, `TARKKA_TEST_FFMPEG` and `PATH`
   (docs/development.md); the built FFmpeg cannot make the test media.
+- mpv tries libarchive on every file except Matroska before FFmpeg
+  (ADR 0033). Without a filter's library, libarchive runs `xz`, `bzip2`
+  or `gzip` from the search path (on Windows also the current folder), so
+  `build_media.py` links liblzma and libbz2 into it and checks the built
+  library for those commands; keep both when changing the build.
 - Logs: `~/.local/state/tarkka/tarkka.log` and `crash.log`.

@@ -44,9 +44,8 @@ All notable changes are documented here. The format follows
   Tarkka uses, as for Windows, instead of Ubuntu's packages with all their
   libraries, and the bundled Python's libraries no longer carry debug
   information. Linux now has the same mpv and FFmpeg as Windows; VA-API
-  finds the drivers on more distributions. Teletext subtitles, DVD and
-  Blu-ray discs and media inside archives no longer play (ADR 0031,
-  ADR 0032).
+  finds the drivers on more distributions. Teletext subtitles and DVD and
+  Blu-ray discs no longer play (ADR 0031, ADR 0032).
 - Releases attach one source archive for the media libraries of both
   packages, `tarkka-<version>-media-sources.tar`, instead of a Windows one.
 - Windows: GNU libiconv 1.19.1 (was 1.18), with a fix in its GB18030
@@ -55,6 +54,13 @@ All notable changes are documented here. The format follows
 
 ### Fixed
 
+- Media inside ZIP, RAR, 7z and ISO files plays again, also when the
+  archive is named like a video. The Windows package had lost this in
+  0.4.2 when its libmpv came to be built from source, and the AppImage
+  would have lost it with its own build. libarchive 3.8.11 is bundled
+  with liblzma and libbz2 linked in, so it never runs external programs.
+  The waveform and the transcript of embedded subtitles still need the
+  media file itself (ADR 0033).
 - The audio dropout where the A–B loop jumps back from the end to the start
   is about a quarter as long on Linux with PipeWire (about 11 ms instead of
   43 ms). mpv always lets the audio run dry at the jump in a video file, so
