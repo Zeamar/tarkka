@@ -86,6 +86,8 @@ def main() -> int:
     run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
          "--distpath", str(DIST), "--workpath", str(BUILD / "pyinstaller"),
          str(PACKAGING / "tarkka.spec")])  # fmt: skip
+    if platform_name == "linux":
+        strip_symbols(BUNDLE / "_internal")
     add_licences(platform_name)
     write_readme(version)
     check_bundle(platform_name)
@@ -242,6 +244,53 @@ def write_windows_version_info(version: str) -> None:
         ")\n",
         encoding="utf-8",
     )
+
+
+# -- symbols ---------------------------------------------------------------------
+
+
+def strip_symbols(folder: Path) -> None:
+    """Strip the bundled shared libraries that still have a symbol table (ADR 0032).
+
+    The Python from actions/setup-python keeps its symbols and debug information
+    in libpython and its extension modules, and PySide6's ICU libraries keep
+    their symbols. Every other library is left as it is: libmpv, FFmpeg and
+    their libraries, which build_media.py strips before patchelf sets their
+    RUNPATH, and Ubuntu's, which the notices identify by their content.
+    """
+    libraries = [
+        path
+        for path in sorted(folder.rglob("*.so*"))
+        if path.is_file() and not path.is_symlink() and ".symtab" in elf_section_names(path)
+    ]
+    if not libraries:
+        return
+    if shutil.which("strip") is None:
+        raise SystemExit(f"strip (GNU binutils) is needed: {libraries[0].name} has symbols")
+    before = sum(path.stat().st_size for path in libraries)
+    subprocess.run(["strip", "--strip-unneeded", *map(str, libraries)], check=True)
+    after = sum(path.stat().st_size for path in libraries)
+    print(f"Stripped {len(libraries)} libraries: {before / 1e6:.1f} MB -> {after / 1e6:.1f} MB")
+
+
+def elf_section_names(path: Path) -> set[str]:
+    """The section names of a 64-bit little-endian ELF file; empty for any other file."""
+    with path.open("rb") as file:
+        header = file.read(64)
+        if len(header) < 64 or header[:6] != b"\x7fELF\x02\x01":
+            return set()
+        (table_offset,) = struct.unpack_from("<Q", header, 0x28)
+        entry_size, count, names_index = struct.unpack_from("<HHH", header, 0x3A)
+        file.seek(table_offset)
+        table = file.read(entry_size * count)
+        # Each section header starts with sh_name, then sh_offset and sh_size at 24.
+        sections = [struct.unpack_from("<I20xQQ", table, i * entry_size) for i in range(count)]
+        if names_index >= count:
+            return set()
+        _, names_offset, names_size = sections[names_index]
+        file.seek(names_offset)
+        names = file.read(names_size)
+    return {names[start : names.index(b"\0", start)].decode() for start, _, _ in sections}
 
 
 # -- licences --------------------------------------------------------------------
