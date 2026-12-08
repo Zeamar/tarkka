@@ -207,6 +207,44 @@ def test_a_date_version_has_no_point_releases() -> None:
     assert (finding.point, finding.newest) == (None, Release("20260301", "20260301"))
 
 
+def libva_releases(*extra: str) -> list[Any]:
+    return check_upstream.releases_from_tags(answer("libva-tags.txt") + tags(*extra), "{version}")
+
+
+def test_old_tags_named_after_a_date_are_not_newer_releases() -> None:
+    releases = libva_releases()
+    # The tags read as versions (2010's 20101216_5.3.0.0033) ...
+    assert versions(releases) == [
+        "1.8.3",
+        "2.23.0",
+        "2.24.0",
+        "2.24.1",
+        "04032009",
+        "20090306",
+        "20090625.5.1.0.0111",
+        "20090820.5.1.0.0120.1",
+        "20101216.5.3.0.0033",
+        "20110104.5.3.0.0035",
+    ]
+    # ... but not for a pin that is no date.
+    libva = component("media.libva", "2.24.1", github="intel/libva")
+    assert check_upstream.compare(libva, releases) == Finding(libva)
+    finding = check_upstream.compare(libva, libva_releases("2.24.2", "2.25.0"))
+    assert finding.point == Release("2.24.2", "2.24.2")
+    assert finding.newest == Release("2.25.0", "2.25.0")
+
+
+def test_a_date_pin_still_compares_dates() -> None:
+    assert check_upstream.is_date("20251108")
+    assert check_upstream.is_date("04032009")
+    assert check_upstream.is_date("20110104.5.3.0.0035")
+    assert not check_upstream.is_date("2.24.1")
+    assert not check_upstream.is_date("2026.1")
+    runtime = component("linux.runtime", "20090306", github="AppImage/type2-runtime")
+    finding = check_upstream.compare(runtime, libva_releases())
+    assert finding.newest == Release("20110104.5.3.0.0035", "20110104_5.3.0.0035")
+
+
 def test_a_pin_missing_upstream_means_the_settings_are_wrong() -> None:
     finding = check_upstream.compare(component(version="9.1.5"), ffmpeg_releases())
     assert finding.error is not None

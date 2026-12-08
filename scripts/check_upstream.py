@@ -22,7 +22,11 @@ Each entry in dependencies.toml says where its releases are found:
 A version is numbers separated by dots; in tags, dashes and underscores also
 separate them (FreeType's VER-2-15-0). Tags with anything else, such as
 release candidates (v0.42.0-rc1) and development markers (n9.2-dev), are not
-releases. A newer release with the same first two numbers as the pin (FFmpeg
+releases. A version whose first number has eight digits is a date (the
+AppImage runtime's 20251108). Dates count only for an entry whose pinned
+version is a date: some repositories also keep old tags named after a date
+(libva's 20110104_5.3.0.0035), which would otherwise rank above every real
+release. A newer release with the same first two numbers as the pin (FFmpeg
 9.1.1 for 9.1) is a point release; point releases usually carry the security
 fixes.
 
@@ -76,6 +80,7 @@ UPSTREAM_KEYS = {"github", "git", "tag", "listing", "file", "notes", "follows"}
 SOURCE_KEYS = ("github", "git", "listing", "follows")
 VERSION = re.compile(r"[0-9]+(?:[._-][0-9]+)*")
 SEPARATOR = re.compile(r"[._-]")
+DATE = re.compile(r"[0-9]{8}")
 
 # (kind, url) -> text: kind "git" lists a repository's tags, "listing" reads a page.
 Fetch = Callable[[str, str], str]
@@ -152,6 +157,11 @@ def comparable(text: str) -> tuple[int, ...]:
     return tuple(numbers)
 
 
+def is_date(version: str) -> bool:
+    """Whether the version's first number is a date (20251108, or 04032009)."""
+    return DATE.fullmatch(SEPARATOR.split(version, maxsplit=1)[0]) is not None
+
+
 def version_pattern(template: str) -> re.Pattern[str]:
     before, _, after = template.partition("{version}")
     return re.compile(re.escape(before) + "(" + VERSION.pattern + ")" + re.escape(after))
@@ -191,6 +201,9 @@ def releases_from_listing(html: str, template: str) -> list[Release]:
 
 def compare(component: Component, releases: Iterable[Release]) -> Finding:
     releases = list(releases)
+    if not is_date(component.version):
+        # Old tags named after a date, such as libva's 20110104_5.3.0.0035.
+        releases = [r for r in releases if not is_date(r.version)]
     pinned = comparable(component.version)
     if not any(r.numbers == pinned for r in releases):
         return Finding(
