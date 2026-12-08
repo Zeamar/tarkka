@@ -4,6 +4,8 @@ All notable changes are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
 ## [0.5.0] - 2026-12-08
 
 The first extensions of phase 5, for listening closely: an equalizer with
