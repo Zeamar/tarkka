@@ -39,6 +39,7 @@ be appended as a dated follow-up section.
 | [0030](0030-notice-of-upstream-updates.md) | Notice of upstream updates to the bundled components | accepted |
 | [0031](0031-linux-media-libraries-from-source.md) | Linux media libraries built from pinned sources | accepted |
 | [0032](0032-stripped-libraries-in-the-appimage.md) | Stripped libraries in the AppImage | accepted |
+| [0033](0033-media-inside-archives.md) | Media inside archives | accepted |
 
 Template for a new record:
 

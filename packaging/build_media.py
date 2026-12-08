@@ -262,6 +262,69 @@ def build_ffmpeg(build: Build, *options: str) -> None:
     run(["make", "install"], build.env(), cwd=directory)
 
 
+def build_libarchive(build: Build) -> None:
+    """libarchive, for media inside ZIP, RAR, 7z and ISO files (ADR 0033).
+
+    liblzma and libbz2 are linked into it statically. mpv asks libarchive
+    for the xz and bzip2 filters, and without those libraries libarchive
+    runs external ``xz`` and ``bzip2`` programs instead, looked up on the
+    search path, which on Windows includes the current folder.
+    """
+    windows = build.platform == "windows"
+    cross = [f"--host={HOST}", f"CC={CC}"] if windows else ["--with-pic"]
+    build_autotools(
+        build, "xz", *cross, "--disable-shared", "--enable-static",
+        "--disable-xz", "--disable-xzdec", "--disable-lzmadec", "--disable-lzmainfo",
+        "--disable-lzma-links", "--disable-scripts", "--disable-doc", "--disable-nls",
+    )  # fmt: skip
+
+    print("== bzip2", flush=True)
+    source = build.sources / "bzip2"
+    tools = [f"CC={CC}", f"AR={HOST}-ar", f"RANLIB={HOST}-ranlib"] if windows else []
+    # BZ_EXPORT gives plain declarations in bzlib.h on Windows instead of
+    # pointers for loading a DLL at run time.
+    cflags = "-O2 -D_FILE_OFFSET_BITS=64 " + ("-DBZ_EXPORT" if windows else "-fPIC")
+    run(["make", f"-j{JOBS}", "libbz2.a", *tools, f"CFLAGS={cflags}"], build.env(), cwd=source)
+    for name, folder in (("bzlib.h", "include"), ("libbz2.a", "lib")):
+        (build.prefix / folder).mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source / name, build.prefix / folder / name)
+
+    platform_options = (
+        [*cross, "--without-cng", "--without-xmllite", f"--with-libiconv-prefix={build.prefix}",
+         # libtool links a DLL only against import libraries unless told otherwise.
+         "lt_cv_deplibs_check_method=pass_all"]
+        if windows else []
+    )  # fmt: skip
+    build_autotools(
+        build, "libarchive", *platform_options,
+        f"CPPFLAGS=-I{build.prefix}/include" + (" -DBZ_EXPORT" if windows else ""),
+        f"LDFLAGS=-L{build.prefix}/lib",
+        "--disable-bsdtar", "--disable-bsdcat", "--disable-bsdcpio", "--disable-bsdunzip",
+        "--disable-acl", "--disable-xattr", "--disable-posix-regex-lib", "--disable-rpath",
+        "--with-zlib", "--with-bz2lib", "--with-lzma", "--without-zstd", "--without-lz4",
+        "--without-libb2", "--without-openssl", "--without-xml2", "--without-expat",
+    )  # fmt: skip
+    check_no_external_filters(build.prefix)
+
+
+#: The programs libarchive runs for the filters mpv asks for when it was built
+#: without their library.
+EXTERNAL_FILTER_COMMANDS = (b"gzip -d", b"bzip2 -d", b"xz -d")
+
+
+def check_no_external_filters(prefix: Path) -> None:
+    """Fail if the built libarchive would run an external program for a filter.
+
+    libarchive compiles in a filter's command only when the library is missing.
+    """
+    candidates = (*prefix.glob("bin/libarchive*.dll"), *prefix.glob("lib/libarchive.so.*"))
+    library = next(path for path in candidates if not path.is_symlink())
+    content = library.read_bytes()
+    for command in EXTERNAL_FILTER_COMMANDS:
+        if command in content:
+            raise SystemExit(f"{library.name} would run the external '{command.decode()}'")
+
+
 LIBPLACEBO_OPTIONS = (
     "-Dopengl=enabled", "-Dlcms=enabled", "-Dvulkan=disabled", "-Dd3d11=disabled",
     "-Dglslang=disabled", "-Dshaderc=disabled", "-Dlibdovi=disabled", "-Dunwind=disabled",
@@ -358,6 +421,7 @@ def build_windows(build: Build) -> None:
         "--extra-libs=-liconv",
     )  # fmt: skip
     build_meson(build, "libplacebo", *LIBPLACEBO_OPTIONS)
+    build_libarchive(build)
     build_meson(
         build, "mpv", *MPV_OPTIONS,
         # No d3d-hwaccel: its vf_d3d11vpp needs the D3D11 renderer's helpers,
@@ -365,6 +429,7 @@ def build_windows(build: Build) -> None:
         # anyway (ADR 0005).
         *(f"-D{name}=enabled" for name in (
             "gl", "plain-gl", "gl-win32", "wasapi", "iconv", "lcms2", "zlib", "win32-threads",
+            "libarchive",
         )),
     )  # fmt: skip
 
@@ -513,11 +578,12 @@ def build_linux(build: Build) -> None:
         "--enable-ffnvcodec", "--enable-nvdec",
     )  # fmt: skip
     build_meson(build, "libplacebo", *LIBPLACEBO_OPTIONS)
+    build_libarchive(build)
     build_meson(
         build, "mpv", *MPV_OPTIONS,
         # vaapi-drm needs mpv's drm feature (libdrm and libdisplay-info).
         *(f"-D{name}=enabled" for name in (
-            "gl", "plain-gl", "iconv", "lcms2", "zlib", "vector",
+            "gl", "plain-gl", "iconv", "lcms2", "zlib", "vector", "libarchive",
             "pipewire", "pulse", "alsa",
             "drm", "vaapi", "vaapi-drm", "cuda-hwaccel", "cuda-interop",
         )),

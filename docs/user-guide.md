@@ -13,6 +13,11 @@ download instructions.
   current video.
 - Practically every video and audio format plays, thanks to
   [mpv](https://mpv.io) and FFmpeg.
+- Media inside a ZIP, RAR (also split into parts), 7z or ISO file plays
+  without extracting it, also when the archive is named like a video.
+  Encrypted archives do not open. The transcript of embedded subtitles
+  and the waveform need the media file itself: extract it from the
+  archive to get them.
 - File → Close (`Ctrl+W`) closes the file and keeps the window open.
 
 ## Playback
@@ -108,9 +113,9 @@ which takes a few seconds for an hour of sound; it fills in from the start
 while the rest is measured. The result is kept in Tarkka's cache, so the
 next time it is there at once. Another audio track is measured on its own.
 Audio from a separate file (an external audio track) is not measured, and
-neither is a file that is really an archive (a ZIP file, perhaps renamed to
-look like a video): mpv plays it from inside the archive, but FFmpeg cannot
-read it. Extract the media file from the archive to get its waveform.
+neither is media inside an archive (a ZIP file, perhaps named like a
+video): it plays, but FFmpeg cannot read it. Extract the media file from
+the archive to get its waveform.
 
 ## Audio
 

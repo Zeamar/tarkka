@@ -214,6 +214,40 @@ into = "libplacebo/3rdparty/markupsafe"
 build_only = true
 upstream.follows = "libplacebo"
 
+[media.xz]
+platforms = ["windows", "linux"]
+name = "XZ Utils (liblzma, linked into libarchive)"
+version = "5.8.5"
+url = "https://github.com/tukaani-project/xz/releases/download/v5.8.5/xz-5.8.5.tar.xz"
+sha256 = "753b33d20371fc0765e202763ef7771000b255fcb0b73951cf8c2baa86be47d2"
+licence = "0BSD"
+licences = { "COPYING" = "xz-COPYING.txt", "COPYING.0BSD" = "xz-COPYING.0BSD.txt" }
+upstream.github = "tukaani-project/xz"
+upstream.tag = "v{version}"
+
+[media.bzip2]
+platforms = ["windows", "linux"]
+name = "bzip2 (libbz2, linked into libarchive)"
+version = "1.0.8"
+url = "https://sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz"
+sha256 = "ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269"
+licence = "bzip2-1.0.6"
+licences = { "LICENSE" = "bzip2-LICENSE.txt" }
+upstream.listing = "https://sourceware.org/pub/bzip2/"
+upstream.file = "bzip2-{version}.tar.gz"
+upstream.notes = "https://sourceware.org/bzip2/"
+
+[media.libarchive]
+platforms = ["windows", "linux"]
+name = "libarchive"
+version = "3.8.11"
+url = "https://github.com/libarchive/libarchive/releases/download/v3.8.11/libarchive-3.8.11.tar.xz"
+sha256 = "a3dc0872b1b39da34dc18ef1b944f0f11ffd37425d70ae04be679279f1cf43d2"
+licence = "BSD-2-Clause (some files public domain or under other permissive terms, see COPYING)"
+licences = { "COPYING" = "libarchive-COPYING.txt" }
+upstream.github = "libarchive/libarchive"
+upstream.tag = "v{version}"
+
 [media.mpv]
 platforms = ["windows", "linux"]
 name = "mpv (libmpv)"
