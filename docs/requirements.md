@@ -131,9 +131,9 @@ phase; 0.4.0, after phases 1–4, is the first release
 | PK.2 | Windows portable zip: unzip and run, libmpv and FFmpeg included. | done (tested on two Windows 11 machines; picture adjustments and zoom smooth since ADR 0021) |
 | PK.3 | Built by GitHub Actions: version tags create a draft release, manual runs keep the files as workflow artifacts. | done |
 | PK.4 | Each package carries the licence texts of its components and says where their source code is. | done |
-| PK.5 | Before the repository and its releases become public: decide whether to mirror the source of bundled GPL binaries next to releases; Windows code signing; an AppImage for older distributions. | partly done (sources: [ADR 0024](decisions/0024-source-code-of-bundled-binaries.md), the Windows media libraries are built from pinned sources and each release attaches them; signing and older distributions can follow later) |
+| PK.5 | Mirror the source of bundled GPL binaries next to releases; Windows code signing; an AppImage for older distributions. | partly done (sources: [ADR 0024](decisions/0024-source-code-of-bundled-binaries.md) and [ADR 0031](decisions/0031-linux-media-libraries-from-source.md), the media libraries of both packages are built from pinned sources and each release attaches them; signing and older distributions can follow later) |
 | PK.6 | macOS build (needs code signing). | idea |
-| PK.7 | Newer releases of the bundled components, security fixes above all, announce themselves through GitHub notifications, also when nobody follows the news or develops the project for months. | done ([ADR 0030](decisions/0030-notice-of-upstream-updates.md); the Ubuntu packages in the AppImage are not covered) |
+| PK.7 | Newer releases of the bundled components, security fixes above all, announce themselves through GitHub notifications, also when nobody follows the news or develops the project for months. | done ([ADR 0030](decisions/0030-notice-of-upstream-updates.md); since [ADR 0031](decisions/0031-linux-media-libraries-from-source.md) this covers the AppImage's libmpv and FFmpeg too; the few Ubuntu libraries it still bundles, such as PulseAudio's client library, are not covered) |
 
 ## Open questions
 

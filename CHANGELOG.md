@@ -4,7 +4,12 @@ All notable changes are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.5.0] - 2026-12-08
+
+The first extensions of phase 5, for listening closely: an equalizer with
+presets, clean-up filters for rumble, hum and noise, and a waveform of the
+whole file. The Linux AppImage is less than half its size, and media
+inside ZIP, RAR, 7z and ISO files plays again on both platforms.
 
 ### Added
 

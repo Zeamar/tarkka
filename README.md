@@ -90,8 +90,9 @@ mouse controls, and where Tarkka keeps its files.
 
 ## Status
 
-Version 0.4: usable, with the features of phases 1–4 of the
-[roadmap](docs/requirements.md). Versions stay below 1.0 until the planned
+Version 0.5: usable, with the features of phases 1–4 of the
+[roadmap](docs/requirements.md) and the first of phase 5 (the equalizer,
+the clean-up filters and the waveform). Versions stay below 1.0 until the planned
 speech recognition and OCR are in. Changes are listed in the
 [changelog](CHANGELOG.md).
 
