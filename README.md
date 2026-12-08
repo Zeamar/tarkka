@@ -68,6 +68,11 @@ and FFmpeg too; nothing has to be installed.
   from the `fuse3` or `fuse` package); without FUSE, start it with
   `--appimage-extract-and-run`.
 
+The release's other files are not needed to run Tarkka: the
+`media-sources` archive is the source code of the libraries built into
+the packages, published as their licences require, and `SHA256SUMS.txt`
+lists the checksums.
+
 ## Getting started
 
 Open a video by dropping it on the window, with `Ctrl+O`, or from the

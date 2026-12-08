@@ -96,7 +96,9 @@ built FFmpeg has no encoders from outside FFmpeg.
 
 A release: set the version in `src/tarkka/__init__.py`, date its section in
 `CHANGELOG.md`, commit, and push a tag `v<version>`; the workflow then creates
-a draft release with both packages. Right after the release, set the version
+a draft release with both packages. Its notes are a short guide to the
+files (`packaging/build.py --release-notes`) followed by the version's
+CHANGELOG section. Right after the release, set the version
 to the next minor version with `.dev0` (after 0.4.1: `0.5.0.dev0`) and add an
 empty `[Unreleased]` section, so that the source between releases does not
 claim to be the last release.

@@ -61,3 +61,22 @@ def test_a_file_that_is_not_elf_has_no_sections(tmp_path: Path) -> None:
     assert build.elf_section_names(text) == set()
     build.strip_symbols(tmp_path)  # nothing to strip, so no strip is needed
     assert text.read_text(encoding="ascii") == "not a library\n"
+
+
+def test_the_release_notes_say_which_file_to_download() -> None:
+    notes = build.release_notes("0.4.3")
+    guide, _, section = notes.partition("\n---\n")
+    for name in (
+        "tarkka-0.4.3-windows-x64.zip",
+        "Tarkka-0.4.3-x86_64.AppImage",
+        "tarkka-0.4.3-media-sources.tar",
+    ):
+        assert f"`{name}`" in guide
+    assert "You do not need the other files" in guide
+    assert section.strip() == build.changelog_section("0.4.3").strip()
+    assert section.lstrip().startswith("Two Help windows")
+
+
+def test_release_notes_need_a_changelog_section() -> None:
+    with pytest.raises(SystemExit, match=r"no section for 9\.9\.9"):
+        build.release_notes("9.9.9")

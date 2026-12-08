@@ -5,7 +5,7 @@
     python packaging/build.py                     # build, check and package
     python packaging/build.py --expect-tag v0.4.0 # also require this version
     python packaging/build.py --fetch windows     # only put the Windows media files in build/native
-    python packaging/build.py --release-notes notes.md  # this version's CHANGELOG section
+    python packaging/build.py --release-notes notes.md  # download guide and CHANGELOG section
 
 Results in dist/:
 
@@ -55,7 +55,8 @@ def main() -> int:
         "--release-notes",
         metavar="FILE",
         type=Path,
-        help="write this version's section of CHANGELOG.md to FILE and exit",
+        help="write the release notes (download guide and this version's CHANGELOG "
+        "section) to FILE and exit",
     )
     parser.add_argument(
         "--fetch",
@@ -108,7 +109,48 @@ def tarkka_version() -> str:
     return match.group(1)
 
 
+def windows_zip_name(version: str) -> str:
+    return f"tarkka-{version}-windows-x64.zip"
+
+
+def appimage_name(version: str) -> str:
+    return f"Tarkka-{version}-x86_64.AppImage"
+
+
+def media_sources_name(version: str) -> str:
+    """The release's source archive of the media libraries (ADR 0024, ADR 0031)."""
+    return f"tarkka-{version}-media-sources.tar"
+
+
 def release_notes(version: str) -> str:
+    """The release page's text: which file to download, then the CHANGELOG section."""
+    return download_guide(version) + "\n---\n\n" + changelog_section(version)
+
+
+def download_guide(version: str) -> str:
+    """Which of the release's files to download, and what the others are."""
+    return f"""\
+**Download** the file for your system. It includes everything Tarkka needs;
+nothing has to be installed.
+
+- **Windows (64-bit):** `{windows_zip_name(version)}`. Unzip it anywhere and
+  run `tarkka.exe` in the unzipped folder. The build is not signed, so
+  Windows SmartScreen may warn before the first start ("More info" → "Run
+  anyway").
+- **Linux (x86-64):** `{appimage_name(version)}`. Make it executable and run
+  it. It needs glibc 2.39 or newer (Ubuntu 24.04, Linux Mint 22, Debian 13,
+  Fedora 40 or later) and FUSE; the
+  [README](https://github.com/Zeamar/tarkka#download) says what to do
+  without FUSE.
+
+You do not need the other files to run Tarkka. `{media_sources_name(version)}`
+is the source code of libmpv, FFmpeg and the libraries built into the
+packages, published as their licences require. `SHA256SUMS.txt` lists the
+files' checksums, and "Source code" is Tarkka's own source.
+"""
+
+
+def changelog_section(version: str) -> str:
     """The section of CHANGELOG.md for ``version``, without its heading."""
     text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     match = re.search(
@@ -384,7 +426,7 @@ MINGW_RUNTIME_LICENCES = {
 
 def media_components(platform_name: str) -> list[str]:
     """libmpv, FFmpeg and their libraries, built from the sources attached to the release."""
-    sources = f"tarkka-{tarkka_version()}-media-sources.tar"
+    sources = media_sources_name(tarkka_version())
     built = (
         "libmpv, FFmpeg and the libraries they use"
         if platform_name == "windows"
@@ -489,7 +531,7 @@ def check_bundle(platform_name: str) -> None:
 
 
 def package_windows(version: str) -> Path:
-    target = DIST / f"tarkka-{version}-windows-x64.zip"
+    target = DIST / windows_zip_name(version)
     target.unlink(missing_ok=True)
     top = f"tarkka-{version}"
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zipped:
@@ -513,7 +555,7 @@ def package_appimage(version: str) -> Path:
     shutil.copy2(ROOT / "src" / "tarkka" / "resources" / "tarkka.svg", appdir / "tarkka.svg")
     shutil.copy2(NATIVE / "tarkka.png", appdir / ".DirIcon")
 
-    target = DIST / f"Tarkka-{version}-x86_64.AppImage"
+    target = DIST / appimage_name(version)
     target.unlink(missing_ok=True)
     env = dict(os.environ, ARCH="x86_64", APPIMAGE_EXTRACT_AND_RUN="1", VERSION=version)
     run([str(appimagetool), "--no-appstream", "--runtime-file", str(runtime),
