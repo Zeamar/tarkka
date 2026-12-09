@@ -3,10 +3,12 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+import pytest
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QWidget
 
@@ -367,6 +369,12 @@ class FakePlayer(Player):
 
     def shutdown(self) -> None:
         self.shut_down = True
+
+
+#: For tests that run :func:`fake_whisper_ffmpeg`, a script that Windows cannot start.
+runs_fake_ffmpeg = pytest.mark.skipif(
+    os.name == "nt", reason="the fake ffmpeg is a script started by its #! line"
+)
 
 
 def fake_whisper_ffmpeg(

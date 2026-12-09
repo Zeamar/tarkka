@@ -17,7 +17,7 @@ from tarkka.core.speech import models, recognition
 from tarkka.core.speech.languages import WHISPER_LANGUAGES, language_name, whisper_language
 from tarkka.core.speech.recognition import Line, RecognitionError
 from tarkka.core.subtitles.ffmpeg import Cancelled, CancelToken, FfmpegTools
-from tests.fakes import fake_whisper_ffmpeg
+from tests.fakes import fake_whisper_ffmpeg, runs_fake_ffmpeg
 
 # -- languages ---------------------------------------------------------------------
 
@@ -173,7 +173,9 @@ def test_filter_values_are_escaped_for_both_levels() -> None:
     assert recognition.escape_filter_value("C:\\Users\\a b") == r"C\\:\\\\Users\\\\a b"
     assert recognition.escape_filter_value("it's [x], y; z") == r"it\\\'s \[x\]\, y\; z"
     graph = recognition.filter_graph(Path("/m/model.bin"), Path("/m/vad.bin"), "")
-    assert graph.startswith("whisper=model=/m/model.bin:language=lock:queue=30:use_gpu=false:")
+    model = recognition.escape_filter_value(Path(os.path.abspath("/m/model.bin")).as_posix())
+    assert graph.startswith(f"whisper=model={model}:language=lock:queue=30:use_gpu=false:")
+    assert r"\\\\" not in graph  # no escaped backslashes: the paths use forward slashes
     assert graph.endswith(r":destination=pipe\\:1:format=json")
     assert ":language=fi:" in recognition.filter_graph(Path("/m"), Path("/v"), "fi")
 
@@ -207,6 +209,7 @@ def _recorded(tmp_path: Path) -> dict:
     return json.loads((tmp_path / "record.json").read_text())
 
 
+@runs_fake_ffmpeg
 def test_recognition_hands_on_lines_and_progress(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("GGML_BACKEND_PATH", "/somewhere/libggml-evil.so")
     tools = fake_whisper_ffmpeg(
@@ -236,6 +239,7 @@ def test_recognition_hands_on_lines_and_progress(tmp_path: Path, monkeypatch) ->
     assert record["ggml"] is None
 
 
+@runs_fake_ffmpeg
 def test_a_failure_reports_ffmpegs_first_error(tmp_path: Path) -> None:
     tools = fake_whisper_ffmpeg(
         tmp_path, [], code=1,
@@ -249,6 +253,7 @@ def test_a_failure_reports_ffmpegs_first_error(tmp_path: Path) -> None:
         )
 
 
+@runs_fake_ffmpeg
 def test_recognition_can_be_cancelled(tmp_path: Path) -> None:
     line = '{"start":1000,"end":2000,"text":"Word.","language":"en"}'
     tools = fake_whisper_ffmpeg(tmp_path, [line] * 100, delay=0.05)

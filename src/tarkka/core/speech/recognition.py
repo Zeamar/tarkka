@@ -100,16 +100,17 @@ def filter_graph(model: Path, vad_model: Path, language: str) -> str:
     """The ``-af`` graph: whisper with voice activity detection, JSON to standard output.
 
     ``language`` is a Whisper language code, or "" to detect it from the
-    first lines and keep it.
+    first lines and keep it. Paths are given with forward slashes, which
+    Windows accepts too, so only their colons need escaping.
     """
     options = {
-        "model": os.path.abspath(model),
+        "model": Path(os.path.abspath(model)).as_posix(),
         "language": language or DETECT,
         # Speech is collected into pieces of up to five sixths of the queue
         # (the patch); every whisper.cpp call encodes 30 s anyway.
         "queue": "30",
         "use_gpu": "false",
-        "vad_model": os.path.abspath(vad_model),
+        "vad_model": Path(os.path.abspath(vad_model)).as_posix(),
         "destination": "pipe:1",
         "format": "json",
     }

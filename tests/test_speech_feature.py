@@ -24,13 +24,22 @@ from tarkka.features.speech import SpeechFeature
 from tarkka.features.speech.dialogs import RecogniseDialog, SpeechModelsWindow
 from tarkka.features.transcript.panel import TranscriptPanel
 from tarkka.ui.main_window import MainWindow
-from tests.fakes import FakePlayer, fake_whisper_ffmpeg
+from tests.fakes import FakePlayer, fake_whisper_ffmpeg, runs_fake_ffmpeg
 
 LINES = [
     '{"start":12000,"end":14500,"text":"Hello there.","language":"en"}',
     '{"start":15000,"end":16000,"text":"How are you?","language":"en"}',
     '{"start":17000,"end":18000,"text":"Fine.","language":"en"}',
 ]
+
+
+@pytest.fixture(autouse=True)
+def no_blocking_warnings(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
+    """A failure message would wait for a click that never comes; record it instead."""
+    shown: list[str] = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda _parent, _title, text: shown.append(text))
+    yield shown
+    assert not shown, shown
 
 
 def _served(tmp_path: Path, name: str, content: bytes) -> models.ModelFile:
@@ -95,6 +104,7 @@ def make_service(player, subtitles, model_store, tmp_path: Path) -> Iterator:
         service.shutdown()
 
 
+@runs_fake_ffmpeg
 def test_recognised_lines_grow_a_track_that_is_kept(qtbot, tmp_path, player, make_service):
     tools = fake_whisper_ffmpeg(tmp_path, LINES, stderr="out_time_us=50000000\n", delay=0.05)
     service = make_service(tools)
@@ -124,6 +134,7 @@ def test_recognised_lines_grow_a_track_that_is_kept(qtbot, tmp_path, player, mak
     assert [c.start for c in again.cues] == [2.0, 5.0, 7.0]
 
 
+@runs_fake_ffmpeg
 def test_stopping_keeps_the_lines_so_far(qtbot, tmp_path, player, make_service):
     tools = fake_whisper_ffmpeg(tmp_path, LINES * 30, delay=0.05)
     service = make_service(tools)
@@ -141,6 +152,7 @@ def test_stopping_keeps_the_lines_so_far(qtbot, tmp_path, player, make_service):
     assert not list((tmp_path / "cache").glob("*.speech.json"))
 
 
+@runs_fake_ffmpeg
 def test_a_failure_is_reported_and_an_empty_track_removed(qtbot, tmp_path, player, make_service):
     tools = fake_whisper_ffmpeg(tmp_path, [], stderr="Could not open the model\n", code=1)
     service = make_service(tools)
@@ -151,6 +163,7 @@ def test_a_failure_is_reported_and_an_empty_track_removed(qtbot, tmp_path, playe
     assert service.track() is None and not service.running
 
 
+@runs_fake_ffmpeg
 def test_opening_another_file_stops_recognition(qtbot, tmp_path, player, make_service):
     tools = fake_whisper_ffmpeg(tmp_path, LINES * 30, delay=0.05)
     service = make_service(tools)
@@ -212,6 +225,7 @@ def test_the_panel_shows_a_growing_track_with_progress_and_stop(qtbot, tmp_path,
 # -- feature -----------------------------------------------------------------------
 
 
+@runs_fake_ffmpeg
 def test_the_feature_saves_the_transcript_as_srt(qtbot, tmp_path, model_store, monkeypatch):
     tools = fake_whisper_ffmpeg(tmp_path, LINES)
     feature = SpeechFeature(tools=tools, models=model_store, cache=None)
