@@ -8,8 +8,8 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QSettings, Qt
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtCore import QSettings, Qt, QTimer
+from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
 
 from tarkka.core.media_info import AudioTrackInfo, MediaInfo
 from tarkka.core.speech import models
@@ -21,7 +21,7 @@ from tarkka.core.subtitles.model import Cue, SubtitleTrack, TrackKind, TrackStat
 from tarkka.core.subtitles.store import SubtitleStore
 from tarkka.features.api import FeatureSettings
 from tarkka.features.speech import SpeechFeature
-from tarkka.features.speech.dialogs import SpeechModelsWindow
+from tarkka.features.speech.dialogs import RecogniseDialog, SpeechModelsWindow
 from tarkka.features.transcript.panel import TranscriptPanel
 from tarkka.ui.main_window import MainWindow
 from tests.fakes import FakePlayer, fake_whisper_ffmpeg
@@ -284,4 +284,32 @@ def test_without_the_filter_the_message_tells_how_to_run_from_source(qtbot, tmp_
     feature.open_recognise_dialog()
     assert len(shown) == 1 and "whisper filter" in shown[0]
     assert "first on PATH" in shown[0]  # the tests run from source
+    window.close()
+
+
+def test_the_models_window_opens_on_top_of_the_recognise_dialog(qtbot, tmp_path, model_store):
+    feature = SpeechFeature(tools=None, models=model_store, cache=None)
+    player = FakePlayer()
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    window = MainWindow(
+        player, settings=settings, subtitles=SubtitleStore(player, tools=None), features=[feature]
+    )
+    qtbot.addWidget(window)
+    track = AudioTrackInfo(id=1, codec="aac", selected=True, stream_index=1)
+    assert feature.manager is not None
+    dialog = RecogniseDialog([track], feature.manager, feature.open_models_window, parent=window)
+    qtbot.addWidget(dialog)
+    seen: list[object] = []
+
+    def look_and_close() -> None:
+        modal = QApplication.activeModalWidget()
+        seen.append(modal)
+        if isinstance(modal, SpeechModelsWindow):
+            seen.append(modal.parent())
+            modal.reject()  # the Close button
+
+    QTimer.singleShot(0, look_and_close)
+    button = next(b for b in dialog.findChildren(QPushButton) if b.text() == "Speech models…")
+    button.click()  # returns when the models window is closed
+    assert isinstance(seen[0], SpeechModelsWindow) and seen[1] is dialog
     window.close()

@@ -10,7 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox
+from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox, QWidget
 
 from tarkka.core import bundle
 from tarkka.core.speech.cache import TranscriptCache
@@ -115,9 +115,20 @@ class SpeechFeature(Feature):
         service.start(dialog.stream_index, dialog.language, dialog.model)
         context.show_message("Recognising speech: the lines appear in the Transcript panel")
 
-    def open_models_window(self) -> None:
+    def open_models_window(self, over: QWidget | None = None) -> None:
+        """Show the Speech models window; over a modal dialog, as a modal window on top of it.
+
+        A window that is not modal cannot be used while a modal dialog is open.
+        """
         context, manager = self._context, self.manager
         assert context is not None and manager is not None
+        if over is not None:
+            if self.models_window is not None:
+                self.models_window.hide()  # blocked by the dialog anyway
+            window = SpeechModelsWindow(manager, over)
+            window.exec()
+            window.deleteLater()
+            return
         if self.models_window is None:
             self.models_window = SpeechModelsWindow(manager, context.parent_widget)
         self.models_window.refresh()

@@ -49,7 +49,7 @@ class RecogniseDialog(QDialog):
         self,
         tracks: list[AudioTrackInfo],
         manager: ModelManager,
-        open_models: Callable[[], None],
+        open_models: Callable[[QWidget], None],
         *,
         last_model: str = "",
         parent: QWidget | None = None,
@@ -78,7 +78,7 @@ class RecogniseDialog(QDialog):
         self._hint = QLabel()
         self._hint.setWordWrap(True)
         models_button = QPushButton("Speech models…")
-        models_button.clicked.connect(open_models)
+        models_button.clicked.connect(lambda: open_models(self))
         model_row = QHBoxLayout()
         model_row.addWidget(self._model_combo, 1)
         model_row.addWidget(models_button)
