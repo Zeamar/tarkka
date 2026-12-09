@@ -304,12 +304,25 @@ class TranscriptPanel(QWidget):
         )
         self._resume_button.setVisible(False)
 
+        # What is still adding lines to the shown track, with a Stop button.
+        self._activity_label = QLabel()
+        self._activity_label.setEnabled(False)  # greyed-out text
+        self._stop_button = QPushButton("Stop")
+        self._stop_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._activity_bar = QWidget()
+        activity_layout = QHBoxLayout(self._activity_bar)
+        activity_layout.setContentsMargins(0, 0, 0, 0)
+        activity_layout.addWidget(self._activity_label, 1)
+        activity_layout.addWidget(self._stop_button)
+        self._activity_bar.setVisible(False)
+
         transcript = QWidget()
         transcript_layout = QVBoxLayout(transcript)
         transcript_layout.setContentsMargins(0, 0, 0, 0)
         transcript_layout.setSpacing(2)
         transcript_layout.addWidget(self._pages, 1)
         transcript_layout.addWidget(self._resume_button)
+        transcript_layout.addWidget(self._activity_bar)
 
         self._splitter = QSplitter(Qt.Orientation.Vertical)
         self._splitter.setChildrenCollapsible(False)
@@ -378,6 +391,7 @@ class TranscriptPanel(QWidget):
         scroll_bar.actionTriggered.connect(self._on_scroll_action)
         scroll_bar.valueChanged.connect(self._on_scroll_value_changed)
         self._resume_button.clicked.connect(self.resume_following)
+        self._stop_button.clicked.connect(self._stop_activity)
         self._scrub_timer.timeout.connect(self._on_scrub_settled)
 
     # -- tracks --------------------------------------------------------------------
@@ -445,7 +459,10 @@ class TranscriptPanel(QWidget):
         if key == self._track_key:
             self._show_track()
         if track is not None and track.status is TrackStatus.READY:
-            self._run_search()
+            if track.activity:
+                self._search_timer.start()  # lines keep coming: search once they pause
+            else:
+                self._run_search()
 
     def _show_track(self) -> None:
         """Load the panel track into the list, or show why there is nothing to list."""
@@ -456,13 +473,33 @@ class TranscriptPanel(QWidget):
             self._pages.setCurrentWidget(self._message)
         else:
             self._pages.setCurrentWidget(self._cue_view)
-        if self._cue_model.track is not track or (
-            track is not None and len(track.cues) != self._cue_model.rowCount()
+        self._show_activity(track)
+        shown = track if not message else None
+        if self._cue_model.track is shown and shown is not None:
+            if len(shown.cues) == self._cue_model.rowCount():
+                return
+            if self._cue_model.show_added_cues():
+                self._follow(self._player.position)
+                return
+        if self._cue_model.track is not shown or (
+            shown is not None and len(shown.cues) != self._cue_model.rowCount()
         ):
-            self._cue_model.set_track(track if not message else None)
+            self._cue_model.set_track(shown)
             self._last_focus_row = None
             self._update_hit_rows()
             self._follow(self._player.position, force=True)
+
+    def _show_activity(self, track: SubtitleTrack | None) -> None:
+        busy = track is not None and track.status is TrackStatus.READY and bool(track.activity)
+        self._activity_bar.setVisible(busy)
+        if busy and track is not None:
+            self._activity_label.setText(_activity_text(track))
+            self._stop_button.setVisible(track.stop is not None)
+
+    def _stop_activity(self) -> None:
+        track = self.track
+        if track is not None and track.stop is not None:
+            track.stop()
 
     # -- following -----------------------------------------------------------------
 
@@ -687,6 +724,8 @@ def _combo_text(track: SubtitleTrack) -> str:
             notes.append(f"reading… {round(track.progress * 100)} %")
         else:
             notes.append("reading…")
+    elif track.status is TrackStatus.READY and track.activity:
+        notes.append(_activity_text(track).lower())
     elif track.status is TrackStatus.IMAGE:
         notes.append("image, not searchable")
     elif track.status is TrackStatus.UNSUPPORTED:
@@ -709,5 +748,12 @@ def _status_message(track: SubtitleTrack | None, problem: str) -> str:
     if track.status in (TrackStatus.IMAGE, TrackStatus.UNSUPPORTED):
         return track.message
     if not track.cues:
-        return "This track contains no text."
+        return _activity_text(track) if track.activity else "This track contains no text."
     return ""
+
+
+def _activity_text(track: SubtitleTrack) -> str:
+    """E.g. "Recognising speech… 34 %"."""
+    if track.progress is None:
+        return f"{track.activity}…"
+    return f"{track.activity}… {round(track.progress * 100)} %"

@@ -27,6 +27,10 @@ every file; hide the panels you do not need.
   word: hits are listed with the lines around them and marked on the seek
   bar. Tarkka uses the subtitles inside the video or next to it; it does
   not search for or download subtitles.
+- **A transcript from the speech** for media without subtitles, made on
+  your own computer with OpenAI's Whisper models, readable and searchable
+  while it grows, and savable as SRT. The models are downloaded only if you
+  want them.
 - **Zoom into the picture** at any time with the mouse wheel, down to
   single pixels, with an overview of where you are in the frame.
   Brightness, contrast, gamma and saturation adjust live.

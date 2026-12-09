@@ -23,6 +23,8 @@ from tarkka import __version__
 from tarkka.core import bundle
 from tarkka.core.bookmarks import default_data_dir
 from tarkka.core.loudness.cache import default_cache_dir as default_loudness_cache_dir
+from tarkka.core.speech.models import default_models_dir
+from tarkka.core.speech.recognition import has_whisper
 from tarkka.core.subtitles.cache import default_cache_dir
 from tarkka.core.subtitles.ffmpeg import FfmpegTools
 from tarkka.diagnostics import CRASH_FILE_NAME, LOG_FILE_NAME, default_log_dir
@@ -64,6 +66,8 @@ def collect() -> tuple[list[tuple[str, str]], bool]:
         lines.append(("ffmpeg", f"{tools.ffmpeg} ({origin})"))
         lines.append(("ffprobe", tools.ffprobe))
         lines.append(("ffmpeg version", _first_output_line(tools, tools.ffmpeg)))
+        whisper = "available" if has_whisper(tools) else "not available (no whisper filter)"
+        lines.append(("Speech recognition", whisper))
 
     log_dir = default_log_dir()
     lines += [
@@ -72,6 +76,7 @@ def collect() -> tuple[list[tuple[str, str]], bool]:
         ("Subtitle cache", str(default_cache_dir())),
         ("Waveform cache", str(default_loudness_cache_dir())),
         ("Bookmarks fallback", str(default_data_dir())),
+        ("Speech models", str(default_models_dir())),
         ("Screenshots (default)", str(default_screenshot_folder())),
         ("Settings", QSettings().fileName()),
     ]

@@ -138,6 +138,16 @@ class SubtitleStore(QObject):
         self._link_engine_ids()
         self.tracks_changed.emit()
 
+    def track_changed(self, key: str) -> None:
+        """Report a change a feature made to a track it created (cues, progress, activity)."""
+        if key in self._tracks:
+            self.track_updated.emit(key)
+
+    def remove_track(self, key: str) -> None:
+        """Remove a track a feature created."""
+        if self._tracks.pop(key, None) is not None:
+            self.tracks_changed.emit()
+
     def set_track_cues(
         self, key: str, cues: Iterable[Cue], status: TrackStatus = TrackStatus.READY
     ) -> None:

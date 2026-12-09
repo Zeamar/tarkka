@@ -1,0 +1,167 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Subtitles → Recognise speech, Speech models and Save transcript as SRT (ADR 0034).
+
+The transcript is a track of the subtitle store, so the Transcript panel
+lists, follows and searches it like subtitles while it grows.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Literal
+
+from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox
+
+from tarkka.core.speech.cache import TranscriptCache
+from tarkka.core.speech.manager import ModelManager
+from tarkka.core.speech.models import ModelStore
+from tarkka.core.speech.service import SpeechService
+from tarkka.core.subtitles.ffmpeg import FfmpegTools
+from tarkka.core.subtitles.srt import format_srt
+from tarkka.features.api import Feature, FeatureContext
+from tarkka.features.speech.dialogs import RecogniseDialog, SpeechModelsWindow
+
+KEY_MODEL = "model"
+TITLE = "Speech recognition"
+UNAVAILABLE = (
+    "Speech recognition needs FFmpeg with its whisper filter (FFmpeg 8 or newer, built "
+    "with whisper.cpp). The FFmpeg found here does not have it.\n\n"
+    "Tarkka's release packages include it."
+)
+
+
+class SpeechFeature(Feature):
+    id = "speech"
+    title = TITLE
+
+    def __init__(
+        self,
+        *,
+        tools: FfmpegTools | Literal["auto"] | None = "auto",
+        models: ModelStore | None = None,
+        cache: TranscriptCache | Literal["default"] | None = "default",
+    ) -> None:
+        self._tools = tools
+        self._models = models
+        self._cache = cache
+        self._context: FeatureContext | None = None
+        self.manager: ModelManager | None = None
+        self.service: SpeechService | None = None
+        self.models_window: SpeechModelsWindow | None = None
+
+    def activate(self, context: FeatureContext) -> None:
+        self._context = context
+        self.manager = manager = ModelManager(self._models)
+        cache = TranscriptCache() if self._cache == "default" else self._cache
+        self.service = service = SpeechService(
+            context.player, context.subtitles, tools=self._tools, models=manager.store, cache=cache
+        )
+        self.recognise_action = context.add_action(
+            "&Recognise speech…", self.open_recognise_dialog, menu="Subtitles"
+        )
+        self.stop_action = context.add_action(
+            "S&top recognising speech", service.stop, menu="Subtitles"
+        )
+        context.add_action("Speech &models…", self.open_models_window, menu="Subtitles")
+        self.save_action = context.add_action(
+            "Save &transcript as SRT…", self.save_transcript, menu="Subtitles"
+        )
+        service.changed.connect(self._update_actions)
+        service.failed.connect(self._show_failure)
+        service.finished.connect(lambda: context.show_message("Speech recognised"))
+        manager.failed.connect(self._show_failure)
+        context.subtitles.tracks_changed.connect(self._update_actions)
+        context.subtitles.track_updated.connect(self._update_actions)
+        context.player.file_loaded.connect(self._update_actions)
+        context.player.media_closed.connect(self._update_actions)
+        self._update_actions()
+
+    def deactivate(self) -> None:
+        if self.service is not None:
+            self.service.shutdown()
+        if self.manager is not None:
+            self.manager.shutdown()
+
+    # -- commands --------------------------------------------------------------------
+
+    def open_recognise_dialog(self) -> None:
+        context, service, manager = self._context, self.service, self.manager
+        assert context is not None and service is not None and manager is not None
+        if service.available is False:
+            QMessageBox.information(context.parent_widget, TITLE, UNAVAILABLE)
+            return
+        info = context.player.media_info
+        tracks = [t for t in (info.audio_tracks if info else ()) if t.stream_index is not None]
+        if not tracks:
+            QMessageBox.information(
+                context.parent_widget, TITLE, "This file has no audio track to recognise."
+            )
+            return
+        dialog = RecogniseDialog(
+            tracks, manager, self.open_models_window,
+            last_model=str(context.settings.value(KEY_MODEL, "", str) or ""),
+            parent=context.parent_widget,
+        )  # fmt: skip
+        if dialog.exec() != QDialog.DialogCode.Accepted or dialog.model is None:
+            return
+        context.settings.set_value(KEY_MODEL, dialog.model.id)
+        service.start(dialog.stream_index, dialog.language, dialog.model)
+        context.show_message("Recognising speech: the lines appear in the Transcript panel")
+
+    def open_models_window(self) -> None:
+        context, manager = self._context, self.manager
+        assert context is not None and manager is not None
+        if self.models_window is None:
+            self.models_window = SpeechModelsWindow(manager, context.parent_widget)
+        self.models_window.refresh()
+        self.models_window.show()
+        self.models_window.raise_()
+        self.models_window.activateWindow()
+
+    def save_transcript(self) -> None:
+        context, service = self._context, self.service
+        assert context is not None and service is not None
+        track = service.track()
+        media = context.subtitles.media_path
+        if track is None or not track.cues or media is None:
+            return
+        target = self.ask_save_path(media.with_suffix(".srt"))
+        if target is None:
+            return
+        try:
+            target.write_text(format_srt(track.cues), encoding="utf-8")
+        except OSError as exc:
+            QMessageBox.warning(
+                context.parent_widget, TITLE, f"Could not save {target.name}: {exc.strerror}"
+            )
+            return
+        context.show_message(f"Saved {target.name}")
+
+    def ask_save_path(self, suggestion: Path) -> Path | None:
+        """Ask where to save the transcript (a method, so tests can answer it)."""
+        assert self._context is not None
+        dialog = QFileDialog(self._context.parent_widget, "Save transcript", str(suggestion))
+        dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
+        dialog.setNameFilter("SubRip subtitles (*.srt)")
+        dialog.setDefaultSuffix("srt")
+        # Qt's own dialog, as for opening files (docs/decisions/0006).
+        dialog.setOption(QFileDialog.Option.DontUseNativeDialog, True)
+        if dialog.exec() != QDialog.DialogCode.Accepted or not dialog.selectedFiles():
+            return None
+        return Path(dialog.selectedFiles()[0])
+
+    # -- state -------------------------------------------------------------------------
+
+    def _update_actions(self, *_args: object) -> None:
+        context, service = self._context, self.service
+        if context is None or service is None:
+            return
+        has_media = context.player.has_media
+        self.recognise_action.setEnabled(has_media and not service.running)
+        self.stop_action.setEnabled(service.running)
+        track = service.track()
+        self.save_action.setEnabled(track is not None and bool(track.cues) and not track.activity)
+
+    def _show_failure(self, message: str) -> None:
+        if self._context is not None:
+            QMessageBox.warning(self._context.parent_widget, TITLE, message)

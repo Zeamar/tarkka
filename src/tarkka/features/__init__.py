@@ -23,11 +23,13 @@ def builtin_features() -> list[Feature]:
     from tarkka.features.media_info import MediaInfoFeature
     from tarkka.features.picture import PictureFeature
     from tarkka.features.screenshot import ScreenshotFeature
+    from tarkka.features.speech import SpeechFeature
     from tarkka.features.transcript import TranscriptFeature
     from tarkka.features.waveform import WaveformFeature
 
     return [
         TranscriptFeature(),
+        SpeechFeature(),
         PictureFeature(),
         LoopFeature(),
         ScreenshotFeature(),

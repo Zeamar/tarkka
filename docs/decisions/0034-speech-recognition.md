@@ -120,7 +120,7 @@ The models are downloaded on request and never bundled.**
   Tarkka's source holds each file's SHA-256; a download goes to a
   temporary file and is used only after the check.
 - They are kept in Tarkka's data folder, `~/.local/share/tarkka/models`
-  on Linux and `%LOCALAPPDATA%\Tarkka\models` on Windows, not next to the
+  on Linux and `%LOCALAPPDATA%\tarkka\models` on Windows, not next to the
   program: the AppImage cannot be written to, and the unpacked zip may not
   be writable either.
 - A Speech models window lists the models with their sizes and offers

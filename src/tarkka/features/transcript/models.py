@@ -45,6 +45,23 @@ class CueListModel(QAbstractListModel):
         self._show_hours = bool(self._cues) and needs_hours(self._cues[-1].end)
         self.endResetModel()
 
+    def show_added_cues(self) -> bool:
+        """Add the cues the track got at its end since it was set; False if it changed otherwise."""
+        track = self._track
+        if track is None or len(track.cues) < len(self._cues):
+            return False
+        if self._cues and track.cues[len(self._cues) - 1] is not self._cues[-1]:
+            return False
+        first, last = len(self._cues), len(track.cues) - 1
+        if last >= first:
+            self.beginInsertRows(QModelIndex(), first, last)
+            self._cues.extend(track.cues[first:])
+            self.endInsertRows()
+            if not self._show_hours and needs_hours(self._cues[-1].end):
+                self._show_hours = True
+                self.dataChanged.emit(self.index(0), self.index(last))
+        return True
+
     def set_current_row(self, row: int | None) -> None:
         if row == self._current:
             return

@@ -44,7 +44,44 @@ download instructions.
 - Subtitles inside the video are read in the background and cached, so
   reopening a file is instant.
 - Tarkka uses the subtitles that are inside the video or next to it. It does
-  not search for or download subtitles.
+  not search for or download subtitles. For media without subtitles it can
+  make a transcript from the speech (below).
+
+## Speech recognition
+
+Subtitles → Recognise speech… turns the speech of a video or a recording
+into a transcript, which the Transcript panel lists, follows and searches
+like subtitles. It runs on your own computer with OpenAI's Whisper models
+(through whisper.cpp in FFmpeg); the audio is not sent anywhere.
+
+- **Models.** Subtitles → Speech models… downloads a model once from
+  Hugging Face; it is the only thing Tarkka ever downloads. Fast (148 MB) is
+  quick and good enough for clear English, Balanced (190 MB) is good for
+  English, and Accurate (574 MB) is the one to use for most other
+  languages, Finnish among them. The same window deletes a model and shows
+  how much space they take; with the last model gone, the folder goes too.
+- **Starting.** Choose the audio track, the language (taken from the
+  track's language tag when it has one; otherwise detected from the first
+  speech) and the model, and press Start. The transcript appears in the
+  Transcript panel as **Speech (language)** and grows while the video plays;
+  the panel shows the progress and a Stop button (also Subtitles → Stop
+  recognising speech). Stopping keeps the lines found so far.
+- **Speed.** Recognition uses the processor, leaving two of its threads
+  free. With the Accurate model it takes roughly as long as the recording
+  on a typical laptop, and a fraction of that on a fast desktop processor;
+  the Fast and Balanced models are several times quicker.
+- **Saving.** A finished transcript is kept with the subtitle cache, so the
+  file opens with it next time. Subtitles → Save transcript as SRT… writes
+  it as a subtitle file, by default next to the video with the video's
+  name, where players (Tarkka too) find it.
+- **Accuracy.** Whisper recognises clear speech well, but it mishears some
+  words and names, especially in slang or overlapping speech, and now and
+  then writes a line that nobody said (a "Thank you." on music, a sentence
+  twice). Use the transcript to find and follow speech, not as an exact
+  record.
+- Running from source, recognition needs an FFmpeg built with whisper.cpp
+  (FFmpeg 8 or newer with `--enable-whisper`); the release packages have
+  one. Media inside archives (ZIP, RAR, 7z, ISO) cannot be recognised.
 
 ## Zoom and picture
 
@@ -247,8 +284,12 @@ where the same files are (as does `--system-info`, see
 [Command-line options](#command-line-options)). For a bug report, its Copy
 button puts the whole report on the clipboard.
 
-- **Subtitle cache.** Text extracted from videos is kept in
-  `~/.cache/tarkka/subtitles/` (at most 100 MB). It is safe to delete.
+- **Subtitle cache.** Text extracted from videos, and finished speech
+  transcripts, are kept in `~/.cache/tarkka/subtitles/` (at most 100 MB).
+  It is safe to delete.
+- **Speech models** are in `~/.local/share/tarkka/models/`
+  (`%LOCALAPPDATA%\tarkka\models` on Windows). Subtitles → Speech models…
+  deletes them; deleting the folder by hand is fine too.
 - **Bookmark files.** A video's bookmarks are in `<video name>.tarkka.json`
   next to the video; keep it with the video when moving or backing it up.
   If the video's folder cannot be written to, they are in

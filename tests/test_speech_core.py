@@ -17,6 +17,7 @@ from tarkka.core.speech import models, recognition
 from tarkka.core.speech.languages import WHISPER_LANGUAGES, language_name, whisper_language
 from tarkka.core.speech.recognition import Line, RecognitionError
 from tarkka.core.subtitles.ffmpeg import Cancelled, CancelToken, FfmpegTools
+from tests.fakes import fake_whisper_ffmpeg
 
 # -- languages ---------------------------------------------------------------------
 
@@ -202,38 +203,13 @@ def test_two_processors_are_left_free(monkeypatch) -> None:
     assert recognition.recognition_threads() == 1
 
 
-def _fake_ffmpeg(
-    tmp_path: Path, stdout: list[str], *, stderr: str = "", code: int = 0, delay: float = 0
-) -> FfmpegTools:
-    """An "ffmpeg" that prints the given lines and records how it was run."""
-    script = tmp_path / "bin" / "ffmpeg"
-    script.parent.mkdir(parents=True, exist_ok=True)
-    record = tmp_path / "record.json"
-    script.write_text(
-        f"#!{sys.executable}\n"
-        "import json, os, sys, time\n"
-        f"json.dump({{'args': sys.argv[1:], 'cwd': os.getcwd(),"
-        f" 'ggml': os.environ.get('GGML_BACKEND_PATH')}}, open({str(record)!r}, 'w'))\n"
-        "if '-h' in sys.argv:\n"
-        "    print('Filter whisper\\n  Transcribe audio using whisper.cpp.'); sys.exit(0)\n"
-        f"sys.stderr.write({stderr!r}); sys.stderr.flush()\n"
-        f"for line in {stdout!r}:\n"
-        "    print(line, flush=True)\n"
-        f"    time.sleep({delay})\n"
-        f"sys.exit({code})\n",
-        encoding="utf-8",
-    )
-    script.chmod(0o755)
-    return FfmpegTools(str(script), str(script))
-
-
 def _recorded(tmp_path: Path) -> dict:
     return json.loads((tmp_path / "record.json").read_text())
 
 
 def test_recognition_hands_on_lines_and_progress(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("GGML_BACKEND_PATH", "/somewhere/libggml-evil.so")
-    tools = _fake_ffmpeg(
+    tools = fake_whisper_ffmpeg(
         tmp_path,
         ['{"start":12000,"end":14500,"text":"Hello there.","language":"en"}', "noise",
          '{"start":15000,"end":16000,"text":"Bye.","language":"en"}'],
@@ -261,7 +237,7 @@ def test_recognition_hands_on_lines_and_progress(tmp_path: Path, monkeypatch) ->
 
 
 def test_a_failure_reports_ffmpegs_first_error(tmp_path: Path) -> None:
-    tools = _fake_ffmpeg(
+    tools = fake_whisper_ffmpeg(
         tmp_path, [], code=1,
         stderr="load_backend: loaded CPU backend\n"
         "[Parsed_whisper_0 @ 0x55d1] Failed to initialize whisper context from model: m.bin\n"
@@ -275,7 +251,7 @@ def test_a_failure_reports_ffmpegs_first_error(tmp_path: Path) -> None:
 
 def test_recognition_can_be_cancelled(tmp_path: Path) -> None:
     line = '{"start":1000,"end":2000,"text":"Word.","language":"en"}'
-    tools = _fake_ffmpeg(tmp_path, [line] * 100, delay=0.05)
+    tools = fake_whisper_ffmpeg(tmp_path, [line] * 100, delay=0.05)
     token = CancelToken()
     seen: list[Line] = []
 
