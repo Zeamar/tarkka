@@ -1,0 +1,28 @@
+Define the thread power throttling state for older mingw-w64 headers.
+
+ggml opts its threads out of Windows 11's power throttling with
+SetThreadInformation(ThreadPowerThrottling). The mingw-w64 headers of
+Ubuntu 24.04 lack THREAD_POWER_THROTTLING_STATE and its constants, so
+the Windows build of the CPU backend fails. The definitions follow the
+Windows SDK's winnt.h; with headers that have them the block is skipped.
+
+--- a/ggml/src/ggml-cpu/ggml-cpu.c
++++ b/ggml/src/ggml-cpu/ggml-cpu.c
+@@ -2568,6 +2568,17 @@
+     return m != 0;
+ }
+ 
++// Older mingw-w64 headers lack these Windows 10 definitions.
++#if defined(__MINGW32__) && !defined(THREAD_POWER_THROTTLING_CURRENT_VERSION)
++typedef struct _THREAD_POWER_THROTTLING_STATE {
++    ULONG Version;
++    ULONG ControlMask;
++    ULONG StateMask;
++} THREAD_POWER_THROTTLING_STATE;
++#define THREAD_POWER_THROTTLING_CURRENT_VERSION 1
++#define THREAD_POWER_THROTTLING_EXECUTION_SPEED 0x1
++#endif
++
+ static bool ggml_thread_apply_priority(int32_t prio) {
+     // Note that on Windows the Process Priority Class must be updated in order to set Thread priority.
+     // This is up to the applications.

@@ -1,5 +1,6 @@
 # Tools for building the media libraries (ADR 0024, ADR 0031). Compile with:
 #   uv pip compile --universal --generate-hashes --python-version 3.12 \
 #       packaging/requirements-media.in -o packaging/requirements-media.txt
+cmake
 meson
 ninja

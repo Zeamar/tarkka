@@ -57,13 +57,18 @@ for Windows with mingw-w64
 ([ADR 0024](decisions/0024-source-code-of-bundled-binaries.md)) and builds
 them natively for Linux against the libraries every Linux desktop has
 ([ADR 0031](decisions/0031-linux-media-libraries-from-source.md)), both on
-Ubuntu 24.04. Every release attaches those archives with the script as
+Ubuntu 24.04. FFmpeg includes whisper.cpp for speech recognition; both
+have small patches of Tarkka's own in `packaging/patches/`
+([ADR 0034](decisions/0034-speech-recognition.md)). Every release attaches
+those archives, the patches and the script as
 `tarkka-<version>-media-sources.tar`. To update a library, change its
-version, URL and checksum there; the jobs' caches are keyed on those files.
+version, URL and checksum there; the jobs' caches are keyed on those files
+and the patches. A patch that no longer applies stops the build; update it
+together with the library.
 
-The script needs the meson and ninja pinned in
+The script needs the CMake, meson and ninja pinned in
 `packaging/requirements-media.txt`, and Ubuntu packages: for Windows
-`mingw-w64 nasm make pkgconf`, for Linux the list in the script's
+`mingw-w64 nasm make patch pkgconf`, for Linux the list in the script's
 docstring (compilers' helpers and the headers of the system libraries).
 To build the AppImage locally:
 
@@ -82,8 +87,17 @@ build/venv/bin/python packaging/build.py      # → dist/Tarkka-<version>-x86_64
 `build/media/windows/out`; `packaging/build.py` on Windows takes them from
 there.
 
-Running from source uses the system's libmpv and FFmpeg. To run the tests
-against the ones built for the AppImage, as the release workflow does:
+Running from source uses the system's libmpv and FFmpeg. Speech
+recognition needs FFmpeg 8 or newer built with whisper.cpp, which Ubuntu
+24.04's FFmpeg 6.1 is not; to run the program with the FFmpeg built for the
+AppImage (it finds its libraries next to itself):
+
+```bash
+PATH="$PWD/build/media/linux/out:$PATH" .venv/bin/tarkka
+```
+
+To run the tests against the libmpv and FFmpeg built for the AppImage, as
+the release workflow does:
 
 ```bash
 TARKKA_TEST_LIBMPV="$PWD/build/media/linux/out/libmpv.so.2" \
@@ -92,7 +106,12 @@ PATH="$PWD/build/media/linux/out:$PATH" .venv/bin/python -m pytest
 ```
 
 The test media is made by `TARKKA_TEST_FFMPEG`, which needs libx264; the
-built FFmpeg has no encoders from outside FFmpeg.
+built FFmpeg has no encoders from outside FFmpeg. The speech recognition
+test also needs `TARKKA_TEST_WHISPER_MODEL` and `TARKKA_TEST_WHISPER_VAD`,
+the paths of a Whisper model and the Silero voice model (the release
+workflow downloads `ggml-tiny.bin` and `ggml-silero-v6.2.0.bin` at the
+revisions pinned in `src/tarkka/core/speech/models.py`), and synthesises
+its speech with `TARKKA_TEST_FFMPEG`'s libflite, which Ubuntu's FFmpeg has.
 
 A release: set the version in `src/tarkka/__init__.py`, date its section in
 `CHANGELOG.md`, commit, and push a tag `v<version>`; the workflow then creates
@@ -127,7 +146,7 @@ e-mail (Settings → Notifications; on by default):
   touching the issue.
 - **Dependabot pull requests**, on the 1st of each month: one for the
   Python packages in `packaging/` (PySide6, python-mpv, PyInstaller, and
-  meson and ninja for the media libraries), one for the workflows' actions,
+  CMake, meson and ninja for the media libraries), one for the workflows' actions,
   and every three months one for ruff. A security update comes as soon as
   GitHub knows of the vulnerability.
 - **Dependabot alerts**, when a pinned Python package or action has a

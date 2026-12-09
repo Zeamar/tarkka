@@ -101,7 +101,7 @@ Requirement IDs are stable; status is updated as work progresses.
 
 | ID | Requirement | Status |
 |----|-------------|--------|
-| P5.1 | Speech recognition (Whisper) to create a searchable transcript for videos without subtitles; can also be saved as SRT. | idea |
+| P5.1 | Speech recognition (Whisper) to create a searchable transcript for videos without subtitles; can also be saved as SRT. | done ([ADR 0034](decisions/0034-speech-recognition.md)) |
 | P5.2 | OCR for image-based subtitle tracks so they become searchable. | idea |
 | P5.3 | Own enhancement filters as GPU shaders (levels, local contrast / CLAHE, denoise), with a split view comparing original and processed. | idea |
 | P5.4 | Separate magnifier window: whole frame in the main view, a magnified detail in another. | idea |
@@ -116,6 +116,7 @@ Requirement IDs are stable; status is updated as work progresses.
 | P5.13 | An audio equalizer with seven bands, adjusted live through mpv's audio filters; its outer bands are the bass and treble controls, so there are no separate tone controls. In an Audio panel (`A`). | done ([ADR 0025](decisions/0025-audio-equalizer.md)) |
 | P5.14 | Presets for the equalizer (P5.13), for listening rather than music: clearer speech (cut below about 100 Hz, lift 2 to 4 kHz), less boom, less hiss. Clean-up filters beside them: cut low rumble (high-pass at 80 Hz), remove 50 or 60 Hz mains hum (notches at the frequency and its multiples), and noise reduction (FFmpeg's `afwtdn`, light or strong). One speech preset serves male and female voices: the intelligibility of both rests mainly on the same 2 to 4 kHz range. | done ([ADR 0027](decisions/0027-audio-clean-up-and-equalizer-presets.md)) |
 | P5.15 | Noise reduction that works right after a seek and without pauses: FFmpeg's `afwtdn` (P5.14) learns the noise from pauses and starts again after every seek. Candidates: a speech model with `arnndn` (a model file to bundle, its licence to check), or a noise level the backend measures and passes to the filter. | idea |
+| P5.16 | Light editing of recognised transcripts (P5.1) before they are saved as SRT: correct a line's text in the Transcript panel, as a bookmark's note is edited; replace a word or name in every line at once (a name Whisper always mishears the same way); and delete lines, one or all that match, such as sound descriptions ("[music playing]") or a line Whisper invented. Edits are kept with the cached transcript. Timing, splitting and merging lines and styles stay with subtitle editors such as Subtitle Edit or Aegisub. | idea |
 
 ### Packaging
 

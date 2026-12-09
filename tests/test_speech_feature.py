@@ -1,0 +1,329 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Tests for speech recognition in the user interface: service, panel and feature (ADR 0034)."""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from PySide6.QtCore import QSettings, Qt, QTimer
+from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
+
+from tarkka.core.media_info import AudioTrackInfo, MediaInfo
+from tarkka.core.speech import models
+from tarkka.core.speech.cache import TranscriptCache
+from tarkka.core.speech.manager import ModelManager
+from tarkka.core.speech.service import TRACK_KEY, SpeechService
+from tarkka.core.subtitles.ffmpeg import CancelToken
+from tarkka.core.subtitles.model import Cue, SubtitleTrack, TrackKind, TrackStatus
+from tarkka.core.subtitles.store import SubtitleStore
+from tarkka.features.api import FeatureSettings
+from tarkka.features.speech import SpeechFeature
+from tarkka.features.speech.dialogs import RecogniseDialog, SpeechModelsWindow
+from tarkka.features.transcript.panel import TranscriptPanel
+from tarkka.ui.main_window import MainWindow
+from tests.fakes import FakePlayer, fake_whisper_ffmpeg, runs_fake_ffmpeg
+
+LINES = [
+    '{"start":12000,"end":14500,"text":"Hello there.","language":"en"}',
+    '{"start":15000,"end":16000,"text":"How are you?","language":"en"}',
+    '{"start":17000,"end":18000,"text":"Fine.","language":"en"}',
+]
+
+
+@pytest.fixture(autouse=True)
+def no_blocking_warnings(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
+    """A failure message would wait for a click that never comes; record it instead."""
+    shown: list[str] = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda _parent, _title, text: shown.append(text))
+    yield shown
+    assert not shown, shown
+
+
+def _served(tmp_path: Path, name: str, content: bytes) -> models.ModelFile:
+    source = tmp_path / "server" / name
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_bytes(content)
+    return models.ModelFile(
+        name, len(content), hashlib.sha256(content).hexdigest(), source.as_uri()
+    )
+
+
+@pytest.fixture
+def model_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> models.ModelStore:
+    """A models folder with one small model and the voice model downloaded."""
+    model = models.SpeechModel(
+        "fast", "Fast", "A test model", _served(tmp_path, "m.bin", b"m" * 5000)
+    )
+    other = models.SpeechModel(
+        "accurate", "Accurate", "Not downloaded", _served(tmp_path, "a.bin", b"a" * 9000)
+    )
+    monkeypatch.setattr(models, "VAD_MODEL", _served(tmp_path, "vad.bin", b"v" * 100))
+    monkeypatch.setattr(models, "MODELS", (model, other))
+    monkeypatch.setattr("tarkka.features.speech.dialogs.MODELS", (model, other))
+    store = models.ModelStore(tmp_path / "models")
+    store.download(model, CancelToken())
+    return store
+
+
+@pytest.fixture
+def player() -> FakePlayer:
+    return FakePlayer()
+
+
+@pytest.fixture
+def subtitles(player: FakePlayer, qapp) -> Iterator[SubtitleStore]:
+    store = SubtitleStore(player, tools=None)
+    yield store
+    store.shutdown()
+
+
+def _load(player: FakePlayer, path: Path, *, start_time: float = 0.0) -> None:
+    if not path.exists():
+        path.write_bytes(b"not really a film" * 100)
+    track = AudioTrackInfo(id=1, codec="aac", language="eng", selected=True, stream_index=1)
+    info = MediaInfo(path=path, duration=100.0, audio_tracks=(track,))
+    player.finish_loading(path, duration=100.0, start_time=start_time, media_info=info)
+
+
+@pytest.fixture
+def make_service(player, subtitles, model_store, tmp_path: Path) -> Iterator:
+    """Services that are shut down after the test, so no worker outlives it (ADR 0028)."""
+    services: list[SpeechService] = []
+
+    def make(tools) -> SpeechService:
+        cache = TranscriptCache(tmp_path / "cache")
+        service = SpeechService(player, subtitles, tools=tools, models=model_store, cache=cache)
+        services.append(service)
+        return service
+
+    yield make
+    for service in services:
+        service.shutdown()
+
+
+@runs_fake_ffmpeg
+def test_recognised_lines_grow_a_track_that_is_kept(qtbot, tmp_path, player, make_service):
+    tools = fake_whisper_ffmpeg(tmp_path, LINES, stderr="out_time_us=50000000\n", delay=0.05)
+    service = make_service(tools)
+    qtbot.waitUntil(lambda: service.available is True)
+    film = tmp_path / "film.mkv"
+    _load(player, film, start_time=10.0)
+
+    with qtbot.waitSignal(service.finished, timeout=10000):
+        service.start(1, "", models.MODELS[0])
+        track = service.track()
+        assert track is not None and track.kind is TrackKind.GENERATED
+        assert track.status is TrackStatus.READY and track.activity and track.stop is not None
+        assert track.title == "Speech" and service.running
+    track = service.track()
+    assert track is not None
+    assert [(c.start, c.end, c.plain) for c in track.cues] == [
+        (2.0, 4.5, "Hello there."), (5.0, 6.0, "How are you?"), (7.0, 8.0, "Fine."),
+    ]  # fmt: skip
+    assert track.title == "Speech (English)"
+    assert not track.activity and track.stop is None and not service.running
+    qtbot.waitUntil(lambda: next((tmp_path / "cache").glob("*.speech.json"), None) is not None)
+
+    _load(player, film, start_time=10.0)  # opened again
+    qtbot.waitUntil(lambda: service.track() is not None)
+    again = service.track()
+    assert again is not None and again.title == "Speech (English)"
+    assert [c.start for c in again.cues] == [2.0, 5.0, 7.0]
+
+
+@runs_fake_ffmpeg
+def test_stopping_keeps_the_lines_so_far(qtbot, tmp_path, player, make_service):
+    tools = fake_whisper_ffmpeg(tmp_path, LINES * 30, delay=0.05)
+    service = make_service(tools)
+    _load(player, tmp_path / "film.mkv")
+    service.start(1, "fi", models.MODELS[0])
+    track = service.track()
+    assert track is not None and track.title == "Speech (Finnish)"
+    qtbot.waitUntil(lambda: len(track.cues) >= 2)
+    assert track.stop is not None
+    track.stop()
+    assert not service.running and track.title == "Speech (Finnish, stopped)"
+    count = len(track.cues)
+    qtbot.wait(200)
+    assert len(track.cues) == count  # nothing arrives after stopping
+    assert not list((tmp_path / "cache").glob("*.speech.json"))
+
+
+@runs_fake_ffmpeg
+def test_a_failure_is_reported_and_an_empty_track_removed(qtbot, tmp_path, player, make_service):
+    tools = fake_whisper_ffmpeg(tmp_path, [], stderr="Could not open the model\n", code=1)
+    service = make_service(tools)
+    _load(player, tmp_path / "film.mkv")
+    with qtbot.waitSignal(service.failed, timeout=10000) as blocker:
+        service.start(1, "en", models.MODELS[0])
+    assert "Could not open the model" in blocker.args[0]
+    assert service.track() is None and not service.running
+
+
+@runs_fake_ffmpeg
+def test_opening_another_file_stops_recognition(qtbot, tmp_path, player, make_service):
+    tools = fake_whisper_ffmpeg(tmp_path, LINES * 30, delay=0.05)
+    service = make_service(tools)
+    _load(player, tmp_path / "film.mkv")
+    service.start(1, "en", models.MODELS[0])
+    assert service.running
+    _load(player, tmp_path / "other.mkv")
+    assert not service.running and service.track() is None
+
+
+def test_without_the_filter_recognition_is_unavailable(qtbot, tmp_path, player, subtitles):
+    service = SpeechService(player, subtitles, tools=None, models=models.ModelStore(tmp_path))
+    assert service.available is False
+    service.shutdown()
+
+
+# -- transcript panel --------------------------------------------------------------
+
+
+def test_the_panel_shows_a_growing_track_with_progress_and_stop(qtbot, tmp_path, player, subtitles):
+    stopped: list[bool] = []
+    track = SubtitleTrack(
+        key=TRACK_KEY, kind=TrackKind.GENERATED, title="Speech", status=TrackStatus.READY,
+        activity="Recognising speech", progress=0.0, stop=lambda: stopped.append(True),
+    )  # fmt: skip
+    player.finish_loading(Path("/videos/film.mkv"))
+    subtitles.add_track(track)
+    settings = FeatureSettings(QSettings(str(tmp_path / "s.ini"), QSettings.Format.IniFormat), "t")
+    panel = TranscriptPanel(player, subtitles, settings)
+    qtbot.addWidget(panel)
+    panel.show()
+    qtbot.waitExposed(panel)
+    assert panel._message.text() == "Recognising speech… 0 %"
+    assert panel._activity_bar.isVisible() and panel._stop_button.isVisible()
+
+    resets: list[int] = []
+    inserted: list[int] = []
+    panel._cue_model.modelReset.connect(lambda: resets.append(1))
+    panel._cue_model.rowsInserted.connect(lambda _parent, first, last: inserted.append(last))
+    track.add_cues([Cue(1.0, 2.0, "One", "One")])
+    track.progress = 0.25
+    subtitles.track_changed(TRACK_KEY)
+    assert panel._cue_model.rowCount() == 1
+    track.add_cues([Cue(3.0, 4.0, "Two", "Two"), Cue(5.0, 6.0, "Three", "Three")])
+    subtitles.track_changed(TRACK_KEY)
+    assert panel._cue_model.rowCount() == 3 and inserted == [2]  # appended, not reset
+    assert len(resets) == 1  # the first line replaced the message
+    assert panel._activity_label.text() == "Recognising speech… 25 %"
+    assert "recognising speech… 25 %" in panel._tracks_combo.currentText()
+
+    qtbot.mouseClick(panel._stop_button, Qt.MouseButton.LeftButton)
+    assert stopped == [True]
+    track.activity, track.stop, track.progress = "", None, None
+    subtitles.track_changed(TRACK_KEY)
+    assert not panel._activity_bar.isVisible()
+    panel.shutdown()
+
+
+# -- feature -----------------------------------------------------------------------
+
+
+@runs_fake_ffmpeg
+def test_the_feature_saves_the_transcript_as_srt(qtbot, tmp_path, model_store, monkeypatch):
+    tools = fake_whisper_ffmpeg(tmp_path, LINES)
+    feature = SpeechFeature(tools=tools, models=model_store, cache=None)
+    player = FakePlayer()
+    store = SubtitleStore(player, tools=None)
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    window = MainWindow(player, settings=settings, subtitles=store, features=[feature])
+    qtbot.addWidget(window)
+    menu = next(
+        a.menu() for a in window.menuBar().actions() if a.text().replace("&", "") == "Subtitles"
+    )
+    texts = [action.text().replace("&", "") for action in menu.actions()]
+    assert "Recognise speech…" in texts and "Speech models…" in texts
+    assert not feature.save_action.isEnabled() and not feature.recognise_action.isEnabled()
+
+    film = tmp_path / "film.mkv"
+    _load(player, film)
+    assert feature.recognise_action.isEnabled()
+    assert feature.service is not None
+    with qtbot.waitSignal(feature.service.finished, timeout=10000):
+        feature.service.start(1, "en", models.MODELS[0])
+        assert feature.stop_action.isEnabled() and not feature.recognise_action.isEnabled()
+    assert feature.save_action.isEnabled()
+
+    target = tmp_path / "film.en.srt"
+    monkeypatch.setattr(feature, "ask_save_path", lambda suggestion: target)
+    feature.save_transcript()
+    assert target.read_text(encoding="utf-8").startswith(
+        "1\n00:00:12,000 --> 00:00:14,500\nHello there.\n\n2\n"
+    )
+    window.close()
+
+
+def test_the_models_window_downloads_and_deletes(qtbot, model_store, monkeypatch):
+    manager = ModelManager(model_store)
+    window = SpeechModelsWindow(manager)
+    qtbot.addWidget(window)
+    accurate = models.MODELS[1]
+    assert window._rows["fast"][2].text() == "Delete"
+    assert window._rows["accurate"][2].text() == "Download"
+    assert "The models take" in window._usage.text()
+
+    window._rows["accurate"][2].click()
+    assert manager.downloading is accurate
+    qtbot.waitUntil(lambda: manager.downloading is None and manager.is_installed(accurate))
+    assert window._rows["accurate"][2].text() == "Delete"
+
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    window._rows["fast"][2].click()
+    window._rows["accurate"][2].click()
+    assert manager.installed() == [] and model_store.vad_path is None
+    assert window._rows["fast"][2].text() == "Download"
+    assert not window._open_button.isEnabled()  # the folder is gone
+    manager.shutdown()
+
+
+def test_without_the_filter_the_message_tells_how_to_run_from_source(qtbot, tmp_path, monkeypatch):
+    feature = SpeechFeature(tools=None, models=models.ModelStore(tmp_path / "models"), cache=None)
+    player = FakePlayer()
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    window = MainWindow(
+        player, settings=settings, subtitles=SubtitleStore(player, tools=None), features=[feature]
+    )
+    qtbot.addWidget(window)
+    _load(player, tmp_path / "film.mkv")
+    shown: list[str] = []
+    monkeypatch.setattr(
+        QMessageBox, "information", lambda _parent, _title, text: shown.append(text)
+    )
+    feature.open_recognise_dialog()
+    assert len(shown) == 1 and "whisper filter" in shown[0]
+    assert "first on PATH" in shown[0]  # the tests run from source
+    window.close()
+
+
+def test_the_models_window_opens_on_top_of_the_recognise_dialog(qtbot, tmp_path, model_store):
+    feature = SpeechFeature(tools=None, models=model_store, cache=None)
+    player = FakePlayer()
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    window = MainWindow(
+        player, settings=settings, subtitles=SubtitleStore(player, tools=None), features=[feature]
+    )
+    qtbot.addWidget(window)
+    track = AudioTrackInfo(id=1, codec="aac", selected=True, stream_index=1)
+    assert feature.manager is not None
+    dialog = RecogniseDialog([track], feature.manager, feature.open_models_window, parent=window)
+    qtbot.addWidget(dialog)
+    seen: list[object] = []
+
+    def look_and_close() -> None:
+        modal = QApplication.activeModalWidget()
+        seen.append(modal)
+        if isinstance(modal, SpeechModelsWindow):
+            seen.append(modal.parent())
+            modal.reject()  # the Close button
+
+    QTimer.singleShot(0, look_and_close)
+    button = next(b for b in dialog.findChildren(QPushButton) if b.text() == "Speech models…")
+    button.click()  # returns when the models window is closed
+    assert isinstance(seen[0], SpeechModelsWindow) and seen[1] is dialog
+    window.close()

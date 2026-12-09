@@ -3,9 +3,12 @@
 
 from __future__ import annotations
 
+import os
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+import pytest
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QWidget
 
@@ -21,6 +24,7 @@ from tarkka.core.picture import (
 )
 from tarkka.core.player import Player, SubtitleTrackInfo
 from tarkka.core.speed import NORMAL_SPEED, clamp_speed
+from tarkka.core.subtitles.ffmpeg import FfmpegTools
 from tarkka.core.view import FIT, VideoView
 
 #: Video size reported by :meth:`FakePlayer.finish_loading` unless told otherwise.
@@ -365,3 +369,34 @@ class FakePlayer(Player):
 
     def shutdown(self) -> None:
         self.shut_down = True
+
+
+#: For tests that run :func:`fake_whisper_ffmpeg`, a script that Windows cannot start.
+runs_fake_ffmpeg = pytest.mark.skipif(
+    os.name == "nt", reason="the fake ffmpeg is a script started by its #! line"
+)
+
+
+def fake_whisper_ffmpeg(
+    tmp_path: Path, stdout: list[str], *, stderr: str = "", code: int = 0, delay: float = 0
+) -> FfmpegTools:
+    """An "ffmpeg" that prints the given lines and records how it was run."""
+    script = tmp_path / "bin" / "ffmpeg"
+    script.parent.mkdir(parents=True, exist_ok=True)
+    record = tmp_path / "record.json"
+    script.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys, time\n"
+        f"json.dump({{'args': sys.argv[1:], 'cwd': os.getcwd(),"
+        f" 'ggml': os.environ.get('GGML_BACKEND_PATH')}}, open({str(record)!r}, 'w'))\n"
+        "if '-h' in sys.argv:\n"
+        "    print('Filter whisper\\n  Transcribe audio using whisper.cpp.'); sys.exit(0)\n"
+        f"sys.stderr.write({stderr!r}); sys.stderr.flush()\n"
+        f"for line in {stdout!r}:\n"
+        "    print(line, flush=True)\n"
+        f"    time.sleep({delay})\n"
+        f"sys.exit({code})\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    return FfmpegTools(str(script), str(script))

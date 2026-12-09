@@ -1,0 +1,352 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Tests for tarkka.core.speech: models, languages and running the whisper filter (ADR 0034)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import ssl
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+
+from tarkka.core.speech import models, recognition
+from tarkka.core.speech.languages import WHISPER_LANGUAGES, language_name, whisper_language
+from tarkka.core.speech.recognition import Line, RecognitionError
+from tarkka.core.subtitles.ffmpeg import Cancelled, CancelToken, FfmpegTools
+from tests.fakes import fake_whisper_ffmpeg, runs_fake_ffmpeg
+
+# -- languages ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("tag", "code"),
+    [
+        ("fin", "fi"), ("fi", "fi"), ("fi-FI", "fi"), ("eng", "en"), ("ger", "de"),
+        ("deu", "de"), ("fre", "fr"), ("chi", "zh"), ("nor", "no"), ("nob", "no"),
+        ("nno", "nn"), ("jav", "jw"), ("tgl", "tl"), ("yue", "yue"), ("SWE", "sv"),
+        ("und", ""), ("", ""), ("xyz", ""), ("zxx", ""),
+    ],
+)  # fmt: skip
+def test_track_language_tags_map_to_whisper_codes(tag: str, code: str) -> None:
+    assert whisper_language(tag) == code
+
+
+def test_every_whisper_language_has_a_name() -> None:
+    assert len(WHISPER_LANGUAGES) == 100  # large-v3 added Cantonese
+    assert language_name("fi") == "Finnish"
+    assert language_name("qq") == "qq"
+
+
+# -- models ------------------------------------------------------------------------
+
+
+def _file(
+    tmp_path: Path, name: str, content: bytes, *, sha256: str | None = None
+) -> models.ModelFile:
+    source = tmp_path / "server" / name
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_bytes(content)
+    digest = sha256 or hashlib.sha256(content).hexdigest()
+    return models.ModelFile(name, len(content), digest, source.as_uri())
+
+
+@pytest.fixture
+def catalogue(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[models.SpeechModel, ...]:
+    """Two models and a voice activity model served from local files."""
+    vad = _file(tmp_path, "vad.bin", b"v" * 1000)
+    small = models.SpeechModel("small", "Small", "", _file(tmp_path, "small.bin", b"s" * 300_000))
+    large = models.SpeechModel("large", "Large", "", _file(tmp_path, "large.bin", b"l" * 700_000))
+    monkeypatch.setattr(models, "VAD_MODEL", vad)
+    monkeypatch.setattr(models, "MODELS", (small, large))
+    return small, large
+
+
+def test_a_download_brings_the_model_and_the_voice_model(tmp_path: Path, catalogue) -> None:
+    small, large = catalogue
+    store = models.ModelStore(tmp_path / "models")
+    assert store.installed() == [] and store.vad_path is None
+    reports: list[tuple[int, int]] = []
+    store.download(small, CancelToken(), lambda done, total: reports.append((done, total)))
+    assert store.installed() == [small]
+    assert store.vad_path == tmp_path / "models" / "vad.bin"
+    total = small.file.size + models.VAD_MODEL.size
+    assert reports[-1] == (total, total)
+    assert [done for done, _ in reports] == sorted(done for done, _ in reports)
+    assert store.disk_usage() == total
+    assert not list(store.directory.glob("*.part"))
+
+    reports.clear()
+    store.download(large, CancelToken(), lambda done, total: reports.append((done, total)))
+    assert reports[-1] == (large.file.size, large.file.size)  # the voice model is there
+    assert store.installed() == [small, large]
+
+
+def test_a_damaged_download_is_thrown_away(tmp_path: Path, monkeypatch) -> None:
+    damaged = _file(tmp_path, "m.bin", b"x" * 5000, sha256="0" * 64)
+    model = models.SpeechModel("m", "M", "", damaged)
+    monkeypatch.setattr(models, "VAD_MODEL", _file(tmp_path, "vad.bin", b"v"))
+    monkeypatch.setattr(models, "MODELS", (model,))
+    store = models.ModelStore(tmp_path / "models")
+    with pytest.raises(models.DownloadError, match="damaged"):
+        store.download(model, CancelToken())
+    assert not (store.directory / "m.bin").exists()
+    assert not list(store.directory.glob("*.part"))
+
+
+def test_a_download_can_be_cancelled(tmp_path: Path, catalogue) -> None:
+    _small, large = catalogue
+    store = models.ModelStore(tmp_path / "models")
+    token = CancelToken()
+
+    def progress(done: int, _total: int) -> None:
+        if done > 300_000:
+            token.cancel()
+
+    with pytest.raises(Cancelled):
+        store.download(large, token, progress)
+    assert store.installed() == []
+    assert not list(store.directory.glob("*.part"))
+
+
+def test_an_unreachable_server_is_reported(tmp_path: Path, monkeypatch) -> None:
+    model = models.SpeechModel(
+        "m", "M", "", models.ModelFile("m.bin", 10, "0" * 64, "http://127.0.0.1:9/m.bin")
+    )
+    monkeypatch.setattr(models, "MODELS", (model,))
+    store = models.ModelStore(tmp_path / "models")
+    with pytest.raises(models.DownloadError, match="Could not reach"):
+        store.download(model, CancelToken())
+
+
+def test_deleting_the_last_model_removes_the_voice_model_and_the_folder(
+    tmp_path: Path, catalogue
+) -> None:
+    small, large = catalogue
+    store = models.ModelStore(tmp_path / "models")
+    store.download(small, CancelToken())
+    store.download(large, CancelToken())
+    store.delete(small)
+    assert store.installed() == [large] and store.vad_path is not None
+    store.delete(large)
+    assert store.installed() == [] and store.vad_path is None
+    assert not store.directory.exists()
+
+
+def test_a_folder_with_other_files_is_kept(tmp_path: Path, catalogue) -> None:
+    small, _large = catalogue
+    store = models.ModelStore(tmp_path / "models")
+    store.download(small, CancelToken())
+    (store.directory / "notes.txt").write_text("mine")
+    store.delete(small)
+    assert (store.directory / "notes.txt").exists()
+
+
+def test_the_suggested_model_is_accurate_except_for_english() -> None:
+    assert models.suggested_model("en").id == "balanced"
+    assert models.suggested_model("fi").id == "accurate"
+    assert models.suggested_model("").id == "accurate"
+
+
+def test_the_offered_models_are_pinned() -> None:
+    for file in (models.VAD_MODEL, *(model.file for model in models.MODELS)):
+        assert file.url.startswith("https://huggingface.co/")
+        assert "/resolve/" in file.url and file.url.endswith("/" + file.name)
+        revision = file.url.split("/resolve/")[1].split("/")[0]
+        assert len(revision) == 40  # a commit, not a branch
+        assert len(file.sha256) == 64 and file.size > 0
+
+
+def test_the_ssl_context_checks_certificates() -> None:
+    context = models.ssl_context()
+    assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+
+
+# -- recognition -------------------------------------------------------------------
+
+
+def test_filter_values_are_escaped_for_both_levels() -> None:
+    # The graph parser takes one level of backslashes off, the filter's options the other.
+    assert recognition.escape_filter_value("C:\\Users\\a b") == r"C\\:\\\\Users\\\\a b"
+    assert recognition.escape_filter_value("it's [x], y; z") == r"it\\\'s \[x\]\, y\; z"
+    graph = recognition.filter_graph(Path("/m/model.bin"), Path("/m/vad.bin"), "")
+    model = recognition.escape_filter_value(Path(os.path.abspath("/m/model.bin")).as_posix())
+    assert graph.startswith(f"whisper=model={model}:language=lock:queue=30:use_gpu=false:")
+    assert r"\\\\" not in graph  # no escaped backslashes: the paths use forward slashes
+    assert graph.endswith(r":destination=pipe\\:1:format=json")
+    assert ":language=fi:" in recognition.filter_graph(Path("/m"), Path("/v"), "fi")
+
+
+@pytest.mark.parametrize(
+    ("raw", "line"),
+    [
+        (b'{"start":2285,"end":6285,"text":"We have main engines start.","language":"en"}\n',
+         Line(2.285, 6.285, "We have main engines start.", "en")),
+        (b'{"start":1000,"end":2000,"text":"He said "hi" to C:\\x","language":"en"}',
+         Line(1.0, 2.0, 'He said "hi" to C:\\x', "en")),
+        (b'{"start":1000,"end":900,"text":" Kiitos. ","language":"unknown"}',
+         Line(1.0, 1.0, "Kiitos.", "")),
+        (b'{"start":1,"end":2,"text":"  ","language":"fi"}', None),
+        (b"Some other output", None),
+        (b"", None),
+    ],
+)  # fmt: skip
+def test_lines_of_the_filter_are_read(raw: bytes, line: Line | None) -> None:
+    assert recognition.parse_line(raw) == line
+
+
+def test_two_processors_are_left_free(monkeypatch) -> None:
+    monkeypatch.setattr(os, "cpu_count", lambda: 16)
+    assert recognition.recognition_threads() == 14
+    monkeypatch.setattr(os, "cpu_count", lambda: 2)
+    assert recognition.recognition_threads() == 1
+
+
+def _recorded(tmp_path: Path) -> dict:
+    return json.loads((tmp_path / "record.json").read_text())
+
+
+@runs_fake_ffmpeg
+def test_recognition_hands_on_lines_and_progress(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("GGML_BACKEND_PATH", "/somewhere/libggml-evil.so")
+    tools = fake_whisper_ffmpeg(
+        tmp_path,
+        ['{"start":12000,"end":14500,"text":"Hello there.","language":"en"}', "noise",
+         '{"start":15000,"end":16000,"text":"Bye.","language":"en"}'],
+        stderr="load_backend: loaded CPU backend\nout_time_us=N/A\nout_time_us=20000000\n"
+        "progress=continue\nout_time_us=110000000\nprogress=end\n",
+    )  # fmt: skip
+    assert recognition.has_whisper(tools)
+    lines: list[Line] = []
+    progress: list[float] = []
+    media = tmp_path / "film.mkv"
+    recognition.recognise(
+        tools, media, 2, lines.append, model=tmp_path / "m.bin", vad_model=tmp_path / "v.bin",
+        language="fi", start_time=10.0, duration=100.0, on_progress=progress.append, threads=3,
+    )  # fmt: skip
+    assert lines == [Line(12.0, 14.5, "Hello there.", "en"), Line(15.0, 16.0, "Bye.", "en")]
+    assert progress == [0.1, 1.0]
+    record = _recorded(tmp_path)
+    args = record["args"]
+    assert args[args.index("-i") + 1] == str(media)
+    assert args[args.index("-map") + 1] == "0:2"
+    assert args[args.index("-filter_threads") + 1] == "3"
+    assert "-copyts" in args and ":language=fi:" in args[args.index("-af") + 1]
+    assert record["cwd"] == str(tmp_path / "bin")  # ggml looks for backends there
+    assert record["ggml"] is None
+
+
+@runs_fake_ffmpeg
+def test_a_failure_reports_ffmpegs_first_error(tmp_path: Path) -> None:
+    tools = fake_whisper_ffmpeg(
+        tmp_path, [], code=1,
+        stderr="load_backend: loaded CPU backend\n"
+        "[Parsed_whisper_0 @ 0x55d1] Failed to initialize whisper context from model: m.bin\n"
+        "Error opening output files\n",
+    )  # fmt: skip
+    with pytest.raises(RecognitionError, match=r"\(Failed to initialize whisper context"):
+        recognition.recognise(
+            tools, tmp_path / "a.mkv", 1, print, model=tmp_path, vad_model=tmp_path
+        )
+
+
+@runs_fake_ffmpeg
+def test_recognition_can_be_cancelled(tmp_path: Path) -> None:
+    line = '{"start":1000,"end":2000,"text":"Word.","language":"en"}'
+    tools = fake_whisper_ffmpeg(tmp_path, [line] * 100, delay=0.05)
+    token = CancelToken()
+    seen: list[Line] = []
+
+    def on_line(found: Line) -> None:
+        seen.append(found)
+        if len(seen) == 2:
+            threading.Thread(target=token.cancel).start()
+
+    with pytest.raises(Cancelled):
+        recognition.recognise(
+            tools, tmp_path / "a.mkv", 1, on_line, model=tmp_path, vad_model=tmp_path, token=token
+        )
+    assert 2 <= len(seen) < 100
+
+
+def test_an_ffmpeg_without_the_filter_is_recognised(tmp_path: Path) -> None:
+    script = tmp_path / "ffmpeg"
+    script.write_text(f"#!{sys.executable}\nprint(\"Unknown filter 'whisper'.\")\n")
+    script.chmod(0o755)
+    assert not recognition.has_whisper(FfmpegTools(str(script), str(script)))
+    assert not recognition.has_whisper(FfmpegTools(str(tmp_path / "missing"), ""))
+
+
+# -- transcripts -------------------------------------------------------------------
+
+
+def test_a_transcript_is_kept_in_the_cache(tmp_path: Path) -> None:
+    from tarkka.core.speech.cache import Transcript, TranscriptCache
+    from tarkka.core.subtitles.model import Cue
+
+    cache = TranscriptCache(tmp_path)
+    assert cache.load("abc") is None
+    cues = [Cue(1.5, 2.0, 'Hän sanoi "moi".', 'Hän sanoi "moi".'), Cue(3.0, 4.25, "Bye.", "Bye.")]
+    cache.save("abc", Transcript(2, "fi", "accurate", cues))
+    assert cache.load("abc") == Transcript(2, "fi", "accurate", cues)
+    (tmp_path / "abc.speech.json").write_text("{broken", encoding="utf-8")
+    assert cache.load("abc") is None
+
+
+def test_cues_are_written_as_srt() -> None:
+    from tarkka.core.subtitles.model import Cue
+    from tarkka.core.subtitles.srt import format_srt, parse_srt
+
+    cues = [Cue(-0.2, 1.0005, "First", "First"), Cue(3661.5, 3662.25, "Two\n\nlines", "Two lines")]
+    text = format_srt(cues)
+    assert text == (
+        "1\n00:00:00,000 --> 00:00:01,000\nFirst\n\n2\n01:01:01,500 --> 01:01:02,250\nTwo\nlines\n"
+    )
+    assert [cue.plain for cue in parse_srt(text)] == ["First", "Two\nlines"]
+
+
+# -- the real filter ---------------------------------------------------------------
+
+#: A Whisper model and the Silero voice model for the integration test; the
+#: release workflow downloads the tiny model at the pinned revision.
+WHISPER_MODEL = os.environ.get("TARKKA_TEST_WHISPER_MODEL", "")
+WHISPER_VAD = os.environ.get("TARKKA_TEST_WHISPER_VAD", "")
+
+
+@pytest.fixture(scope="session")
+def speech_clip(media_dir: Path) -> Path:
+    """Three seconds of silence, then a synthesised English sentence (needs libflite)."""
+    from tests.conftest import _run_ffmpeg
+
+    path = media_dir / "speech.mka"
+    try:
+        _run_ffmpeg(
+            "-f", "lavfi",
+            "-i", "flite=text='The quick brown fox jumps over the lazy dog.':voice=slt",
+            "-af", "adelay=3000:all=1,apad=pad_dur=2", "-c:a", "flac", str(path),
+        )  # fmt: skip
+    except Exception:
+        pytest.skip("the media FFmpeg cannot synthesise speech (no libflite)")
+    return path
+
+
+@pytest.mark.integration
+def test_the_real_filter_recognises_speech_where_it_starts(speech_clip: Path) -> None:
+    if not (WHISPER_MODEL and WHISPER_VAD):
+        pytest.skip("set TARKKA_TEST_WHISPER_MODEL and TARKKA_TEST_WHISPER_VAD")
+    tools = FfmpegTools.find()
+    if tools is None or not recognition.has_whisper(tools):
+        pytest.skip("the FFmpeg found has no whisper filter")
+    lines: list[Line] = []
+    recognition.recognise(
+        tools, speech_clip, 0, lines.append, model=Path(WHISPER_MODEL),
+        vad_model=Path(WHISPER_VAD), language="en", threads=4,
+    )  # fmt: skip
+    text = " ".join(line.text for line in lines).lower()
+    # The tiny model in the release workflow may miss a word.
+    assert sum(word in text for word in ("quick", "fox", "lazy", "dog")) >= 3
+    assert lines[0].language == "en"
+    assert 2.5 <= lines[0].start <= 3.5  # the silence before is skipped

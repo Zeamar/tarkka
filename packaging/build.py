@@ -420,6 +420,7 @@ def component_list(platform_name: str) -> list[str]:
 MINGW_RUNTIME_LICENCES = {
     "libgcc_s_seh-1.dll": "GPL-3.0-or-later with the GCC Runtime Library Exception",
     "libstdc++-6.dll": "GPL-3.0-or-later with the GCC Runtime Library Exception",
+    "libgomp-1.dll": "GPL-3.0-or-later with the GCC Runtime Library Exception",
     "libwinpthread-1.dll": "MIT and BSD-3-Clause",
 }
 
@@ -442,6 +443,9 @@ def media_components(platform_name: str) -> list[str]:
         if platform_name in entry["platforms"] and not entry.get("build_only"):
             name, version, licence = entry["name"], entry["version"], entry["licence"]
             lines.append(f"- {name} {version}: {licence}\n  Source: {entry['url']}")
+            if entry.get("patches"):
+                changes = ", ".join(f"patches/{patch}" for patch in entry["patches"])
+                lines.append(f"  Changed by Tarkka with {changes} in {sources}")
     if platform_name != "windows":
         return lines
     runtime = media_out("windows") / "runtime.txt"

@@ -1,15 +1,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""SubRip (SRT) parsing and subtitle file decoding.
+"""SubRip (SRT) parsing and writing, and subtitle file decoding.
 
 SRT is the exchange format between FFmpeg and Tarkka: embedded tracks of any
 text format are converted to SRT by FFmpeg (see ``ffmpeg.py``), and external
-``.srt`` files are read directly.
+``.srt`` files are read directly. Transcripts are saved as SRT.
 """
 
 from __future__ import annotations
 
 import codecs
 import re
+from collections.abc import Iterable
 
 from tarkka.core.subtitles.model import Cue
 
@@ -87,3 +88,20 @@ def detect_encoding(data: bytes) -> str:
 def decode_subtitle_bytes(data: bytes) -> str:
     """Decode the contents of a subtitle file (see :func:`detect_encoding`)."""
     return data.decode(detect_encoding(data), errors="replace")
+
+
+def format_srt(cues: Iterable[Cue]) -> str:
+    """SubRip text of the cues, numbered from 1; times before 0 become 0."""
+    blocks = []
+    for number, cue in enumerate(cues, start=1):
+        text = "\n".join(line for line in cue.text.splitlines() if line.strip()) or cue.plain
+        blocks.append(f"{number}\n{_srt_time(cue.start)} --> {_srt_time(cue.end)}\n{text}\n")
+    return "\n".join(blocks)
+
+
+def _srt_time(seconds: float) -> str:
+    milliseconds = max(0, round(seconds * 1000))
+    hours, rest = divmod(milliseconds, 3_600_000)
+    minutes, rest = divmod(rest, 60_000)
+    whole, fraction = divmod(rest, 1000)
+    return f"{hours:02d}:{minutes:02d}:{whole:02d},{fraction:03d}"

@@ -30,6 +30,7 @@ phases plug in.
 │  subtitles: model, srt, ffmpeg, cache, SubtitleStore, search  │
 │  bookmarks: files next to the video, BookmarkStore            │
 │  loudness: levels, ffmpeg, cache, LoudnessStore               │
+│  speech: models, recognition, cache, SpeechService            │
 └──────────────▲───────────────────────────────────────────────┘
                │ implements
 ┌──────────────┴──────────── backends ────────────────────────┐
@@ -44,9 +45,9 @@ Source layout (`src/tarkka/`):
 
 | Package | Responsibility | May import |
 |---------|----------------|------------|
-| `core/` | UI-independent logic: the `Player` interface, media information and audio level types (`media_info`), time formatting, media file classification, zoom and pan arithmetic (`view`), scaling, adjustment and screenshot types (`picture`), speed steps (`speed`), subtitles (model, FFmpeg extraction, cache, store, search), bookmarks (files, store), the loudness of a whole audio track (`loudness`: measuring, cache, store), running from a release build (`bundle`). | Python stdlib, `PySide6.QtCore` only |
+| `core/` | UI-independent logic: the `Player` interface, media information and audio level types (`media_info`), time formatting, media file classification, zoom and pan arithmetic (`view`), scaling, adjustment and screenshot types (`picture`), speed steps (`speed`), subtitles (model, FFmpeg extraction, cache, store, search), bookmarks (files, store), the loudness of a whole audio track (`loudness`: measuring, cache, store), speech recognition (`speech`: models, the whisper filter, transcripts), running from a release build (`bundle`). | Python stdlib, `PySide6.QtCore` only |
 | `backends/` | Implementations of `Player`. Currently only mpv. A backend also provides the widget that shows its video. `backends/screenshot.py` writes screenshots for any backend. | `core`, any Qt module, its engine library |
-| `features/` | Feature modules and their interface (`features/api.py`). Built-in: `transcript`, `picture`, `loop`, `screenshot`, `bookmarks`, `media_info`, `audio_meter`, `audio`, `waveform`. | `core`, Qt widgets, `features.api`; not `ui` or `backends` |
+| `features/` | Feature modules and their interface (`features/api.py`). Built-in: `transcript`, `speech`, `picture`, `loop`, `screenshot`, `bookmarks`, `media_info`, `audio_meter`, `audio`, `waveform`. | `core`, Qt widgets, `features.api`; not `ui` or `backends` |
 | `ui/` | Windows and controls; hosts the features (`ui/feature_host.py`). Talks to the engine only through `Player`. | `core`, `features`, Qt widgets, `backends` only through `backends.create_player()` |
 | `app.py` | Command line parsing, application setup. `system_info.py`: `--system-info`, and the same report for Help → System information, which `app.py` hands to the main window (`ui` does not import the backend). `garbage_collector.py`: cyclic garbage collection on the GUI thread only. | everything |
 
@@ -458,6 +459,11 @@ Two more show what is in the file
   visible for media without a moving picture, and under videos when View →
   Waveform (`W`, remembered) is on. Its `LoudnessStore` measures only while
   the lane is visible.
+- **speech** (`features/speech/`) adds Recognise speech, Stop, Speech
+  models and Save transcript as SRT to the Subtitles menu, with the dialog
+  that chooses the audio track, language and model, and the Speech models
+  window. The work is done by `SpeechService` and `ModelManager` in
+  `core/speech` (below).
 
 The picture feature shows the resolution when 1:1 is chosen
 (`ZoomController.actual_size_shown`).
@@ -508,6 +514,27 @@ tracks are not measured, and neither is anything without FFmpeg; the
 store's status and message say why. `LoudnessCache` keeps the levels
 compressed in `~/.cache/tarkka/loudness/`, under the subtitle cache's key
 plus the stream number, and trims to 50 MB, least recently used first.
+
+## Speech recognition
+
+`tarkka.core.speech` makes transcripts with FFmpeg's `whisper` filter
+([ADR 0034](decisions/0034-speech-recognition.md)). `models.py` lists the
+models Tarkka offers, pinned to a Hugging Face revision with their SHA-256,
+and `ModelStore` downloads (through a `.part` file, checked before it is
+used) and deletes them in `~/.local/share/tarkka/models/`; `ModelManager`
+runs one download at a time in a worker. `recognition.recognise()` runs
+FFmpeg on one audio stream (`AudioTrackInfo.stream_index`) with `-copyts`,
+the Silero voice model and JSON output on standard output, at a low
+priority with two logical processors left free, in FFmpeg's own folder
+(ggml also looks for backends in the current folder), and reads progress
+from `-progress` on standard error. `SpeechService` puts the lines into a
+generated track of the `SubtitleStore` (key `speech`) as they come,
+shifted by `Player.start_time`; the track is `READY` with an `activity`,
+`progress` and `stop`, so the transcript panel lists and searches it while
+it grows and offers Stop. A finished transcript goes to `TranscriptCache`
+(`<key>.speech.json` in the subtitle cache folder) and is added again when
+the file is opened. The bundled FFmpeg's whisper filter has a patch that
+skips audio without speech (`packaging/patches/`).
 
 ## Subtitle subsystem
 

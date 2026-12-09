@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -50,3 +51,43 @@ def test_the_built_libarchive_runs_no_programs() -> None:
         pytest.skip("build_media.py has not been run here")
     for prefix in prefixes:
         build_media.check_no_external_filters(prefix)
+
+
+def test_every_patch_is_named_once_and_exists() -> None:
+    named = [
+        name for entry in build_media.media_entries().values() for name in entry.get("patches", ())
+    ]
+    assert len(named) == len(set(named))
+    assert sorted(named) == sorted(path.name for path in build_media.PATCHES.glob("*"))
+
+
+def test_the_sources_archive_holds_the_patches(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(build_media, "MEDIA", tmp_path)
+    monkeypatch.setattr(build_media, "SOURCES_TAR", tmp_path / "media-sources.tar")
+    entries = build_media.media_entries()
+    archives = {}
+    for key, entry in entries.items():
+        archive = tmp_path / entry["url"].rsplit("/", 1)[-1]
+        archive.write_bytes(key.encode())
+        archives[key] = archive
+    build_media.write_sources_tar(entries, archives)
+    with tarfile.open(tmp_path / "media-sources.tar") as tar:
+        names = set(tar.getnames())
+    assert "tarkka-media-sources/patches/ffmpeg-whisper-skip-non-speech.patch" in names
+    assert all(f"tarkka-media-sources/sources/{a.name}" in names for a in archives.values())
+
+
+@pytest.mark.parametrize(
+    ("platform", "relative"),
+    [("linux", "bin/libggml-cpu-haswell.so"), ("windows", "bin/ggml-cpu-haswell.dll")],
+)
+def test_ggml_backends_are_found_in_bin(
+    tmp_path: Path, monkeypatch, platform: str, relative: str
+) -> None:
+    monkeypatch.setattr(build_media, "MEDIA", tmp_path)
+    build = build_media.Build(platform)
+    with pytest.raises(SystemExit, match="No ggml CPU backends"):
+        build_media.ggml_backends(build)
+    backend = make_library(build.prefix, relative, b"")
+    make_library(build.prefix, "bin/ffmpeg", b"")
+    assert build_media.ggml_backends(build) == [backend]

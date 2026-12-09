@@ -6,6 +6,17 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Speech recognition for media without subtitles: Subtitles → Recognise
+  speech… makes a transcript with OpenAI's Whisper models, on your own
+  computer, which the Transcript panel shows, follows and searches while it
+  grows, with its progress and a Stop button. A finished transcript opens
+  with the file next time and can be saved as SRT. The models are
+  downloaded on request (148 to 574 MB) and deleted again in
+  Subtitles → Speech models…; the packages include whisper.cpp in their
+  FFmpeg (P5.1, ADR 0034).
+
 ## [0.5.0] - 2026-12-08
 
 The first extensions of phase 5, for listening closely: an equalizer with

@@ -17,7 +17,7 @@ version: 2
 
 updates:
   # PySide6 (Qt), python-mpv and PyInstaller go into every release package;
-  # meson and ninja build the media libraries. Such a pull request
+  # CMake, meson and ninja build the media libraries. Such a pull request
   # runs the Release builds workflow, which builds and tests both packages.
   - package-ecosystem: "uv"
     directory: "/packaging"

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import bisect
 import enum
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -76,8 +76,15 @@ class SubtitleTrack:
     status: TrackStatus = TrackStatus.LOADING
     #: Why the track failed or is unsupported, for the user.
     message: str = ""
-    #: Extraction progress from 0 to 1 while loading, when known.
+    #: Extraction progress from 0 to 1 while loading, when known; for a
+    #: ready track with an :attr:`activity`, that activity's progress.
     progress: float | None = None
+    #: What is still adding cues to a ready track (e.g. "Recognising
+    #: speech"); "" once the track is complete. Its cues can be shown and
+    #: searched meanwhile.
+    activity: str = ""
+    #: Stops :attr:`activity`; None when it cannot be stopped.
+    stop: Callable[[], None] | None = field(default=None, repr=False)
     #: Engine track id of the same track, for choosing what is shown on screen.
     engine_id: int | None = None
     cues: list[Cue] = field(default_factory=list)
@@ -95,6 +102,17 @@ class SubtitleTrack:
         kept = sorted((cue for cue in cues if cue.plain), key=lambda cue: (cue.start, cue.end))
         self.cues = kept
         self._starts = [cue.start for cue in kept]
+        self._folded = None
+
+    def add_cues(self, cues: Iterable[Cue]) -> None:
+        """Add cues; ones that start after the last are appended without sorting again."""
+        added = [cue for cue in cues if cue.plain]
+        if self.cues and added and min(cue.start for cue in added) < self.cues[-1].start:
+            self.set_cues([*self.cues, *added])
+            return
+        added.sort(key=lambda cue: (cue.start, cue.end))
+        self.cues.extend(added)
+        self._starts.extend(cue.start for cue in added)
         self._folded = None
 
     @property
