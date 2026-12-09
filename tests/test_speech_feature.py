@@ -79,22 +79,25 @@ def _load(player: FakePlayer, path: Path, *, start_time: float = 0.0) -> None:
     player.finish_loading(path, duration=100.0, start_time=start_time, media_info=info)
 
 
-def _service(player, subtitles, tools, model_store, tmp_path: Path) -> SpeechService:
-    service = SpeechService(
-        player,
-        subtitles,
-        tools=tools,
-        models=model_store,
-        cache=TranscriptCache(tmp_path / "cache"),
-    )
-    return service
+@pytest.fixture
+def make_service(player, subtitles, model_store, tmp_path: Path) -> Iterator:
+    """Services that are shut down after the test, so no worker outlives it (ADR 0028)."""
+    services: list[SpeechService] = []
+
+    def make(tools) -> SpeechService:
+        cache = TranscriptCache(tmp_path / "cache")
+        service = SpeechService(player, subtitles, tools=tools, models=model_store, cache=cache)
+        services.append(service)
+        return service
+
+    yield make
+    for service in services:
+        service.shutdown()
 
 
-def test_recognised_lines_grow_a_track_that_is_kept(
-    qtbot, tmp_path, player, subtitles, model_store
-):
+def test_recognised_lines_grow_a_track_that_is_kept(qtbot, tmp_path, player, make_service):
     tools = fake_whisper_ffmpeg(tmp_path, LINES, stderr="out_time_us=50000000\n", delay=0.05)
-    service = _service(player, subtitles, tools, model_store, tmp_path)
+    service = make_service(tools)
     qtbot.waitUntil(lambda: service.available is True)
     film = tmp_path / "film.mkv"
     _load(player, film, start_time=10.0)
@@ -121,9 +124,9 @@ def test_recognised_lines_grow_a_track_that_is_kept(
     assert [c.start for c in again.cues] == [2.0, 5.0, 7.0]
 
 
-def test_stopping_keeps_the_lines_so_far(qtbot, tmp_path, player, subtitles, model_store):
+def test_stopping_keeps_the_lines_so_far(qtbot, tmp_path, player, make_service):
     tools = fake_whisper_ffmpeg(tmp_path, LINES * 30, delay=0.05)
-    service = _service(player, subtitles, tools, model_store, tmp_path)
+    service = make_service(tools)
     _load(player, tmp_path / "film.mkv")
     service.start(1, "fi", models.MODELS[0])
     track = service.track()
@@ -138,11 +141,9 @@ def test_stopping_keeps_the_lines_so_far(qtbot, tmp_path, player, subtitles, mod
     assert not list((tmp_path / "cache").glob("*.speech.json"))
 
 
-def test_a_failure_is_reported_and_an_empty_track_removed(
-    qtbot, tmp_path, player, subtitles, model_store
-):
+def test_a_failure_is_reported_and_an_empty_track_removed(qtbot, tmp_path, player, make_service):
     tools = fake_whisper_ffmpeg(tmp_path, [], stderr="Could not open the model\n", code=1)
-    service = _service(player, subtitles, tools, model_store, tmp_path)
+    service = make_service(tools)
     _load(player, tmp_path / "film.mkv")
     with qtbot.waitSignal(service.failed, timeout=10000) as blocker:
         service.start(1, "en", models.MODELS[0])
@@ -150,9 +151,9 @@ def test_a_failure_is_reported_and_an_empty_track_removed(
     assert service.track() is None and not service.running
 
 
-def test_opening_another_file_stops_recognition(qtbot, tmp_path, player, subtitles, model_store):
+def test_opening_another_file_stops_recognition(qtbot, tmp_path, player, make_service):
     tools = fake_whisper_ffmpeg(tmp_path, LINES * 30, delay=0.05)
-    service = _service(player, subtitles, tools, model_store, tmp_path)
+    service = make_service(tools)
     _load(player, tmp_path / "film.mkv")
     service.start(1, "en", models.MODELS[0])
     assert service.running
@@ -163,6 +164,7 @@ def test_opening_another_file_stops_recognition(qtbot, tmp_path, player, subtitl
 def test_without_the_filter_recognition_is_unavailable(qtbot, tmp_path, player, subtitles):
     service = SpeechService(player, subtitles, tools=None, models=models.ModelStore(tmp_path))
     assert service.available is False
+    service.shutdown()
 
 
 # -- transcript panel --------------------------------------------------------------
@@ -263,6 +265,7 @@ def test_the_models_window_downloads_and_deletes(qtbot, model_store, monkeypatch
     assert manager.installed() == [] and model_store.vad_path is None
     assert window._rows["fast"][2].text() == "Download"
     assert not window._open_button.isEnabled()  # the folder is gone
+    manager.shutdown()
 
 
 def test_without_the_filter_the_message_tells_how_to_run_from_source(qtbot, tmp_path, monkeypatch):
