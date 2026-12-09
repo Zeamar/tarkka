@@ -58,13 +58,13 @@ jobs:
         id: cache
         with:
           path: build/media/linux/out
-          key: linux-media-${{ hashFiles('packaging/dependencies.toml', 'packaging/build_media.py', 'packaging/requirements-media.txt') }}
+          key: linux-media-${{ hashFiles('packaging/dependencies.toml', 'packaging/build_media.py', 'packaging/requirements-media.txt', 'packaging/patches/*') }}
 
-      - name: Install the compilers' helpers, meson, ninja and the system libraries' headers
+      - name: Install the compilers' helpers, CMake, meson, ninja and the system libraries' headers
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends nasm make pkgconf patchelf \
+          sudo apt-get install -y --no-install-recommends nasm make patch pkgconf patchelf \
             libfreetype-dev libfribidi-dev libharfbuzz-dev libfontconfig-dev \
             libasound2-dev libpipewire-0.3-dev libpulse-dev libdrm-dev libdisplay-info-dev
           python3 -m venv build/media-venv
@@ -165,13 +165,13 @@ jobs:
         id: cache
         with:
           path: build/media/windows/out
-          key: windows-media-${{ hashFiles('packaging/dependencies.toml', 'packaging/build_media.py', 'packaging/requirements-media.txt') }}
+          key: windows-media-${{ hashFiles('packaging/dependencies.toml', 'packaging/build_media.py', 'packaging/requirements-media.txt', 'packaging/patches/*') }}
 
-      - name: Install the mingw-w64 cross compilers, meson and ninja
+      - name: Install the mingw-w64 cross compilers, CMake, meson and ninja
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends mingw-w64 nasm make pkgconf
+          sudo apt-get install -y --no-install-recommends mingw-w64 nasm make patch pkgconf
           python3 -m venv build/media-venv
           build/media-venv/bin/pip install --require-hashes -r packaging/requirements-media.txt
           echo "$PWD/build/media-venv/bin" >> "$GITHUB_PATH"

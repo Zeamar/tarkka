@@ -5,17 +5,19 @@ Runs on Ubuntu 24.04. Windows is cross-compiled with mingw-w64, Linux is
 built natively against the libraries every Linux desktop has:
 
     pip install --require-hashes -r packaging/requirements-media.txt
-    sudo apt install mingw-w64 nasm make pkgconf    # windows
-    sudo apt install nasm make pkgconf patchelf \\
+    sudo apt install mingw-w64 nasm make patch pkgconf    # windows
+    sudo apt install nasm make patch pkgconf patchelf \\
         libfreetype-dev libfribidi-dev libharfbuzz-dev libfontconfig-dev \\
         libasound2-dev libpipewire-0.3-dev libpulse-dev libdrm-dev \\
         libdisplay-info-dev                         # linux
     python packaging/build_media.py windows         # or: linux, sources
 
 The sources, their versions and checksums are the ``media`` entries of
-packaging/dependencies.toml; ``platforms`` says which builds use each one.
-Only what Tarkka needs is built: no Lua, JavaScript, network protocols,
-Vulkan or encoders from outside FFmpeg.
+packaging/dependencies.toml; ``platforms`` says which builds use each one,
+and ``patches`` names Tarkka's changes in packaging/patches. Only what
+Tarkka needs is built: no Lua, JavaScript, network protocols, Vulkan or
+encoders from outside FFmpeg. FFmpeg includes whisper.cpp for its speech
+recognition filter (ADR 0034).
 
 Results in build/media/:
 
@@ -26,8 +28,9 @@ Results in build/media/:
   in its own folder (RUNPATH ``$ORIGIN``); the system libraries they need
   are listed in ``out/system-libraries.txt``.
 - ``media-sources.tar`` (``sources``): every source archive of both
-  platforms, this script, the dependency list and the requirements, i.e.
-  the complete corresponding source of both ``out/`` folders
+  platforms, the patches, this script, the dependency list and the
+  requirements, i.e. the complete corresponding source of both ``out/``
+  folders
 """
 
 from __future__ import annotations
@@ -47,6 +50,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGING = ROOT / "packaging"
+PATCHES = PACKAGING / "patches"
 MEDIA = ROOT / "build" / "media"
 DOWNLOADS = MEDIA / "downloads"
 SOURCES_TAR = MEDIA / "media-sources.tar"
@@ -154,7 +158,7 @@ def sha256(path: Path) -> str:
 
 
 def unpack(build: Build, key: str, entry: dict, archive: Path) -> None:
-    """Unpack ``archive`` without its top folder into src/<key> (or src/<into>)."""
+    """Unpack ``archive`` without its top folder into src/<key> (or src/<into>), patched."""
     target = build.sources / entry.get("into", key)
     if target.is_dir() and any(target.iterdir()):
         return  # --keep
@@ -167,6 +171,9 @@ def unpack(build: Build, key: str, entry: dict, archive: Path) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     top.rename(target)
     staging.rmdir()
+    for name in entry.get("patches", ()):
+        run(["patch", "-p1", "--forward", "--batch", "-i", str(PATCHES / name)],
+            dict(os.environ), cwd=target)  # fmt: skip
 
 
 def write_sources_tar(entries: dict[str, dict], archives: dict[str, Path]) -> None:
@@ -178,7 +185,9 @@ def write_sources_tar(entries: dict[str, dict], archives: dict[str, Path]) -> No
         "programs and their libraries) and the libraries they use.\n\n"
         "sources/ holds the original source archives, unchanged; their URLs and\n"
         "SHA256 checksums are in dependencies.toml (section media), which also\n"
-        "says which platform uses each one. build_media.py is the script that\n"
+        "says which platform uses each one. patches/ holds Tarkka's changes to\n"
+        "them, which build_media.py applies to the unpacked sources (the\n"
+        "patches of an entry). build_media.py is the script that\n"
         "built them on Ubuntu 24.04: for Windows with its mingw-w64 cross\n"
         "compilers, for Linux with its native compilers and the development\n"
         "packages named in the script. The meson and ninja versions are in\n"
@@ -199,6 +208,9 @@ def write_sources_tar(entries: dict[str, dict], archives: dict[str, Path]) -> No
             PACKAGING / "requirements-media.txt",
         ):
             tar.add(path, f"tarkka-media-sources/{path.name}")
+        for entry in entries.values():
+            for name in entry.get("patches", ()):
+                tar.add(PATCHES / name, f"tarkka-media-sources/patches/{name}")
         for archive in archives.values():
             tar.add(archive, f"tarkka-media-sources/sources/{archive.name}")
 
@@ -244,7 +256,10 @@ def build_autotools(build: Build, key: str, *options: str) -> None:
 
 
 def build_ffmpeg(build: Build, *options: str) -> None:
-    """FFmpeg's own decoders, demuxers and filters; only the named external parts."""
+    """FFmpeg's own decoders, demuxers and filters; only the named external parts.
+
+    whisper.cpp must be built before it, for the whisper filter (ADR 0034).
+    """
     print("== ffmpeg", flush=True)
     directory = fresh_build_dir(build, "ffmpeg")
     run(
@@ -253,13 +268,49 @@ def build_ffmpeg(build: Build, *options: str) -> None:
          "--disable-ffplay", "--disable-network", "--disable-autodetect",
          # The only device is lavfi: the tests make their media with -f lavfi.
          "--disable-indevs", "--disable-outdevs", "--enable-indev=lavfi",
-         "--enable-zlib", "--enable-iconv", "--enable-libdav1d",
+         "--enable-zlib", "--enable-iconv", "--enable-libdav1d", "--enable-whisper",
          f"--extra-cflags=-I{build.prefix}/include", f"--extra-ldflags=-L{build.prefix}/lib",
          *options],
         build.env(), cwd=directory,
     )  # fmt: skip
     run(["make", f"-j{JOBS}"], build.env(), cwd=directory)
     run(["make", "install"], build.env(), cwd=directory)
+
+
+def build_whisper(build: Build, *options: str) -> None:
+    """whisper.cpp with ggml, for FFmpeg's whisper filter (ADR 0034).
+
+    Only ggml's CPU backend is built, in variants for x86-64 processors
+    from SSE 4.2 to AVX-512 as separate libraries; ggml loads the best one
+    the processor runs, from the folder of the program (ffmpeg). No OpenMP:
+    ggml's own thread pool needs no runtime library.
+    """
+    print("== whisper.cpp", flush=True)
+    directory = fresh_build_dir(build, "whisper")
+    env = build.env()
+    # ggml records the commit of the Git checkout around its source, which
+    # would be Tarkka's: the build folder is inside it.
+    env["GIT_CEILING_DIRECTORIES"] = str(build.sources)
+    run(
+        ["cmake", "-S", str(build.sources / "whisper"), "-B", str(directory), "-G", "Ninja",
+         "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_INSTALL_PREFIX={build.prefix}",
+         "-DCMAKE_INSTALL_LIBDIR=lib", "-DBUILD_SHARED_LIBS=ON", "-DWHISPER_BUILD_IS_DEV=OFF",
+         "-DWHISPER_BUILD_TESTS=OFF", "-DWHISPER_BUILD_EXAMPLES=OFF",
+         "-DWHISPER_BUILD_SERVER=OFF", "-DGGML_NATIVE=OFF", "-DGGML_BACKEND_DL=ON",
+         "-DGGML_CPU_ALL_VARIANTS=ON", "-DGGML_OPENMP=OFF", "-DGGML_CCACHE=OFF", *options],
+        env,
+    )  # fmt: skip
+    run(["cmake", "--build", str(directory), f"-j{JOBS}"], env)
+    run(["cmake", "--install", str(directory)], env)
+
+
+def ggml_backends(build: Build) -> list[Path]:
+    """The CPU backend variants, which ggml loads at run time (nothing links them)."""
+    pattern = "ggml-cpu-*.dll" if build.platform == "windows" else "libggml-cpu-*.so"
+    backends = sorted(build.prefix.glob(f"bin/{pattern}"))
+    if not backends:
+        raise SystemExit(f"No ggml CPU backends in {build.prefix / 'bin'}")
+    return backends
 
 
 def build_libarchive(build: Build) -> None:
@@ -387,8 +438,25 @@ cpp_link_args = ['-L{prefix}/lib']
 """
 
 
+def cmake_toolchain_file(prefix: Path) -> str:
+    return f"""\
+set(CMAKE_SYSTEM_NAME Windows)
+set(CMAKE_SYSTEM_PROCESSOR x86_64)
+set(CMAKE_C_COMPILER {CC})
+set(CMAKE_CXX_COMPILER {CXX})
+set(CMAKE_RC_COMPILER {HOST}-windres)
+set(CMAKE_FIND_ROOT_PATH /usr/{HOST} {prefix})
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
+"""
+
+
 def build_windows(build: Build) -> None:
     (build.work / "cross.ini").write_text(meson_cross_file(build.prefix), encoding="utf-8")
+    toolchain = build.work / "toolchain.cmake"
+    toolchain.write_text(cmake_toolchain_file(build.prefix), encoding="utf-8")
     build_zlib_windows(build)
     build_autotools(build, "libiconv", f"--host={HOST}", f"CC={CC}", "--disable-nls")
     build_meson(
@@ -411,6 +479,14 @@ def build_windows(build: Build) -> None:
         )),
     )  # fmt: skip
     build_meson(build, "libass", "-Ddirectwrite=enabled", "-Dfontconfig=disabled", *LIBASS_OPTIONS)
+    build_whisper(
+        build, f"-DCMAKE_TOOLCHAIN_FILE={toolchain}",
+        # GCC cannot align the stack to 32 bytes on 64-bit Windows (GCC bug
+        # 54412) yet uses aligned moves for AVX values spilled to it; the
+        # assembler turns them into unaligned ones, which are as fast.
+        "-DCMAKE_C_FLAGS=-Wa,-muse-unaligned-vector-move",
+        "-DCMAKE_CXX_FLAGS=-Wa,-muse-unaligned-vector-move",
+    )  # fmt: skip
     build_ffmpeg(
         build,
         "--target-os=mingw32", "--arch=x86_64", "--enable-cross-compile",
@@ -460,7 +536,10 @@ def collect_windows(build: Build, entries: dict[str, dict]) -> None:
     out = build.out
     out.mkdir(parents=True, exist_ok=True)
     bin_dir = build.prefix / "bin"
-    wanted = [bin_dir / "libmpv-2.dll", bin_dir / "ffmpeg.exe", bin_dir / "ffprobe.exe"]
+    wanted = [
+        bin_dir / "libmpv-2.dll", bin_dir / "ffmpeg.exe", bin_dir / "ffprobe.exe",
+        *ggml_backends(build),
+    ]  # fmt: skip
     runtime_dirs = toolchain_dll_dirs()
     copied: dict[str, Path] = {}
     system: set[str] = set()
@@ -571,6 +650,7 @@ def build_linux(build: Build) -> None:
     # FreeType, FriBidi, HarfBuzz and Fontconfig are the system's (they are not
     # bundled; packaging/tarkka.spec).
     build_meson(build, "libass", "-Dfontconfig=enabled", "-Ddirectwrite=disabled", *LIBASS_OPTIONS)
+    build_whisper(build)
     build_ffmpeg(
         build,
         "--enable-pthreads", "--enable-libdrm", "--enable-vaapi",
@@ -591,7 +671,7 @@ def build_linux(build: Build) -> None:
 
 
 def collect_linux(build: Build, entries: dict[str, dict]) -> None:
-    """Copy libmpv, the programs and the built libraries they need into out/.
+    """Copy libmpv, the programs, ggml's backends and the built libraries they need into out/.
 
     Each file is copied under its soname, stripped, and given the RUNPATH
     ``$ORIGIN`` so that it finds the others next to it without
@@ -605,6 +685,7 @@ def collect_linux(build: Build, entries: dict[str, dict]) -> None:
         ("libmpv.so.2", lib_dir / "libmpv.so.2"),
         ("ffmpeg", build.prefix / "bin" / "ffmpeg"),
         ("ffprobe", build.prefix / "bin" / "ffprobe"),
+        *((path.name, path) for path in ggml_backends(build)),
     ]
     copied: set[str] = set()
     system: dict[str, set[str]] = {}

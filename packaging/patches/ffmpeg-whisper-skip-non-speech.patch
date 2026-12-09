@@ -1,0 +1,183 @@
+Skip audio without speech in the whisper filter
+
+With a VAD model, the whisper filter used voice activity detection only
+to choose where to cut its queue: everything queued was transcribed,
+music included, and a piece that started with a pause gave its first
+line the start time of the piece. Whisper invents text for music, so
+end credits turned into repeated invented sentences, and lines started
+up to several seconds before their speech.
+
+With this patch, when a VAD model is given, the filter
+- drops queued audio in which VAD finds no speech, keeping only a tail
+  in which speech may be starting;
+- starts each piece 200 ms before its first speech;
+- collects speech until a pause of 3 s or until five sixths of the
+  queue are filled, since every whisper call encodes a 30 s window
+  however short its audio is;
+- cuts a full queue at the last pause between speech segments rather
+  than inside a word.
+Without a VAD model the filter works as before.
+
+Applied to FFmpeg 9.1 by Tarkka's packaging/build_media.py
+(docs/decisions/0034-speech-recognition.md).
+
+--- a/libavfilter/af_whisper.c
++++ b/libavfilter/af_whisper.c
+@@ -208,6 +208,90 @@
+         avio_closep(&wctx->avio_context);
+ }
+ 
++/* Samples kept before detected speech, so that its first word is not cut. */
++#define SPEECH_PAD_MS 200
++
++static void discard_samples(WhisperContext *wctx, int n)
++{
++    n = FFMIN(n, wctx->audio_buffer_fill_size);
++    if (n <= 0)
++        return;
++    memmove(wctx->audio_buffer, wctx->audio_buffer + n,
++            (wctx->audio_buffer_fill_size - n) * sizeof(*wctx->audio_buffer));
++    wctx->audio_buffer_fill_size -= n;
++    wctx->audio_buffer_start_ms += av_rescale(n, 1000, WHISPER_SAMPLE_RATE);
++    wctx->audio_buffer_vad_size = FFMAX(0, wctx->audio_buffer_vad_size - n);
++}
++
++static void run_transcription(AVFilterContext *ctx, AVFrame *frame, int samples);
++
++/* A pause this long after speech sends the speech to whisper, however full the queue is. */
++#define FLUSH_SILENCE_MS 3000
++
++enum { VAD_CHECK, VAD_FULL, VAD_EOF };
++
++/*
++ * With VAD: transcribe the speech in the buffer, skipping the audio before it, or drop a
++ * buffer without speech. Speech is collected until a long pause or until five sixths of
++ * the queue are filled (25 s of a 30 s queue), since every whisper call encodes a 30 s
++ * window however short its audio is. A full buffer is cut at the last pause between
++ * speech segments, not inside a word.
++ */
++static void transcribe_speech(AVFilterContext *ctx, AVFrame *frame, int mode)
++{
++    WhisperContext *wctx = ctx->priv;
++    const int pad = av_rescale(SPEECH_PAD_MS, WHISPER_SAMPLE_RATE, 1000);
++    const int silence = av_rescale(wctx->vad_min_silence_duration, WHISPER_SAMPLE_RATE, AV_TIME_BASE);
++    const int flush_silence = av_rescale(FLUSH_SILENCE_MS, WHISPER_SAMPLE_RATE, 1000);
++    struct whisper_vad_segments *segments = whisper_vad_segments_from_samples(wctx->ctx_vad,
++                                                                              wctx->vad_params,
++                                                                              wctx->audio_buffer,
++                                                                              wctx->audio_buffer_fill_size);
++    wctx->audio_buffer_vad_size = wctx->audio_buffer_fill_size;
++    if (!segments) {
++        av_log(ctx, AV_LOG_ERROR, "failed to detect VAD\n");
++        return;
++    }
++    const int n_segments = whisper_vad_segments_n_segments(segments);
++#define SEGMENT_POS(t) ((int) ((t) * 10.0 * WHISPER_SAMPLE_RATE / 1000))
++    if (n_segments == 0) {
++        /* No speech: keep only a tail in which speech may be starting. */
++        const int keep = av_rescale(wctx->vad_min_speech_duration + wctx->vad_min_silence_duration,
++                                    WHISPER_SAMPLE_RATE, AV_TIME_BASE);
++        discard_samples(wctx, wctx->audio_buffer_fill_size - keep);
++    } else {
++        const int fill = wctx->audio_buffer_fill_size;
++        const int skip = FFMAX(0, SEGMENT_POS(whisper_vad_segments_get_segment_t0(segments, 0)) - pad);
++        const int speech_end = SEGMENT_POS(whisper_vad_segments_get_segment_t1(segments, n_segments - 1));
++        int end = -1;
++
++        if (mode == VAD_EOF) {
++            end = speech_end + pad;
++        } else if (mode == VAD_FULL) {
++            /* Cut after the last segment that is followed by a pause, if there is one. */
++            end = fill;
++            for (int i = n_segments - 2; i >= 0; i--) {
++                const int pos = SEGMENT_POS(whisper_vad_segments_get_segment_t1(segments, i));
++                if (pos > skip) {
++                    end = pos + pad;
++                    break;
++                }
++            }
++        } else if (speech_end <= fill - silence &&
++                   (speech_end <= fill - flush_silence ||
++                    speech_end - skip >= wctx->audio_buffer_queue_size * 5 / 6)) {
++            end = speech_end + pad;
++        }
++        if (end > skip) {
++            end = FFMIN(end, fill);
++            discard_samples(wctx, skip);
++            run_transcription(ctx, frame, end - skip);
++        }
++    }
++#undef SEGMENT_POS
++    whisper_vad_free_segments(segments);
++}
++
+ static void run_transcription(AVFilterContext *ctx, AVFrame *frame, int samples)
+ {
+     WhisperContext *wctx = ctx->priv;
+@@ -348,7 +432,10 @@
+     const float *input_data = (const float *) frame->data[0];
+ 
+     if (wctx->audio_buffer_fill_size + samples > wctx->audio_buffer_queue_size) {
+-        run_transcription(ctx, frame, wctx->audio_buffer_fill_size);
++        if (wctx->ctx_vad)
++            transcribe_speech(ctx, frame, VAD_FULL);
++        else
++            run_transcription(ctx, frame, wctx->audio_buffer_fill_size);
+     }
+ 
+     if (!wctx->audio_buffer_fill_size)
+@@ -361,35 +448,13 @@
+     if (wctx->ctx_vad
+         && (wctx->audio_buffer_fill_size - wctx->audio_buffer_vad_size) >=
+         av_rescale(wctx->vad_min_speech_duration + wctx->vad_min_silence_duration, WHISPER_SAMPLE_RATE, AV_TIME_BASE)) {
+-        struct whisper_vad_segments *segments = whisper_vad_segments_from_samples(wctx->ctx_vad,
+-                                                                                  wctx->vad_params,
+-                                                                                  wctx->audio_buffer,
+-                                                                                  wctx->audio_buffer_fill_size);
+-        wctx->audio_buffer_vad_size = wctx->audio_buffer_fill_size;
+-
+-        if (!segments) {
+-            av_log(ctx, AV_LOG_ERROR, "failed to detect VAD\n");
+-        } else {
+-            int n_segments = whisper_vad_segments_n_segments(segments);
+-
+-            if (n_segments > 0) {
+-                const float start_ms = whisper_vad_segments_get_segment_t0(segments, 0) * 10.0;
+-                const float end_ms = whisper_vad_segments_get_segment_t1(segments, n_segments - 1) * 10.0;
+-                int end_pos = (int) (end_ms * WHISPER_SAMPLE_RATE / 1000);
+-
+-                if (end_pos <= wctx->audio_buffer_fill_size -
+-                    av_rescale(wctx->vad_min_silence_duration, WHISPER_SAMPLE_RATE, AV_TIME_BASE)) {
+-                    av_log(ctx, AV_LOG_INFO,
+-                            "VAD detected %d segments, start: %.0f ms, end: %.0f ms (buffer: %d ms)\n",
+-                            n_segments, start_ms, end_ms, 1000 * wctx->audio_buffer_fill_size / WHISPER_SAMPLE_RATE);
+-                    run_transcription(ctx, frame, end_pos);
+-                }
+-            }
+-
+-            whisper_vad_free_segments(segments);
+-        }
+-    } else if (wctx->audio_buffer_fill_size >= wctx->audio_buffer_queue_size)
+-        run_transcription(ctx, frame, wctx->audio_buffer_fill_size);
++        transcribe_speech(ctx, frame, VAD_CHECK);
++    } else if (wctx->audio_buffer_fill_size >= wctx->audio_buffer_queue_size) {
++        if (wctx->ctx_vad)
++            transcribe_speech(ctx, frame, VAD_FULL);
++        else
++            run_transcription(ctx, frame, wctx->audio_buffer_fill_size);
++    }
+ 
+     wctx->next_pts = frame->pts + av_rescale_q(samples, (AVRational) {
+                                                1, inlink->sample_rate}
+@@ -418,7 +483,10 @@
+                                        1, outlink->sample_rate}
+                                        , outlink->time_base);
+ 
+-    run_transcription(ctx, frame, wctx->audio_buffer_fill_size);
++    if (wctx->ctx_vad)
++        transcribe_speech(ctx, frame, VAD_EOF);
++    else
++        run_transcription(ctx, frame, wctx->audio_buffer_fill_size);
+ 
+     return ff_filter_frame(outlink, frame);
+ }

@@ -133,7 +133,8 @@ The models are downloaded on request and never bundled.**
 
 ## Consequences
 
-- The packages grow by about 3 MB (whisper.cpp and its CPU backend).
+- The packages grow by about 7 MB, 19 MB unpacked: whisper.cpp and its
+  CPU backend in 14 variants for processors from SSE 4.2 to AVX-512.
 - Recognition is heavy for the processor. Finnish with the Accurate model
   takes about as long as the recording on a laptop. A GPU backend (Vulkan,
   which works with the usual graphics drivers on both platforms) is the

@@ -80,3 +80,12 @@ def test_the_release_notes_say_which_file_to_download() -> None:
 def test_release_notes_need_a_changelog_section() -> None:
     with pytest.raises(SystemExit, match=r"no section for 9\.9\.9"):
         build.release_notes("9.9.9")
+
+
+def test_the_notices_name_the_patches_of_a_media_library() -> None:
+    lines = build.media_components("linux")
+    ffmpeg = next(i for i, line in enumerate(lines) if line.startswith("- FFmpeg "))
+    assert lines[ffmpeg + 1].startswith(
+        "  Changed by Tarkka with patches/ffmpeg-whisper-skip-non-speech.patch in tarkka-"
+    )
+    assert any(line.startswith("- whisper.cpp (with ggml)") for line in lines)

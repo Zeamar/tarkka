@@ -22,7 +22,9 @@
 # with the release. `licences` maps files in the source tree to names in the
 # bundle's LICENSES folder; `into` puts an archive inside another one's tree
 # (git submodules), so it must come after that one. `build_only` marks tools
-# that run during the build but are not in the bundle.
+# that run during the build but are not in the bundle. `patches` names files
+# in packaging/patches that are applied to the unpacked source, in order;
+# they go into the media sources archive too.
 
 [media.zlib]
 platforms = ["windows"]
@@ -135,6 +137,17 @@ licence = "ISC"
 licences = { "COPYING" = "libass-COPYING.txt" }
 upstream.github = "libass/libass"
 
+[media.whisper]
+platforms = ["windows", "linux"]
+name = "whisper.cpp (with ggml), for FFmpeg's whisper filter"
+version = "1.9.6"
+url = "https://github.com/ggml-org/whisper.cpp/archive/refs/tags/v1.9.6.tar.gz"
+sha256 = "7ab15dc88022d2425ad94dcffd8abbf1b6d7018089b4e48d6b40780738e0b445"
+licence = "MIT"
+licences = { "LICENSE" = "whisper.cpp-LICENSE.txt" }
+upstream.github = "ggml-org/whisper.cpp"
+upstream.tag = "v{version}"
+
 [media.ffmpeg]
 platforms = ["windows", "linux"]
 name = "FFmpeg"
@@ -143,6 +156,7 @@ url = "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz"
 sha256 = "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
 licence = "LGPL-2.1-or-later"
 licences = { "COPYING.LGPLv2.1" = "FFmpeg-COPYING.LGPLv2.1.txt", "LICENSE.md" = "FFmpeg-LICENSE.md" }
+patches = ["ffmpeg-whisper-skip-non-speech.patch"]
 upstream.github = "FFmpeg/FFmpeg"
 upstream.tag = "n{version}"
 upstream.notes = "https://ffmpeg.org/security.html"
