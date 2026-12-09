@@ -1,0 +1,150 @@
+# 0034. Speech recognition with whisper.cpp through FFmpeg
+
+- Status: accepted
+- Date: 2026-12-09
+
+## Context
+
+P5.1 asks for a searchable transcript of media without subtitles, which
+can also be saved as SRT. The transcript is Tarkka's main tool, so its
+lines must start where the speech starts: a click on a line jumps there.
+Recognition has to run on the user's machine, with no audio sent
+anywhere, in both packages, and in the background while the video plays.
+
+OpenAI's Whisper models (MIT) are the established open models for this,
+with good results in many languages. whisper.cpp (MIT) runs them on the
+processor, and with GPU backends. A model is one file of 32 MB to 3 GB.
+
+Three ways to run whisper.cpp were considered:
+
+1. **FFmpeg's `whisper` filter**, in FFmpeg since 8.0 and in the bundled
+   9.1. It needs FFmpeg configured with `--enable-whisper` and linked with
+   whisper.cpp. Tarkka already runs FFmpeg in workers for subtitles and
+   loudness (ADR 0008, ADR 0029).
+2. **whisper.cpp's `whisper-cli`** as one more bundled program, fed with
+   audio decoded by FFmpeg.
+3. **Python packages**: pywhispercpp ships prebuilt whisper.cpp binaries;
+   faster-whisper needs CTranslate2 and ONNX Runtime binaries, models in its
+   own format, and CUDA's large libraries for a GPU. Neither is built from
+   pinned sources like the other bundled media libraries
+   (ADR 0024, ADR 0031).
+
+Measured on a Ryzen 9 7950X with whisper.cpp 1.9.6 and FFmpeg 9.1, CPU
+only, against *Tears of Steel* (12 min, English, with its subtitles as the
+reference) and the first chapters of two LibriVox audiobooks read in
+Finnish (with the Project Gutenberg texts as the reference):
+
+- The filter as released transcribes everything in its queue, music too:
+  the end credits turned into dozens of repetitions of an invented
+  sentence. Its voice activity detection (VAD, Silero) only chooses where
+  to cut the queue, so a piece that starts with a long pause gives its
+  first lines the start of the piece: lines started up to 13 s early, 19
+  of 48 by more than 2 s.
+- `whisper-cli` with whisper.cpp's own VAD was fast but dropped words and
+  merged lines into long ones (word error rate around 40 %).
+- The filter with a patch that skips audio without speech (below) invented
+  nothing in the credits, and the median error of the lines' start times
+  was 0.3 to 0.4 s.
+
+With the patch, word error rate and time (16 threads; 4 threads in
+brackets for *Tears of Steel*):
+
+| Model | File | *Tears of Steel* | Finnish, non-native reader (19 min) | Finnish, native reader (29 min) |
+|---|---|---|---|---|
+| base | 148 MB | 35 %, 19 s (20 s) | 45 %, 101 s | 36 %, 129 s |
+| small (q5_1) | 190 MB | 22 %, 30 s (74 s) | 28 %, 124 s | 19 %, 173 s |
+| large-v3-turbo (q5_0) | 574 MB | 23 %, 134 s (266 s) | 12 %, 254 s | 9 %, 386 s |
+
+Most of the English "errors" are not errors: the subtitles leave out the
+opening countdown, spell names differently and write numbers as words.
+For English the small model is enough; Finnish needs large-v3-turbo.
+Dense Finnish speech runs at about 4.5 times real time on 16 threads and
+1.5 times on 4, so on a typical laptop processor recognition takes about
+as long as the recording. Every whisper.cpp call encodes a 30 s window
+however short its audio is, so the patch collects speech into pieces of up
+to 25 s. Finnish talk shows and a podcast with slang and overlapping
+speech gave readable transcripts with some misheard words; a children's
+programme with jingles got a few invented one-word lines ("Kiitos.").
+
+## Decision
+
+**Tarkka recognises speech with FFmpeg's `whisper` filter, with whisper.cpp
+built into the bundled FFmpeg and a patch that skips audio without speech.
+The models are downloaded on request and never bundled.**
+
+### Engine
+
+- whisper.cpp is built by `packaging/build_media.py` from pinned sources
+  as shared libraries, for the processor only for now. The CPU backend is
+  built in variants chosen at run time, so the packages use AVX2 or
+  AVX-512 where the processor has them and still run on older ones.
+- FFmpeg is configured with `--enable-whisper`, and
+  `packaging/patches/ffmpeg-whisper-skip-non-speech.patch` is applied to
+  it. The patch drops queued audio without speech, starts each piece
+  200 ms before its first speech, collects speech until a 3 s pause or
+  25 s, and cuts a full queue at its last pause rather than inside a word.
+  The patched source is part of the corresponding source (ADR 0024). The
+  patch is offered to FFmpeg and dropped once FFmpeg has an equivalent.
+- whisper.cpp is an entry in `packaging/dependencies.toml` with upstream
+  notices (ADR 0030).
+
+### Recognition
+
+- A worker runs FFmpeg with the filter on the chosen audio track, with
+  `-copyts` (ADR 0008), at a low priority and leaving two logical
+  processors free. The filter writes each line to standard output as
+  JSON (start and end in milliseconds, text, language) as soon as it is
+  recognised.
+- The lines appear in the Transcript panel as they come, with the
+  progress and a Stop button; the video can be watched meanwhile.
+- The language is the audio track's language tag when it has one, and is
+  otherwise detected once at the start; the user can choose it before
+  starting. Translation is not offered: Whisper translates only into
+  English, and large-v3-turbo cannot translate at all.
+- The result is a transcript track like the subtitle tracks, kept in the
+  subtitle cache like extracted subtitles (ADR 0008), so reopening the
+  file is instant. "Save as SRT…" writes it next to the video or
+  elsewhere.
+- Running from source, recognition works when the FFmpeg found has the
+  `whisper` filter; otherwise the action says that the release packages
+  include it.
+
+### Models
+
+- Three models are offered: Fast (base, 148 MB), Balanced (small,
+  190 MB) and Accurate (large-v3-turbo, 574 MB). The VAD model (0.9 MB) is
+  downloaded with the first of them. Accurate is suggested for every
+  language but English.
+- They are downloaded from the Hugging Face repositories
+  `ggerganov/whisper.cpp` and `ggml-org/whisper-vad` at a pinned revision.
+  Tarkka's source holds each file's SHA-256; a download goes to a
+  temporary file and is used only after the check.
+- They are kept in Tarkka's data folder, `~/.local/share/tarkka/models`
+  on Linux and `%LOCALAPPDATA%\Tarkka\models` on Windows, not next to the
+  program: the AppImage cannot be written to, and the unpacked zip may not
+  be writable either.
+- A Speech models window lists the models with their sizes and offers
+  Download or Delete for each, the space they take, and Open folder, so
+  that a model tried once does not stay forgotten on the disk. The user
+  guide says where they are.
+- The download is the only network access in Tarkka, and it happens only
+  when the user asks for it. No audio or information about the user's
+  files is sent.
+
+## Consequences
+
+- The packages grow by about 3 MB (whisper.cpp and its CPU backend).
+- Recognition is heavy for the processor. Finnish with the Accurate model
+  takes about as long as the recording on a laptop. A GPU backend (Vulkan,
+  which works with the usual graphics drivers on both platforms) is the
+  next step, in an ADR of its own once it has been built and measured.
+- Whisper still invents a little (a one-word line on a jingle, a sentence
+  repeated once) and mishears slang. The transcript is for finding and
+  following speech, not an exact record.
+- Media inside archives cannot be recognised, since FFmpeg cannot read
+  them (ADR 0033).
+- The patch has to be kept working with each FFmpeg update until FFmpeg
+  takes it or something like it.
+- The tests use a fake FFmpeg for the worker and the parsing; one
+  integration test in the AppImage job runs the built FFmpeg with the tiny
+  model, which CI downloads at its pinned revision and caches.
