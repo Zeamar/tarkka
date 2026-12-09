@@ -57,8 +57,8 @@ for Windows with mingw-w64
 ([ADR 0024](decisions/0024-source-code-of-bundled-binaries.md)) and builds
 them natively for Linux against the libraries every Linux desktop has
 ([ADR 0031](decisions/0031-linux-media-libraries-from-source.md)), both on
-Ubuntu 24.04. FFmpeg includes whisper.cpp for speech recognition, with a
-patch of Tarkka's own in `packaging/patches/`
+Ubuntu 24.04. FFmpeg includes whisper.cpp for speech recognition; both
+have small patches of Tarkka's own in `packaging/patches/`
 ([ADR 0034](decisions/0034-speech-recognition.md)). Every release attaches
 those archives, the patches and the script as
 `tarkka-<version>-media-sources.tar`. To update a library, change its
