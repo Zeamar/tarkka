@@ -282,8 +282,10 @@ def build_whisper(build: Build, *options: str) -> None:
 
     Only ggml's CPU backend is built, in variants for x86-64 processors
     from SSE 4.2 to AVX-512 as separate libraries; ggml loads the best one
-    the processor runs, from the folder of the program (ffmpeg). No OpenMP:
-    ggml's own thread pool needs no runtime library.
+    the processor runs, from the folder of the program (ffmpeg). With
+    OpenMP: ggml's own thread pool made recognition three times slower on a
+    16-core processor. The OpenMP runtime is GCC's (libgomp), bundled from
+    the build system like libstdc++.
     """
     print("== whisper.cpp", flush=True)
     directory = fresh_build_dir(build, "whisper")
@@ -297,7 +299,7 @@ def build_whisper(build: Build, *options: str) -> None:
          "-DCMAKE_INSTALL_LIBDIR=lib", "-DBUILD_SHARED_LIBS=ON", "-DWHISPER_BUILD_IS_DEV=OFF",
          "-DWHISPER_BUILD_TESTS=OFF", "-DWHISPER_BUILD_EXAMPLES=OFF",
          "-DWHISPER_BUILD_SERVER=OFF", "-DGGML_NATIVE=OFF", "-DGGML_BACKEND_DL=ON",
-         "-DGGML_CPU_ALL_VARIANTS=ON", "-DGGML_OPENMP=OFF", "-DGGML_CCACHE=OFF", *options],
+         "-DGGML_CPU_ALL_VARIANTS=ON", "-DGGML_OPENMP=ON", "-DGGML_CCACHE=OFF", *options],
         env,
     )  # fmt: skip
     run(["cmake", "--build", str(directory), f"-j{JOBS}"], env)
@@ -590,9 +592,9 @@ def is_system_dll(name: str) -> bool:
 
 
 def toolchain_dll_dirs() -> list[Path]:
-    """Where the mingw-w64 runtime DLLs (libgcc, libstdc++, winpthreads) are."""
+    """Where the mingw-w64 runtime DLLs (libgcc, libstdc++, libgomp, winpthreads) are."""
     dirs = []
-    for name in ("libgcc_s_seh-1.dll", "libstdc++-6.dll", "libwinpthread-1.dll"):
+    for name in ("libgcc_s_seh-1.dll", "libstdc++-6.dll", "libgomp-1.dll", "libwinpthread-1.dll"):
         found = subprocess.run(
             [CC, f"-print-file-name={name}"], capture_output=True, text=True, check=True
         ).stdout.strip()
