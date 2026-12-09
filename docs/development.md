@@ -97,7 +97,12 @@ PATH="$PWD/build/media/linux/out:$PATH" .venv/bin/python -m pytest
 ```
 
 The test media is made by `TARKKA_TEST_FFMPEG`, which needs libx264; the
-built FFmpeg has no encoders from outside FFmpeg.
+built FFmpeg has no encoders from outside FFmpeg. The speech recognition
+test also needs `TARKKA_TEST_WHISPER_MODEL` and `TARKKA_TEST_WHISPER_VAD`,
+the paths of a Whisper model and the Silero voice model (the release
+workflow downloads `ggml-tiny.bin` and `ggml-silero-v6.2.0.bin` at the
+revisions pinned in `src/tarkka/core/speech/models.py`), and synthesises
+its speech with `TARKKA_TEST_FFMPEG`'s libflite, which Ubuntu's FFmpeg has.
 
 A release: set the version in `src/tarkka/__init__.py`, date its section in
 `CHANGELOG.md`, commit, and push a tag `v<version>`; the workflow then creates

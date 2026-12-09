@@ -301,3 +301,47 @@ def test_cues_are_written_as_srt() -> None:
         "1\n00:00:00,000 --> 00:00:01,000\nFirst\n\n2\n01:01:01,500 --> 01:01:02,250\nTwo\nlines\n"
     )
     assert [cue.plain for cue in parse_srt(text)] == ["First", "Two\nlines"]
+
+
+# -- the real filter ---------------------------------------------------------------
+
+#: A Whisper model and the Silero voice model for the integration test; the
+#: release workflow downloads the tiny model at the pinned revision.
+WHISPER_MODEL = os.environ.get("TARKKA_TEST_WHISPER_MODEL", "")
+WHISPER_VAD = os.environ.get("TARKKA_TEST_WHISPER_VAD", "")
+
+
+@pytest.fixture(scope="session")
+def speech_clip(media_dir: Path) -> Path:
+    """Three seconds of silence, then a synthesised English sentence (needs libflite)."""
+    from tests.conftest import _run_ffmpeg
+
+    path = media_dir / "speech.mka"
+    try:
+        _run_ffmpeg(
+            "-f", "lavfi",
+            "-i", "flite=text='The quick brown fox jumps over the lazy dog.':voice=slt",
+            "-af", "adelay=3000:all=1,apad=pad_dur=2", "-c:a", "flac", str(path),
+        )  # fmt: skip
+    except Exception:
+        pytest.skip("the media FFmpeg cannot synthesise speech (no libflite)")
+    return path
+
+
+@pytest.mark.integration
+def test_the_real_filter_recognises_speech_where_it_starts(speech_clip: Path) -> None:
+    if not (WHISPER_MODEL and WHISPER_VAD):
+        pytest.skip("set TARKKA_TEST_WHISPER_MODEL and TARKKA_TEST_WHISPER_VAD")
+    tools = FfmpegTools.find()
+    if tools is None or not recognition.has_whisper(tools):
+        pytest.skip("the FFmpeg found has no whisper filter")
+    lines: list[Line] = []
+    recognition.recognise(
+        tools, speech_clip, 0, lines.append, model=Path(WHISPER_MODEL),
+        vad_model=Path(WHISPER_VAD), language="en", threads=4,
+    )  # fmt: skip
+    text = " ".join(line.text for line in lines).lower()
+    # The tiny model in the release workflow may miss a word.
+    assert sum(word in text for word in ("quick", "fox", "lazy", "dog")) >= 3
+    assert lines[0].language == "en"
+    assert 2.5 <= lines[0].start <= 3.5  # the silence before is skipped
