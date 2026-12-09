@@ -12,6 +12,7 @@ from typing import Literal
 
 from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox
 
+from tarkka.core import bundle
 from tarkka.core.speech.cache import TranscriptCache
 from tarkka.core.speech.manager import ModelManager
 from tarkka.core.speech.models import ModelStore
@@ -27,6 +28,11 @@ UNAVAILABLE = (
     "Speech recognition needs FFmpeg with its whisper filter (FFmpeg 8 or newer, built "
     "with whisper.cpp). The FFmpeg found here does not have it.\n\n"
     "Tarkka's release packages include it."
+)
+#: Added when running from source, where the system's FFmpeg is used.
+FROM_SOURCE = (
+    "Running from source, put such an FFmpeg first on PATH, for example the one "
+    "packaging/build_media.py builds (see docs/development.md)."
 )
 
 
@@ -88,7 +94,8 @@ class SpeechFeature(Feature):
         context, service, manager = self._context, self.service, self.manager
         assert context is not None and service is not None and manager is not None
         if service.available is False:
-            QMessageBox.information(context.parent_widget, TITLE, UNAVAILABLE)
+            hint = "" if bundle.is_frozen() else "\n\n" + FROM_SOURCE
+            QMessageBox.information(context.parent_widget, TITLE, UNAVAILABLE + hint)
             return
         info = context.player.media_info
         tracks = [t for t in (info.audio_tracks if info else ()) if t.stream_index is not None]

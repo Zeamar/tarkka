@@ -19,6 +19,7 @@ Start with `docs/requirements.md` (phases and status) and
 .venv/bin/python -m pytest -m "not integration"   # without libmpv/ffmpeg
 .venv/bin/ruff check src tests && .venv/bin/ruff format src tests
 .venv/bin/tarkka samples/subtitled.mkv  # run (samples: scripts/make_sample_media.py)
+PATH="$PWD/build/media/linux/out:$PATH" .venv/bin/tarkka  # with the built FFmpeg (speech recognition)
 ```
 
 The virtualenv is managed with `uv` (`uv pip install --python .venv/bin/python -e ".[dev]"`).

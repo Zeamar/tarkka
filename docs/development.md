@@ -87,8 +87,17 @@ build/venv/bin/python packaging/build.py      # → dist/Tarkka-<version>-x86_64
 `build/media/windows/out`; `packaging/build.py` on Windows takes them from
 there.
 
-Running from source uses the system's libmpv and FFmpeg. To run the tests
-against the ones built for the AppImage, as the release workflow does:
+Running from source uses the system's libmpv and FFmpeg. Speech
+recognition needs FFmpeg 8 or newer built with whisper.cpp, which Ubuntu
+24.04's FFmpeg 6.1 is not; to run the program with the FFmpeg built for the
+AppImage (it finds its libraries next to itself):
+
+```bash
+PATH="$PWD/build/media/linux/out:$PATH" .venv/bin/tarkka
+```
+
+To run the tests against the libmpv and FFmpeg built for the AppImage, as
+the release workflow does:
 
 ```bash
 TARKKA_TEST_LIBMPV="$PWD/build/media/linux/out/libmpv.so.2" \

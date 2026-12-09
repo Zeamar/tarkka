@@ -263,3 +263,22 @@ def test_the_models_window_downloads_and_deletes(qtbot, model_store, monkeypatch
     assert manager.installed() == [] and model_store.vad_path is None
     assert window._rows["fast"][2].text() == "Download"
     assert not window._open_button.isEnabled()  # the folder is gone
+
+
+def test_without_the_filter_the_message_tells_how_to_run_from_source(qtbot, tmp_path, monkeypatch):
+    feature = SpeechFeature(tools=None, models=models.ModelStore(tmp_path / "models"), cache=None)
+    player = FakePlayer()
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    window = MainWindow(
+        player, settings=settings, subtitles=SubtitleStore(player, tools=None), features=[feature]
+    )
+    qtbot.addWidget(window)
+    _load(player, tmp_path / "film.mkv")
+    shown: list[str] = []
+    monkeypatch.setattr(
+        QMessageBox, "information", lambda _parent, _title, text: shown.append(text)
+    )
+    feature.open_recognise_dialog()
+    assert len(shown) == 1 and "whisper filter" in shown[0]
+    assert "first on PATH" in shown[0]  # the tests run from source
+    window.close()
