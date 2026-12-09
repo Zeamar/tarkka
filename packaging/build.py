@@ -420,7 +420,6 @@ def component_list(platform_name: str) -> list[str]:
 MINGW_RUNTIME_LICENCES = {
     "libgcc_s_seh-1.dll": "GPL-3.0-or-later with the GCC Runtime Library Exception",
     "libstdc++-6.dll": "GPL-3.0-or-later with the GCC Runtime Library Exception",
-    "libgomp-1.dll": "GPL-3.0-or-later with the GCC Runtime Library Exception",
     "libwinpthread-1.dll": "MIT and BSD-3-Clause",
 }
 

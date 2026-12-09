@@ -1,0 +1,74 @@
+Keep a ggml threadpool for the CPU backend for the life of the process.
+
+Without OpenMP, ggml's CPU backend starts and stops its worker threads
+for every graph unless the backend has a threadpool, and whisper.cpp
+computes thousands of small graphs while decoding: on a 16-core
+processor recognition took seven times as long. With OpenMP, ggml waits
+at every node in "omp barrier", which GCC's libgomp for mingw-w64
+implements with semaphores alone, so on Windows the threads slept most
+of the time and recognition took twenty times as long as on Linux.
+
+This patch gives the CPU backend one threadpool per thread count, made
+when first needed through the backend's own entry points, so ggml can be
+built without OpenMP and is as fast as with it on Linux.
+
+--- a/src/whisper.cpp
++++ b/src/whisper.cpp
+@@ -34,6 +34,7 @@
+ #include <fstream>
+ #include <functional>
+ #include <map>
++#include <mutex>
+ #include <random>
+ #include <regex>
+ #include <set>
+@@ -147,6 +148,33 @@
+ // ggml helpers
+ //
+ 
++// ggml without OpenMP starts and stops its worker threads for every graph
++// unless the CPU backend has a threadpool; keep one per thread count for
++// the life of the process.
++static void whisper_use_threadpool(ggml_backend_reg_t reg, ggml_backend_t backend, int n_threads) {
++    typedef struct ggml_threadpool * (*threadpool_new_t)(struct ggml_threadpool_params *);
++    typedef void (*set_threadpool_t)(ggml_backend_t, struct ggml_threadpool *);
++    if (reg == nullptr || n_threads <= 1) {
++        return;
++    }
++    auto * fn_new = (threadpool_new_t) ggml_backend_reg_get_proc_address(reg, "ggml_threadpool_new");
++    auto * fn_set = (set_threadpool_t) ggml_backend_reg_get_proc_address(reg, "ggml_backend_cpu_set_threadpool");
++    if (fn_new == nullptr || fn_set == nullptr) {
++        return;
++    }
++    static std::mutex mutex;
++    static std::map<int, struct ggml_threadpool *> pools;
++    std::lock_guard<std::mutex> lock(mutex);
++    struct ggml_threadpool *& pool = pools[n_threads];
++    if (pool == nullptr) {
++        struct ggml_threadpool_params params = ggml_threadpool_params_default(n_threads);
++        pool = fn_new(&params);
++    }
++    if (pool != nullptr) {
++        fn_set(backend, pool);
++    }
++}
++
+ static bool ggml_graph_compute_helper(
+           struct ggml_cgraph * graph,
+                          int   n_threads,
+@@ -165,6 +193,7 @@
+     if (ggml_backend_set_n_threads_fn) {
+         ggml_backend_set_n_threads_fn(backend.get(), n_threads);
+     }
++    whisper_use_threadpool(reg, backend.get(), n_threads);
+ 
+     return ggml_backend_graph_compute(backend.get(), graph) == GGML_STATUS_SUCCESS;
+ }
+@@ -183,6 +212,7 @@
+         if (fn_set_n_threads) {
+             fn_set_n_threads(backend, n_threads);
+         }
++        whisper_use_threadpool(reg, backend, n_threads);
+     }
+ 
+     const bool t = (ggml_backend_sched_graph_compute(sched, graph) == GGML_STATUS_SUCCESS);
