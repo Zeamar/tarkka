@@ -1359,6 +1359,11 @@ class MpvPlayer(Player):
 
     # Runs on mpv's threads.
     def _on_log(self, level: str, component: str, message: str) -> None:
+        # At its verbose level mpv logs the whole text of a memory:// track it
+        # opens, line by line (ADR 0035): thousands of messages for each update
+        # of a long transcript, which crowd the GUI thread out of the GIL.
+        if component == "memory" and level in ("v", "debug", "trace"):
+            return
         severity = _LOG_LEVELS.get(level, logging.DEBUG)
         if any(component == c and message.startswith(m) for c, m in _ROUTINE_MESSAGES):
             severity = logging.DEBUG
