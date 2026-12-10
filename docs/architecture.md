@@ -534,7 +534,10 @@ shifted by `Player.start_time`; the track is `READY` with an `activity`,
 it grows and offers Stop. A finished transcript goes to `TranscriptCache`
 (`<key>.speech.json` in the subtitle cache folder) and is added again when
 the file is opened. The bundled FFmpeg's whisper filter has a patch that
-skips audio without speech (`packaging/patches/`). Like every generated
+skips audio without speech and one that adds beam search
+(`packaging/patches/`); the Thorough model asks for beam search through
+`SpeechModel.beam_size`, and an FFmpeg without that option decodes
+greedily (ADR 0036). Like every generated
 track, the store also gives the transcript to the player, which lists it
 in the Subtitles menu for showing on the video (below).
 

@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
+import json
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -132,6 +134,19 @@ def test_recognised_lines_grow_a_track_that_is_kept(qtbot, tmp_path, player, mak
     again = service.track()
     assert again is not None and again.title == "Speech (English)"
     assert [c.start for c in again.cues] == [2.0, 5.0, 7.0]
+
+
+@runs_fake_ffmpeg
+def test_a_model_with_beam_search_has_it_passed_on(qtbot, tmp_path, player, make_service):
+    tools = fake_whisper_ffmpeg(tmp_path, LINES)
+    service = make_service(tools)
+    qtbot.waitUntil(lambda: service.available is True)
+    _load(player, tmp_path / "film.mkv")
+    thorough = dataclasses.replace(models.MODELS[0], beam_size=5)
+    with qtbot.waitSignal(service.finished, timeout=10000):
+        service.start(1, "fi", thorough)
+    args = json.loads((tmp_path / "record.json").read_text(encoding="utf-8"))["args"]
+    assert ":beam_size=5" in args[args.index("-af") + 1]
 
 
 @runs_fake_ffmpeg

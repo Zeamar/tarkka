@@ -114,7 +114,7 @@ The models are downloaded on request and never bundled.**
 - Three models are offered: Fast (base, 148 MB), Balanced (small,
   190 MB) and Accurate (large-v3-turbo, 574 MB). The VAD model (0.9 MB) is
   downloaded with the first of them. Accurate is suggested for every
-  language but English.
+  language but English. (ADR 0036 adds a fourth, Thorough.)
 - They are downloaded from the Hugging Face repositories
   `ggerganov/whisper.cpp` and `ggml-org/whisper-vad` at a pinned revision.
   Tarkka's source holds each file's SHA-256; a download goes to a

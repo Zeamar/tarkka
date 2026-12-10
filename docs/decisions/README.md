@@ -42,6 +42,7 @@ be appended as a dated follow-up section.
 | [0033](0033-media-inside-archives.md) | Media inside archives | accepted |
 | [0034](0034-speech-recognition.md) | Speech recognition with whisper.cpp through FFmpeg | accepted |
 | [0035](0035-generated-subtitles-on-screen.md) | Generated subtitles on screen as mpv memory subtitles | accepted |
+| [0036](0036-thorough-speech-model.md) | A Thorough speech model: large-v3 with beam search | accepted |
 
 Template for a new record:
 

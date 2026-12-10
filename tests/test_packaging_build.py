@@ -86,6 +86,7 @@ def test_the_notices_name_the_patches_of_a_media_library() -> None:
     lines = build.media_components("linux")
     ffmpeg = next(i for i, line in enumerate(lines) if line.startswith("- FFmpeg "))
     assert lines[ffmpeg + 1].startswith(
-        "  Changed by Tarkka with patches/ffmpeg-whisper-skip-non-speech.patch in tarkka-"
+        "  Changed by Tarkka with patches/ffmpeg-whisper-skip-non-speech.patch,"
+        " patches/ffmpeg-whisper-beam-search.patch in tarkka-"
     )
     assert any(line.startswith("- whisper.cpp (with ggml)") for line in lines)

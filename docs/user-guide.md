@@ -58,8 +58,11 @@ like subtitles. It runs on your own computer with OpenAI's Whisper models
   Hugging Face; it is the only thing Tarkka ever downloads. Fast (148 MB) is
   quick and good enough for clear English, Balanced (190 MB) is good for
   English, and Accurate (574 MB) is the one to use for most other
-  languages, Finnish among them. The same window deletes a model and shows
-  how much space they take; with the last model gone, the folder goes too.
+  languages, Finnish among them. Thorough (1.08 GB) is slower still but
+  makes fewer errors in hard speech, such as casual talk, mumbling or
+  people talking over each other, in languages other than English. The
+  same window deletes a model and shows how much space they take; with
+  the last model gone, the folder goes too.
 - **Starting.** Choose the audio track, the language (taken from the
   track's language tag when it has one; otherwise detected from the first
   speech) and the model, and press Start. The transcript appears in the
@@ -73,7 +76,8 @@ like subtitles. It runs on your own computer with OpenAI's Whisper models
 - **Speed.** Recognition uses the processor, leaving two of its threads
   free. With the Accurate model it takes roughly as long as the recording
   on a typical laptop, and a fraction of that on a fast desktop processor;
-  the Fast and Balanced models are several times quicker.
+  Thorough takes about one and a half times as long as Accurate, and the
+  Fast and Balanced models are several times quicker.
 - **Saving.** A finished transcript is kept with the subtitle cache, so the
   file opens with it next time. Subtitles → Save transcript as SRT… writes
   it as a subtitle file, by default next to the video with the video's

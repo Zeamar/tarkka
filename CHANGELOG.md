@@ -13,10 +13,11 @@ All notable changes are documented here. The format follows
   computer, which the Transcript panel shows, follows and searches while it
   grows, with its progress and a Stop button. The Subtitles menu shows it
   on the video, also while it grows. A finished transcript opens with the
-  file next time and can be saved as SRT. The models are
-  downloaded on request (148 to 574 MB) and deleted again in
-  Subtitles → Speech models…; the packages include whisper.cpp in their
-  FFmpeg (P5.1, ADR 0034).
+  file next time and can be saved as SRT. Four models, from Fast to
+  Thorough, are downloaded on request (148 MB to 1.08 GB) and deleted
+  again in Subtitles → Speech models…; Thorough decodes with beam search
+  for hard speech in languages other than English. The packages include
+  whisper.cpp in their FFmpeg (P5.1, ADR 0034, ADR 0036).
 
 ## [0.5.0] - 2026-12-08
 

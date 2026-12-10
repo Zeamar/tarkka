@@ -72,6 +72,8 @@ class SpeechModel:
     title: str
     description: str
     file: ModelFile
+    #: Beam search width; 1 decodes greedily (the bundled FFmpeg's patch, ADR 0036).
+    beam_size: int = 1
 
 
 #: Silero voice activity detection, used with every model to skip audio
@@ -110,6 +112,17 @@ MODELS: tuple[SpeechModel, ...] = (
             "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
             _WHISPER + "ggml-large-v3-turbo-q5_0.bin",
         ),
+    ),
+    SpeechModel(
+        "thorough", "Thorough",
+        "Whisper large-v3 with beam search. Slowest; the most accurate for hard speech "
+        "in languages other than English.",
+        ModelFile(
+            "ggml-large-v3-q5_0.bin", 1_081_140_203,
+            "d75795ecff3f83b5faa89d1900604ad8c780abd5739fae406de19f23ecd98ad1",
+            _WHISPER + "ggml-large-v3-q5_0.bin",
+        ),
+        beam_size=5,
     ),
 )  # fmt: skip
 

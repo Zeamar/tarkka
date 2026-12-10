@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import ssl
 import sys
@@ -151,6 +152,12 @@ def test_the_suggested_model_is_accurate_except_for_english() -> None:
     assert models.suggested_model("").id == "accurate"
 
 
+def test_only_the_thorough_model_decodes_with_beam_search() -> None:
+    beams = {model.id: model.beam_size for model in models.MODELS}
+    assert beams == {"fast": 1, "balanced": 1, "accurate": 1, "thorough": 5}
+    assert models.model_by_id("thorough").file.name == "ggml-large-v3-q5_0.bin"
+
+
 def test_the_offered_models_are_pinned() -> None:
     for file in (models.VAD_MODEL, *(model.file for model in models.MODELS)):
         assert file.url.startswith("https://huggingface.co/")
@@ -178,6 +185,13 @@ def test_filter_values_are_escaped_for_both_levels() -> None:
     assert r"\\\\" not in graph  # no escaped backslashes: the paths use forward slashes
     assert graph.endswith(r":destination=pipe\\:1:format=json")
     assert ":language=fi:" in recognition.filter_graph(Path("/m"), Path("/v"), "fi")
+
+
+def test_beam_search_is_asked_for_only_above_one() -> None:
+    assert "beam_size" not in recognition.filter_graph(Path("/m"), Path("/v"), "fi")
+    assert "beam_size" not in recognition.filter_graph(Path("/m"), Path("/v"), "fi", 1)
+    graph = recognition.filter_graph(Path("/m"), Path("/v"), "fi", 5)
+    assert ":beam_size=5" in graph and graph.endswith(":format=json:beam_size=5")
 
 
 @pytest.mark.parametrize(
@@ -272,6 +286,26 @@ def test_recognition_can_be_cancelled(tmp_path: Path) -> None:
     assert 2 <= len(seen) < 100
 
 
+@runs_fake_ffmpeg
+@pytest.mark.parametrize("beam_search", [True, False])
+def test_beam_search_is_used_when_the_filter_has_it(
+    tmp_path: Path, beam_search: bool, caplog
+) -> None:
+    line = '{"start":1000,"end":2000,"text":"Word.","language":"fi"}'
+    tools = fake_whisper_ffmpeg(tmp_path, [line], beam_search=beam_search)
+    assert recognition.has_beam_search(tools) is beam_search
+    lines: list[Line] = []
+    with caplog.at_level(logging.WARNING, logger="tarkka.core.speech.recognition"):
+        recognition.recognise(
+            tools, tmp_path / "a.mkv", 1, lines.append, model=tmp_path, vad_model=tmp_path,
+            language="fi", beam_size=5,
+        )  # fmt: skip
+    assert [found.text for found in lines] == ["Word."]
+    graph = (args := _recorded(tmp_path)["args"])[args.index("-af") + 1]
+    assert (":beam_size=5" in graph) is beam_search
+    assert ("no beam search" in caplog.text) is not beam_search
+
+
 def test_an_ffmpeg_without_the_filter_is_recognised(tmp_path: Path) -> None:
     script = tmp_path / "ffmpeg"
     script.write_text(f"#!{sys.executable}\nprint(\"Unknown filter 'whisper'.\")\n")
@@ -334,16 +368,21 @@ def speech_clip(media_dir: Path) -> Path:
 
 
 @pytest.mark.integration
-def test_the_real_filter_recognises_speech_where_it_starts(speech_clip: Path) -> None:
+@pytest.mark.parametrize("beam_size", [1, 5])
+def test_the_real_filter_recognises_speech_where_it_starts(
+    speech_clip: Path, beam_size: int
+) -> None:
     if not (WHISPER_MODEL and WHISPER_VAD):
         pytest.skip("set TARKKA_TEST_WHISPER_MODEL and TARKKA_TEST_WHISPER_VAD")
     tools = FfmpegTools.find()
     if tools is None or not recognition.has_whisper(tools):
         pytest.skip("the FFmpeg found has no whisper filter")
+    if beam_size > 1 and not recognition.has_beam_search(tools):
+        pytest.skip("the FFmpeg found has no beam search (Tarkka's patch)")
     lines: list[Line] = []
     recognition.recognise(
         tools, speech_clip, 0, lines.append, model=Path(WHISPER_MODEL),
-        vad_model=Path(WHISPER_VAD), language="en", threads=4,
+        vad_model=Path(WHISPER_VAD), language="en", beam_size=beam_size, threads=4,
     )  # fmt: skip
     text = " ".join(line.text for line in lines).lower()
     # The tiny model in the release workflow may miss a word.
