@@ -534,7 +534,9 @@ shifted by `Player.start_time`; the track is `READY` with an `activity`,
 it grows and offers Stop. A finished transcript goes to `TranscriptCache`
 (`<key>.speech.json` in the subtitle cache folder) and is added again when
 the file is opened. The bundled FFmpeg's whisper filter has a patch that
-skips audio without speech (`packaging/patches/`).
+skips audio without speech (`packaging/patches/`). Like every generated
+track, the store also gives the transcript to the player, which lists it
+in the Subtitles menu for showing on the video (below).
 
 ## Subtitle subsystem
 
@@ -565,6 +567,17 @@ features: SubtitleStore.add_track()   ┘                          │          
   files are taken from the engine's track list. Workers post results through
   a queued signal; a generation number discards results for a file that is
   no longer open, and opening another file kills the running FFmpeg.
+- Generated tracks (`add_track()`, the speech transcript) are given to the
+  player as SRT text with `Player.set_generated_subtitles()`, so they can be
+  shown on the video and chosen in the Subtitles menu
+  ([ADR 0035](decisions/0035-generated-subtitles-on-screen.md)). While a
+  track has an `activity` the store sends it again every 3 s, otherwise at
+  once after `track_changed()`. The engine lists it with `generated_key`
+  set, which links it to the store's track; it is not listed twice. mpv
+  gets it as a `memory://` subtitle file, replaced as a whole on each
+  update; `MpvPlayer` makes one change at a time, waits for the track list
+  to report it, and adds a shown track's new text before removing the old,
+  so the selection stays.
 - The cache (`core/subtitles/cache.py`) keeps one JSON file per media file in
   `~/.cache/tarkka/subtitles/`, keyed by the file's size, modification time
   and a hash of its first and last megabyte, limited to 100 MB with least

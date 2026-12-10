@@ -177,6 +177,74 @@ def test_external_subtitle_file_appears_in_tracks(
     qtbot.waitUntil(lambda: player.subtitle_track_id == track.id, timeout=TIMEOUT_MS)
 
 
+def test_generated_subtitles_are_listed_shown_and_replaced(
+    qtbot, player: MpvPlayer, offset_clip: Path
+) -> None:
+    from tarkka.core.subtitles.model import Cue
+    from tarkka.core.subtitles.srt import format_srt
+
+    def srt(text: str) -> str:  # times on the player's timeline, which starts at 0
+        return format_srt([Cue(0.5, 2.5, text, text)])
+
+    def generated() -> list:
+        return [t for t in player.subtitle_tracks if t.generated_key == "speech"]
+
+    def sub_text() -> str:
+        return str(player._mpv.sub_text or "")
+
+    load(qtbot, player, offset_clip)  # its timestamps start at 10 s
+    player.pause()
+    qtbot.waitUntil(lambda: len(player.subtitle_tracks) == 2, timeout=TIMEOUT_MS)
+    player.select_subtitle_track(None)
+    qtbot.waitUntil(lambda: player.subtitle_track_id is None, timeout=TIMEOUT_MS)
+
+    player.set_generated_subtitles("speech", "Speech (English)", srt("Hello"))
+    qtbot.waitUntil(lambda: len(generated()) == 1, timeout=TIMEOUT_MS)
+    (track,) = generated()
+    assert track.title == "Speech (English)" and track.external and track.path is None
+    assert player.subtitle_track_id is None  # listed, not shown
+
+    player.select_subtitle_track(track.id)
+    player.seek(1.5)
+    qtbot.waitUntil(lambda: sub_text() == "Hello", timeout=TIMEOUT_MS)
+
+    def replaced() -> bool:  # mpv has reported the new track and the old one gone
+        return len(player.subtitle_tracks) == 3 and generated()[-1].id != first.id
+
+    first = track
+    shown: list[object] = []
+    player.subtitle_track_changed.connect(shown.append)
+    player.set_generated_subtitles("speech", "Speech (English)", srt("Hello again"))
+    qtbot.waitUntil(lambda: sub_text() == "Hello again", timeout=TIMEOUT_MS)
+    qtbot.waitUntil(replaced, timeout=TIMEOUT_MS)
+    (track,) = generated()
+    qtbot.waitUntil(lambda: player.subtitle_track_id == track.id, timeout=TIMEOUT_MS)
+    assert None not in shown  # never a moment without subtitles
+
+    # Changes in quick succession wait for mpv to report the one before.
+    player.set_generated_subtitles("speech", "Speech (English)", srt("One"))
+    player.set_generated_subtitles("speech", "Speech (English)", srt("Two"))
+    qtbot.waitUntil(lambda: sub_text() == "Two", timeout=TIMEOUT_MS)
+    qtbot.waitUntil(
+        lambda: (
+            len(player.subtitle_tracks) == 3
+            and player.subtitle_track_id == generated()[-1].id
+            and not player._generated_busy
+        ),
+        timeout=TIMEOUT_MS,
+    )
+    assert None not in shown
+
+    player.set_generated_subtitles("speech", "Speech (English), stopped", srt("Two"))
+    qtbot.waitUntil(lambda: generated()[-1].title.endswith("stopped"), timeout=TIMEOUT_MS)
+    qtbot.waitUntil(lambda: len(player.subtitle_tracks) == 3, timeout=TIMEOUT_MS)
+
+    player.set_generated_subtitles("speech", "Speech (English)", srt("Three"))
+    player.remove_generated_subtitles("speech")
+    qtbot.waitUntil(lambda: len(player.subtitle_tracks) == 2, timeout=TIMEOUT_MS)
+    assert not generated()
+
+
 def test_external_image_subtitles_are_image_based(
     qtbot, player: MpvPlayer, video_clip: Path, tmp_path: Path
 ) -> None:
