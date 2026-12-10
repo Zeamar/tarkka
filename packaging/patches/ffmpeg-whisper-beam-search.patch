@@ -36,7 +36,7 @@ Tarkka's packaging/build_media.py
  
      struct whisper_context *ctx_wsp;
      struct whisper_vad_context *ctx_vad;
-@@ -307,7 +308,10 @@
+@@ -366,7 +367,10 @@
             "run transcription at %" PRId64 " ms, %d/%d samples (%.2f seconds)...\n",
             timestamp_ms, samples, wctx->audio_buffer_fill_size, duration);
  
@@ -48,7 +48,7 @@ Tarkka's packaging/build_media.py
      params.language = wctx->language;
      params.translate = wctx->translate;
      params.n_threads = ff_filter_get_nb_threads(ctx);
-@@ -561,6 +565,7 @@
+@@ -621,6 +625,7 @@
      { "destination", "Output destination", OFFSET(destination), AV_OPT_TYPE_STRING, {.str = ""}, .flags = FLAGS },
      { "format", "Output format (text|srt|json)", OFFSET(format), AV_OPT_TYPE_STRING, {.str = "text"},.flags = FLAGS },
      { "max_len", "Max segment length in characters", OFFSET(max_len), AV_OPT_TYPE_INT, {.i64 = 0}, 0, INT_MAX, .flags = FLAGS },

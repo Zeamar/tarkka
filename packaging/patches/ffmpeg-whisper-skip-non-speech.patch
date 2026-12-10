@@ -15,15 +15,63 @@ With this patch, when a VAD model is given, the filter
   queue are filled, since every whisper call encodes a 30 s window
   however short its audio is;
 - cuts a full queue at the last pause between speech segments rather
-  than inside a word.
+  than inside a word;
+- classifies each stretch of audio with VAD once. The filter checks
+  the queue whenever about 0.6 s of audio has arrived, and VAD ran over
+  the whole queue each time, so speech collected for 25 s was
+  classified about twenty times. The filter now keeps Silero's
+  probabilities, one per 32 ms window, until it cuts the queue, and
+  classifies only the windows added since, going on from Silero's state
+  after the last. Since whisper.cpp starts that state afresh at the
+  start of its input, every window gets the same probability as before,
+  and the filter cuts the queue at the same places. A partial window at
+  the end is classified from a copy of the state, which is then put
+  back.
 Without a VAD model the filter works as before.
 
 Applied to FFmpeg 9.1 by Tarkka's packaging/build_media.py
-(docs/decisions/0034-speech-recognition.md).
+(docs/decisions/0034-speech-recognition.md). Needs whisper.cpp with
+whisper-vad-incremental.patch.
 
 --- a/libavfilter/af_whisper.c
 +++ b/libavfilter/af_whisper.c
-@@ -208,6 +208,90 @@
+@@ -68,6 +68,11 @@
+     int audio_buffer_vad_size;
+     int64_t audio_buffer_start_ms;
+ 
++    int vad_window;              // samples per VAD probability
++    float *vad_probs;            // speech probability of each VAD window from the start of the buffer
++    int vad_n_probs;             // whole windows in vad_probs
++    float *vad_state;            // the VAD's state, kept while a partial window is classified
++
+     int eof;
+     int64_t next_pts;
+ 
+@@ -138,6 +143,15 @@
+         wctx->vad_params.samples_overlap = 0;
+     }
+ 
++    if (wctx->ctx_vad) {
++        wctx->vad_window = whisper_vad_n_window(wctx->ctx_vad);
++        wctx->vad_probs = av_malloc_array(wctx->audio_buffer_queue_size / wctx->vad_window + 1,
++                                          sizeof(*wctx->vad_probs));
++        wctx->vad_state = av_malloc_array(whisper_vad_state_size(wctx->ctx_vad), sizeof(*wctx->vad_state));
++        if (!wctx->vad_probs || !wctx->vad_state)
++            return AVERROR(ENOMEM);
++    }
++
+     wctx->next_pts = AV_NOPTS_VALUE;
+ 
+     if (wctx->destination && strcmp("", wctx->destination)) {
+@@ -202,12 +216,141 @@
+     }
+ 
+     av_freep(&wctx->audio_buffer);
++    av_freep(&wctx->vad_probs);
++    av_freep(&wctx->vad_state);
+     av_freep(&wctx->locked_language);
+ 
+     if (wctx->avio_context)
          avio_closep(&wctx->avio_context);
  }
  
@@ -40,6 +88,50 @@ Applied to FFmpeg 9.1 by Tarkka's packaging/build_media.py
 +    wctx->audio_buffer_fill_size -= n;
 +    wctx->audio_buffer_start_ms += av_rescale(n, 1000, WHISPER_SAMPLE_RATE);
 +    wctx->audio_buffer_vad_size = FFMAX(0, wctx->audio_buffer_vad_size - n);
++    wctx->vad_n_probs = 0;
++}
++
++/*
++ * Classify the buffer with VAD into vad_probs, one probability per window from the start of the
++ * buffer, and return their number, or a negative number if VAD failed.
++ *
++ * Silero carries a state from window to window, which whisper.cpp starts afresh at the start
++ * of its input, so a window's probability depends on every window before it in the buffer.
++ * The probabilities of whole windows are kept until the buffer is cut (discard_samples(),
++ * run_transcription()), and each call classifies only the windows added since, continuing
++ * from the state after the last: they get the probabilities that classifying the whole buffer
++ * gives. A partial window at the end is classified padded with silence, as whisper.cpp pads it,
++ * and the state before it is put back, since a later call sees the window whole.
++ */
++static int classify_speech(WhisperContext *wctx)
++{
++    struct whisper_vad_context *vad = wctx->ctx_vad;
++    const int window = wctx->vad_window;
++    const int fill = wctx->audio_buffer_fill_size;
++    const int n_whole = fill / window;
++
++    if (!wctx->vad_n_probs)
++        whisper_vad_reset_state(vad);
++    if (n_whole > wctx->vad_n_probs) {
++        const int n_new = n_whole - wctx->vad_n_probs;
++        if (!whisper_vad_detect_speech_no_reset(vad, wctx->audio_buffer + wctx->vad_n_probs * window,
++                                                n_new * window)) {
++            wctx->vad_n_probs = 0;
++            return -1;
++        }
++        memcpy(wctx->vad_probs + wctx->vad_n_probs, whisper_vad_probs(vad), n_new * sizeof(*wctx->vad_probs));
++        wctx->vad_n_probs = n_whole;
++    }
++    if (fill == n_whole * window)
++        return n_whole;
++    whisper_vad_get_state(vad, wctx->vad_state);
++    const bool ok = whisper_vad_detect_speech_no_reset(vad, wctx->audio_buffer + n_whole * window,
++                                                       fill - n_whole * window);
++    whisper_vad_set_state(vad, wctx->vad_state);
++    if (!ok)
++        return -1;
++    wctx->vad_probs[n_whole] = whisper_vad_probs(vad)[0];
++    return n_whole + 1;
 +}
 +
 +static void run_transcription(AVFilterContext *ctx, AVFrame *frame, int samples);
@@ -62,10 +154,9 @@ Applied to FFmpeg 9.1 by Tarkka's packaging/build_media.py
 +    const int pad = av_rescale(SPEECH_PAD_MS, WHISPER_SAMPLE_RATE, 1000);
 +    const int silence = av_rescale(wctx->vad_min_silence_duration, WHISPER_SAMPLE_RATE, AV_TIME_BASE);
 +    const int flush_silence = av_rescale(FLUSH_SILENCE_MS, WHISPER_SAMPLE_RATE, 1000);
-+    struct whisper_vad_segments *segments = whisper_vad_segments_from_samples(wctx->ctx_vad,
-+                                                                              wctx->vad_params,
-+                                                                              wctx->audio_buffer,
-+                                                                              wctx->audio_buffer_fill_size);
++    const int n_probs = classify_speech(wctx);
++    struct whisper_vad_segments *segments = n_probs < 0 ? NULL :
++        whisper_vad_segments_from_probs_array(wctx->ctx_vad, wctx->vad_params, wctx->vad_probs, n_probs);
 +    wctx->audio_buffer_vad_size = wctx->audio_buffer_fill_size;
 +    if (!segments) {
 +        av_log(ctx, AV_LOG_ERROR, "failed to detect VAD\n");
@@ -114,7 +205,15 @@ Applied to FFmpeg 9.1 by Tarkka's packaging/build_media.py
  static void run_transcription(AVFilterContext *ctx, AVFrame *frame, int samples)
  {
      WhisperContext *wctx = ctx->priv;
-@@ -348,7 +432,10 @@
+@@ -336,6 +479,7 @@
+     }
+     wctx->audio_buffer_fill_size -= samples;
+     wctx->audio_buffer_vad_size = wctx->audio_buffer_fill_size;
++    wctx->vad_n_probs = 0;
+ }
+ 
+ static int filter_frame(AVFilterLink *inlink, AVFrame *frame)
+@@ -348,7 +492,10 @@
      const float *input_data = (const float *) frame->data[0];
  
      if (wctx->audio_buffer_fill_size + samples > wctx->audio_buffer_queue_size) {
@@ -126,7 +225,7 @@ Applied to FFmpeg 9.1 by Tarkka's packaging/build_media.py
      }
  
      if (!wctx->audio_buffer_fill_size)
-@@ -361,35 +448,13 @@
+@@ -361,35 +508,13 @@
      if (wctx->ctx_vad
          && (wctx->audio_buffer_fill_size - wctx->audio_buffer_vad_size) >=
          av_rescale(wctx->vad_min_speech_duration + wctx->vad_min_silence_duration, WHISPER_SAMPLE_RATE, AV_TIME_BASE)) {
@@ -169,7 +268,7 @@ Applied to FFmpeg 9.1 by Tarkka's packaging/build_media.py
  
      wctx->next_pts = frame->pts + av_rescale_q(samples, (AVRational) {
                                                 1, inlink->sample_rate}
-@@ -418,7 +483,10 @@
+@@ -418,7 +543,10 @@
                                         1, outlink->sample_rate}
                                         , outlink->time_base);
  

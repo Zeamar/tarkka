@@ -1,0 +1,98 @@
+Let callers run whisper.cpp's voice activity detection piece by piece
+
+whisper_vad_detect_speech_no_reset() carries Silero's state on from
+the last call, for audio that arrives a piece at a time, but such a
+caller cannot classify a partial window provisionally and go on from
+the state before it, and whisper_vad_segments_from_probs() reads only
+the probabilities of the last call. This patch adds
+- whisper_vad_n_window(), the samples in each window;
+- whisper_vad_state_size(), whisper_vad_get_state() and
+  whisper_vad_set_state(), which copy the state out of and into the
+  context;
+- whisper_vad_segments_from_probs_array(), which finds the speech in
+  probabilities kept by the caller as whisper_vad_segments_from_probs()
+  finds it.
+FFmpeg's whisper filter uses them to classify each stretch of audio
+once (ffmpeg-whisper-skip-non-speech.patch).
+
+Applied to whisper.cpp 1.9.6 after whisper-persistent-threadpool.patch
+by Tarkka's packaging/build_media.py
+(docs/decisions/0034-speech-recognition.md).
+
+--- a/include/whisper.h
++++ b/include/whisper.h
+@@ -729,6 +729,16 @@
+     WHISPER_API int     whisper_vad_n_probs(struct whisper_vad_context * vctx);
+     WHISPER_API float * whisper_vad_probs  (struct whisper_vad_context * vctx);
+ 
++    // Number of samples in each window that gets one probability.
++    WHISPER_API int whisper_vad_n_window(struct whisper_vad_context * vctx);
++
++    // The state that whisper_vad_detect_speech_no_reset() carries from window to window
++    // (LSTM hidden and cell states): its size in floats, and copies out of and into the
++    // context, for classifying audio provisionally.
++    WHISPER_API int  whisper_vad_state_size(struct whisper_vad_context * vctx);
++    WHISPER_API void whisper_vad_get_state (struct whisper_vad_context * vctx, float * state);
++    WHISPER_API void whisper_vad_set_state (struct whisper_vad_context * vctx, const float * state);
++
+     struct whisper_vad_segments;
+ 
+     WHISPER_API struct whisper_vad_segments * whisper_vad_segments_from_probs(
+@@ -741,6 +751,14 @@
+                            const float * samples,
+                                    int   n_samples);
+ 
++    // Like whisper_vad_segments_from_probs, for probabilities kept by the caller,
++    // one per window from the start of the audio.
++    WHISPER_API struct whisper_vad_segments * whisper_vad_segments_from_probs_array(
++            struct whisper_vad_context * vctx,
++            struct whisper_vad_params    params,
++                           const float * probs,
++                                   int   n_probs);
++
+     WHISPER_API int whisper_vad_segments_n_segments(struct whisper_vad_segments * segments);
+ 
+     WHISPER_API float whisper_vad_segments_get_segment_t0(struct whisper_vad_segments * segments, int i_segment);
+--- a/src/whisper.cpp
++++ b/src/whisper.cpp
+@@ -5404,13 +5404,37 @@
+     return vctx->probs.data();
+ }
+ 
++int whisper_vad_n_window(struct whisper_vad_context * vctx) {
++    return vctx->n_window;
++}
++
++int whisper_vad_state_size(struct whisper_vad_context * vctx) {
++    return (int) (ggml_nelements(vctx->h_state) + ggml_nelements(vctx->c_state));
++}
++
++void whisper_vad_get_state(struct whisper_vad_context * vctx, float * state) {
++    ggml_backend_tensor_get(vctx->h_state, state, 0, ggml_nbytes(vctx->h_state));
++    ggml_backend_tensor_get(vctx->c_state, state + ggml_nelements(vctx->h_state), 0, ggml_nbytes(vctx->c_state));
++}
++
++void whisper_vad_set_state(struct whisper_vad_context * vctx, const float * state) {
++    ggml_backend_tensor_set(vctx->h_state, state, 0, ggml_nbytes(vctx->h_state));
++    ggml_backend_tensor_set(vctx->c_state, state + ggml_nelements(vctx->h_state), 0, ggml_nbytes(vctx->c_state));
++}
++
+ struct whisper_vad_segments * whisper_vad_segments_from_probs(
+         struct whisper_vad_context *  vctx,
+                 whisper_vad_params    params) {
+-    WHISPER_LOG_INFO("%s: detecting speech timestamps using %d probabilities\n", __func__, whisper_vad_n_probs(vctx));
++    return whisper_vad_segments_from_probs_array(vctx, params, whisper_vad_probs(vctx), whisper_vad_n_probs(vctx));
++}
++
++struct whisper_vad_segments * whisper_vad_segments_from_probs_array(
++        struct whisper_vad_context *  vctx,
++                whisper_vad_params    params,
++                       const float *  probs,
++                               int    n_probs) {
++    WHISPER_LOG_INFO("%s: detecting speech timestamps using %d probabilities\n", __func__, n_probs);
+ 
+-    int     n_probs                 = whisper_vad_n_probs(vctx);
+-    float * probs                   = whisper_vad_probs(vctx);
+     float   threshold               = params.threshold;
+     int     min_speech_duration_ms  = params.min_speech_duration_ms;
+     int     min_silence_duration_ms = params.min_silence_duration_ms;

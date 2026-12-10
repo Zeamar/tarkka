@@ -149,3 +149,46 @@ The models are downloaded on request and never bundled.**
 - The tests use a fake FFmpeg for the worker and the parsing; one
   integration test in the AppImage job runs the built FFmpeg with the tiny
   model, which CI downloads at its pinned revision and caches.
+
+## Follow-up 2026-12-10: voice activity detection runs once over the audio
+
+The filter checks its queue whenever about 0.6 s of audio has arrived, and
+the skip patch ran Silero over the whole queue at every check. With speech
+collected into pieces of up to 25 s, each sample of continuous speech was
+classified about twenty times: in 10 minutes of an audiobook or a talk
+show the VAD took about 50 s, two fifths of a run with Accurate.
+
+The patch now keeps Silero's probabilities, one per 32 ms window, until
+the filter cuts its queue, and classifies only the audio added since.
+Silero carries a state from window to window, which whisper.cpp starts
+afresh where its input starts, so a window's probability depends on all
+the audio before it in the queue; going on from the state after the last
+window gives each window the probability it had before. A partial window
+at the end is classified from a copy of the state, which is then put back.
+whisper.cpp's API can neither copy the state nor find the speech in
+probabilities the caller kept, so a third whisper.cpp patch,
+`packaging/patches/whisper-vad-incremental.patch`, adds both. Leaving the
+partial window out would have needed no whisper.cpp patch, but it changed
+the result: a speech onset at the end of the queue was then sometimes too
+short to count, the filter dropped the queue up to its last 0.6 s, and the
+later pieces were cut elsewhere, which changes the text.
+
+Before and after, on the processor with 16 threads:
+
+| Audio | VAD (whisper.cpp's own count) | Accurate | Thorough |
+|---|---|---|---|
+| The two conversation recordings of ADR 0036 (136 s) | 5.3 → 0.55 s | 29.8 → 25.2 s | 46.3 → 41.4 s |
+| A Finnish audiobook, first 10 minutes | 54 → 2.4 s | 131.4 → 81.5 s | 221.2 → 170.4 s |
+
+The pieces sent to whisper (start and length, to the sample) and the text
+were the same in every run: those above, and the Fast model on the first
+10 minutes of 15 files, about two hours of audio (*Tears of Steel*, two
+audiobooks, two talk shows, a podcast, a children's programme, a quiz
+show, a long recording and the sample media of
+`scripts/make_sample_media.py`). The VAD now takes about 0.4 % of the
+audio's duration, against 2 to 9 % before; this matters most on a
+graphics card, where it was two thirds of a run.
+
+The skip patch now needs whisper.cpp with that patch, and both have to be
+kept working when either is updated; whisper.cpp could take the new
+functions, which are small additions to its VAD API.
