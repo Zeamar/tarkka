@@ -198,7 +198,9 @@ as if it were public already; Git history is permanent.
 - Generated tracks (the speech transcript) reach mpv as `memory://`
   subtitles, replaced as a whole on each update (ADR 0035). Their
   `external-filename` is the whole text: never log it or treat it as a
-  path. mpv reports `track-list` before `sid`, so read `sid` from mpv when
+  path. mpv itself logs that text line by line at its verbose level
+  (component `memory`); `MpvPlayer._on_log` drops those lines, since the
+  render-thread tests run at that level and the flood stalled them. mpv reports `track-list` before `sid`, so read `sid` from mpv when
   the selection matters right after a change, and make the next change
   only once the track list shows the last one.
 - Logs: `~/.local/state/tarkka/tarkka.log` and `crash.log`.

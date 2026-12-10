@@ -235,6 +235,9 @@ def test_replacing_a_long_generated_subtitle_track_does_not_stall_playback(
         qtbot, [lambda text=text: replace(text) for text in texts[1:]], interval_ms=150
     )
     qtbot.waitUntil(lambda: not playing._generated_busy and shown(), timeout=TIMEOUT_MS)
+    # mpv logs the whole text at this level; the player drops it, or the flood
+    # itself stalls the GUI thread on a slow machine.
+    assert mpv_messages(caplog, "mpv/memory:") == 0
     assert mpv_messages(caplog, STALLED) == 0
     assert mpv_messages(caplog, UNDERRUN) == 0
     assert max(durations) < SLOW_CALL_S
