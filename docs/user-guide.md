@@ -76,7 +76,7 @@ like subtitles. It runs on your own computer with OpenAI's Whisper models
 - **Speed.** Recognition uses the processor, leaving two of its threads
   free. With the Accurate model it takes roughly as long as the recording
   on a typical laptop, and a fraction of that on a fast desktop processor;
-  Thorough takes about one and a half times as long as Accurate, and the
+  Thorough takes one and a half to two times as long as Accurate, and the
   Fast and Balanced models are several times quicker.
 - **Saving.** A finished transcript is kept with the subtitle cache, so the
   file opens with it next time. Subtitles → Save transcript as SRT… writes
