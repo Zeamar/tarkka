@@ -1,0 +1,58 @@
+Beam search in the whisper filter
+
+The whisper filter always decoded greedily. This patch adds the option
+beam_size: with a value above 1 whisper.cpp decodes with beam search of
+that width, which is slower but more accurate, notably with the full
+large-v3 model for languages other than English. The default, 1, keeps
+greedy decoding.
+
+Applied to FFmpeg 9.1 after ffmpeg-whisper-skip-non-speech.patch by
+Tarkka's packaging/build_media.py
+(docs/decisions/0036-thorough-speech-model.md).
+
+--- a/doc/filters.texi
++++ b/doc/filters.texi
+@@ -7803,6 +7803,13 @@
+ useful for generating subtitles with shorter lines.
+ Default value: @code{"0"}
+ 
++@item beam_size
++Number of candidate sequences kept by beam search while decoding. With 1 the
++filter decodes greedily, choosing the most likely token at each step; larger
++values are slower but can be more accurate, especially for languages other than
++English.
++Default value: @code{"1"}
++
+ @item vad_model
+ Path to the VAD model file. If set, the filter will load an additional voice
+ activity detection module (https://github.com/snakers4/silero-vad) that will be
+--- a/libavfilter/af_whisper.c
++++ b/libavfilter/af_whisper.c
+@@ -57,6 +57,7 @@
+     char *destination;
+     char *format;
+     int max_len;
++    int beam_size;
+ 
+     struct whisper_context *ctx_wsp;
+     struct whisper_vad_context *ctx_vad;
+@@ -307,7 +308,10 @@
+            "run transcription at %" PRId64 " ms, %d/%d samples (%.2f seconds)...\n",
+            timestamp_ms, samples, wctx->audio_buffer_fill_size, duration);
+ 
+-    struct whisper_full_params params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
++    struct whisper_full_params params = whisper_full_default_params(
++        wctx->beam_size > 1 ? WHISPER_SAMPLING_BEAM_SEARCH : WHISPER_SAMPLING_GREEDY);
++    if (wctx->beam_size > 1)
++        params.beam_search.beam_size = wctx->beam_size;
+     params.language = wctx->language;
+     params.translate = wctx->translate;
+     params.n_threads = ff_filter_get_nb_threads(ctx);
+@@ -561,6 +565,7 @@
+     { "destination", "Output destination", OFFSET(destination), AV_OPT_TYPE_STRING, {.str = ""}, .flags = FLAGS },
+     { "format", "Output format (text|srt|json)", OFFSET(format), AV_OPT_TYPE_STRING, {.str = "text"},.flags = FLAGS },
+     { "max_len", "Max segment length in characters", OFFSET(max_len), AV_OPT_TYPE_INT, {.i64 = 0}, 0, INT_MAX, .flags = FLAGS },
++    { "beam_size", "Beam search width (1: greedy)", OFFSET(beam_size), AV_OPT_TYPE_INT, {.i64 = 1}, 1, 16, .flags = FLAGS },
+     { "vad_model", "Path to the VAD model file", OFFSET(vad_model_path), AV_OPT_TYPE_STRING,.flags = FLAGS },
+     { "vad_threshold", "VAD threshold", OFFSET(vad_threshold), AV_OPT_TYPE_FLOAT, {.dbl = 0.5}, 0.0, 1.0, .flags = FLAGS },
+     { "vad_min_speech_duration", "Minimum speech duration for VAD", OFFSET(vad_min_speech_duration), AV_OPT_TYPE_DURATION, {.i64 = 100000}, 20000, HOURS, .flags = FLAGS },

@@ -3,8 +3,10 @@
 
 FFmpeg decodes one audio stream and the filter hands it to whisper.cpp,
 with Silero voice activity detection so that audio without speech is
-skipped (the bundled FFmpeg's patch). The filter writes each recognised
-line to standard output as one line of JSON as soon as it is ready::
+skipped (the bundled FFmpeg's patch). The Thorough model decodes with
+beam search, another patch of the bundled FFmpeg (ADR 0036). The filter
+writes each recognised line to standard output as one line of JSON as soon
+as it is ready::
 
     {"start":2285,"end":6285,"text":"We have main engines start.","language":"en"}
 
@@ -27,6 +29,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import os
 import re
 import subprocess
@@ -37,6 +40,8 @@ from pathlib import Path
 
 from tarkka.core import bundle
 from tarkka.core.subtitles.ffmpeg import CancelToken, FfmpegTools
+
+log = logging.getLogger(__name__)
 
 _PROBE_TIMEOUT_S = 30
 #: The layout of the filter's JSON lines, for text it did not escape.
@@ -68,8 +73,8 @@ class Line:
     language: str
 
 
-def has_whisper(tools: FfmpegTools) -> bool:
-    """Whether the FFmpeg has the ``whisper`` filter (the release packages' FFmpeg has)."""
+def _whisper_help(tools: FfmpegTools) -> bytes:
+    """FFmpeg's description of the ``whisper`` filter and its options ("" if it fails)."""
     try:
         result = subprocess.run(
             [tools.ffmpeg, "-hide_banner", "-h", "filter=whisper"],
@@ -77,8 +82,18 @@ def has_whisper(tools: FfmpegTools) -> bool:
             env=tools.env, creationflags=bundle.NO_WINDOW, check=False,
         )  # fmt: skip
     except (OSError, subprocess.SubprocessError):
-        return False
-    return b"Filter whisper" in result.stdout
+        return b""
+    return result.stdout
+
+
+def has_whisper(tools: FfmpegTools) -> bool:
+    """Whether the FFmpeg has the ``whisper`` filter (the release packages' FFmpeg has)."""
+    return b"Filter whisper" in _whisper_help(tools)
+
+
+def has_beam_search(tools: FfmpegTools) -> bool:
+    """Whether the ``whisper`` filter has the bundled FFmpeg's ``beam_size`` option."""
+    return re.search(rb"^\s*beam_size\b", _whisper_help(tools), re.MULTILINE) is not None
 
 
 def recognition_threads() -> int:
@@ -96,11 +111,12 @@ def escape_filter_value(value: str) -> str:
     return re.sub(r"([\\'\[\],;])", r"\\\1", value)
 
 
-def filter_graph(model: Path, vad_model: Path, language: str) -> str:
+def filter_graph(model: Path, vad_model: Path, language: str, beam_size: int = 1) -> str:
     """The ``-af`` graph: whisper with voice activity detection, JSON to standard output.
 
     ``language`` is a Whisper language code, or "" to detect it from the
-    first lines and keep it. Paths are given with forward slashes, which
+    first lines and keep it. A ``beam_size`` above 1 decodes with beam search
+    (the bundled FFmpeg's patch). Paths are given with forward slashes, which
     Windows accepts too, so only their colons need escaping.
     """
     options = {
@@ -114,6 +130,8 @@ def filter_graph(model: Path, vad_model: Path, language: str) -> str:
         "destination": "pipe:1",
         "format": "json",
     }
+    if beam_size > 1:
+        options["beam_size"] = str(beam_size)
     return "whisper=" + ":".join(f"{key}={escape_filter_value(v)}" for key, v in options.items())
 
 
@@ -126,6 +144,7 @@ def command(
     vad_model: Path,
     language: str,
     threads: int,
+    beam_size: int = 1,
 ) -> list[str]:
     """The FFmpeg command line that recognises the speech of one audio stream of ``path``."""
     return [
@@ -134,7 +153,7 @@ def command(
         "-progress", "pipe:2", "-filter_threads", str(threads),
         "-copyts", "-i", os.path.abspath(path),
         "-map", f"0:{stream_index}", "-vn", "-sn", "-dn",
-        "-af", filter_graph(model, vad_model, language), "-f", "null", "-",
+        "-af", filter_graph(model, vad_model, language, beam_size), "-f", "null", "-",
     ]  # fmt: skip
 
 
@@ -171,6 +190,7 @@ def recognise(
     model: Path,
     vad_model: Path,
     language: str = "",
+    beam_size: int = 1,
     start_time: float = 0.0,
     duration: float = 0.0,
     on_progress: Callable[[float], None] | None = None,
@@ -179,16 +199,20 @@ def recognise(
 ) -> None:
     """Recognise the speech of one audio stream, handing each line to ``on_line``.
 
-    ``on_progress`` gets the fraction done (0 to 1) when ``duration`` is
-    known; ``start_time`` is the player's start time in the file's own
-    timestamps. Raises :class:`RecognitionError` if FFmpeg fails and
-    :class:`~tarkka.core.subtitles.ffmpeg.Cancelled` if ``token`` is
+    ``beam_size`` above 1 decodes with beam search if the FFmpeg can, and
+    greedily otherwise. ``on_progress`` gets the fraction done (0 to 1) when
+    ``duration`` is known; ``start_time`` is the player's start time in the
+    file's own timestamps. Raises :class:`RecognitionError` if FFmpeg fails
+    and :class:`~tarkka.core.subtitles.ffmpeg.Cancelled` if ``token`` is
     cancelled.
     """
     token = token or CancelToken()
+    if beam_size > 1 and not has_beam_search(tools):
+        log.warning("This FFmpeg's whisper filter has no beam search; decoding greedily")
+        beam_size = 1
     args = command(
         tools, path, stream_index, model=model, vad_model=vad_model, language=language,
-        threads=threads or recognition_threads(),
+        threads=threads or recognition_threads(), beam_size=beam_size,
     )  # fmt: skip
     env = dict(tools.env if tools.env is not None else os.environ)
     env.pop("GGML_BACKEND_PATH", None)

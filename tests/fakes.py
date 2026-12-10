@@ -402,9 +402,22 @@ runs_fake_ffmpeg = pytest.mark.skipif(
 
 
 def fake_whisper_ffmpeg(
-    tmp_path: Path, stdout: list[str], *, stderr: str = "", code: int = 0, delay: float = 0
+    tmp_path: Path,
+    stdout: list[str],
+    *,
+    stderr: str = "",
+    code: int = 0,
+    delay: float = 0,
+    beam_search: bool = True,
 ) -> FfmpegTools:
-    """An "ffmpeg" that prints the given lines and records how it was run."""
+    """An "ffmpeg" that prints the given lines and records how it was run.
+
+    Its whisper filter has the bundled FFmpeg's ``beam_size`` option if
+    ``beam_search`` is set.
+    """
+    options = "whisper AVOptions:\n  model     <string>  ..F.A...... Path to the model\n"
+    if beam_search:
+        options += "  beam_size <int>     ..F.A...... Beam search width (1: greedy)\n"
     script = tmp_path / "bin" / "ffmpeg"
     script.parent.mkdir(parents=True, exist_ok=True)
     record = tmp_path / "record.json"
@@ -414,7 +427,8 @@ def fake_whisper_ffmpeg(
         f"json.dump({{'args': sys.argv[1:], 'cwd': os.getcwd(),"
         f" 'ggml': os.environ.get('GGML_BACKEND_PATH')}}, open({str(record)!r}, 'w'))\n"
         "if '-h' in sys.argv:\n"
-        "    print('Filter whisper\\n  Transcribe audio using whisper.cpp.'); sys.exit(0)\n"
+        f"    print('Filter whisper\\n  Transcribe audio using whisper.cpp.\\n' + {options!r})\n"
+        "    sys.exit(0)\n"
         f"sys.stderr.write({stderr!r}); sys.stderr.flush()\n"
         f"for line in {stdout!r}:\n"
         "    print(line, flush=True)\n"

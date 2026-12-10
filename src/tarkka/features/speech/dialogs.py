@@ -91,7 +91,8 @@ class RecogniseDialog(QDialog):
         note = QLabel(
             "The lines appear in the Transcript panel as they are recognised, and the "
             "video can be watched meanwhile. Recognition runs on this computer's "
-            "processor; with the Accurate model it can take about as long as the recording."
+            "processor; with the Accurate model it can take about as long as the recording, "
+            "with Thorough about one and a half times as long."
         )
         note.setWordWrap(True)
         note.setEnabled(False)  # greyed-out text
