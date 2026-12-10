@@ -19,7 +19,7 @@ import logging
 import re
 import time
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -241,14 +241,35 @@ def needs_lut_free_scalers(renderer: str | None, mpv_version: str) -> bool:
     return is_software_renderer(renderer) and libmpv_version(mpv_version) < SCALER_LUT_FIXED_IN
 
 
-def subtitle_tracks_from_track_list(track_list: Any) -> list[SubtitleTrackInfo]:
-    """Convert mpv's ``track-list`` property into engine-neutral subtitle track infos."""
+#: Subtitle tracks Tarkka makes are given to mpv as text in this address.
+MEMORY_URL = "memory://"
+
+
+def _shorten(arg: Any) -> Any:
+    """A command argument for the log: not the whole text of a memory:// address."""
+    if isinstance(arg, str) and arg.startswith(MEMORY_URL) and len(arg) > 60:
+        return f"{arg[:40]}… ({len(arg)} characters)"
+    return arg
+
+
+def subtitle_tracks_from_track_list(
+    track_list: Any, generated: Mapping[str, str] | None = None
+) -> list[SubtitleTrackInfo]:
+    """Convert mpv's ``track-list`` property into engine-neutral subtitle track infos.
+
+    ``generated`` maps the ``memory://`` addresses of the tracks Tarkka made
+    to their keys.
+    """
     tracks: list[SubtitleTrackInfo] = []
     for entry in track_list or []:
         if not isinstance(entry, dict) or entry.get("type") != "sub":
             continue
         external = bool(entry.get("external"))
         filename = entry.get("external-filename")
+        generated_key = ""
+        if isinstance(filename, str) and filename.startswith(MEMORY_URL):
+            generated_key = (generated or {}).get(filename, "")
+            filename = None  # the address holds the whole text
         ff_index = entry.get("ff-index")
         codec = str(entry.get("codec") or "")
         tracks.append(
@@ -267,6 +288,7 @@ def subtitle_tracks_from_track_list(track_list: Any) -> list[SubtitleTrackInfo]:
                 image_based=codec in IMAGE_CODECS,
                 default=bool(entry.get("default")),
                 forced=bool(entry.get("forced")),
+                generated_key=generated_key,
             )
         )
     return tracks
@@ -386,6 +408,13 @@ class MpvPlayer(Player):
         self._start_time = 0.0
         self._subtitle_tracks: list[SubtitleTrackInfo] = []
         self._subtitle_track_id: int | None = None
+        #: Tracks Tarkka made: key → the memory:// address of their text; the
+        #: keys mpv has not yet reported the last change of, with the id of
+        #: the track being removed; and the change to make next, (title, SRT
+        #: text) or None to remove.
+        self._generated: dict[str, str] = {}
+        self._generated_busy: dict[str, int | None] = {}
+        self._generated_next: dict[str, tuple[str, str] | None] = {}
         self._video_size: tuple[int, int] | None = None
         self._video_view = FIT
         self._scaling_mode = ScalingMode.SMOOTH
@@ -497,6 +526,7 @@ class MpvPlayer(Player):
         # Tracks of the previous file must not be mistaken for the new file's,
         # and the empty list must be reported: a new file without subtitles
         # then reports no change, and the old tracks would stay in the menus.
+        self._forget_generated_subtitles()
         self._set_subtitle_tracks([])
         # Nor its size: the new size is then reported even when it is the same.
         self._on_video_out_params(None)
@@ -554,6 +584,7 @@ class MpvPlayer(Player):
         if self._duration != 0.0:
             self._duration = 0.0
             self.duration_changed.emit(0.0)
+        self._forget_generated_subtitles()
         self._set_subtitle_tracks([])
         self._on_sid(None)
         self._on_video_out_params(None)
@@ -574,6 +605,75 @@ class MpvPlayer(Player):
             log.debug("Ignoring subtitle file %s: no media loaded", path)
             return
         self._command("sub-add", str(path), "select")
+
+    def set_generated_subtitles(self, key: str, title: str, srt: str) -> None:
+        if not self._has_media:
+            return
+        if key in self._generated_busy:
+            self._generated_next[key] = (title, srt)
+            return
+        url = MEMORY_URL + srt
+        old = self._generated_track(key)
+        if self._generated.get(key) == url and old is not None and old.title == title:
+            return
+        self._generated[key] = url
+        self._generated_busy[key] = old.id if old is not None else None
+        # mpv may report the track list before the selection, so ask it.
+        if old is not None and self._get_property("sid") == old.id:
+            # The new text first: the screen, and the transcript panel that
+            # follows it, never see a moment without subtitles.
+            added = self._command("sub-add", url, "select", title)
+            self._command("sub-remove", old.id)
+        else:
+            if old is not None:
+                self._command("sub-remove", old.id)
+            added = self._command("sub-add", url, "auto", title)  # "auto": added, not shown
+        if not added:
+            log.warning("mpv could not add the subtitle track %r", title)
+            self._generated.pop(key, None)
+            self._settle_generated_subtitles()
+
+    def remove_generated_subtitles(self, key: str) -> None:
+        if key in self._generated_busy:
+            self._generated_next[key] = None
+            return
+        if self._generated.pop(key, None) is None:
+            return
+        old = self._generated_track(key)
+        if old is not None:
+            self._generated_busy[key] = old.id
+            self._command("sub-remove", old.id)
+
+    def _generated_track(self, key: str) -> SubtitleTrackInfo | None:
+        return next((info for info in self._subtitle_tracks if info.generated_key == key), None)
+
+    def _settle_generated_subtitles(self) -> None:
+        """Make the next change to a track Tarkka made once mpv has reported the last one.
+
+        A change is reported when the track with the new text is listed (its
+        key comes from its address) and the old one is gone; mpv may give the
+        new track the old one's id.
+        """
+        for key, old_id in list(self._generated_busy.items()):
+            added = key not in self._generated or self._generated_track(key) is not None
+            old_gone = not any(
+                info.id == old_id and info.generated_key != key for info in self._subtitle_tracks
+            )
+            if not (added and old_gone):
+                continue
+            del self._generated_busy[key]
+            if key in self._generated_next:
+                change = self._generated_next.pop(key)
+                if change is None:
+                    self.remove_generated_subtitles(key)
+                else:
+                    self.set_generated_subtitles(key, *change)
+
+    def _forget_generated_subtitles(self) -> None:
+        """The tracks Tarkka made went with the media."""
+        self._generated.clear()
+        self._generated_busy.clear()
+        self._generated_next.clear()
 
     @property
     def has_media(self) -> bool:
@@ -864,15 +964,19 @@ class MpvPlayer(Player):
     # After shutdown the mpv handle is gone; using it would crash the process,
     # so every call into mpv goes through these two guarded helpers.
 
-    def _command(self, name: str, *args: Any) -> None:
+    def _command(self, name: str, *args: Any) -> bool:
+        """Run an mpv command; False if it failed."""
         if self._shut_down:
-            return
+            return False
         try:
             self._mpv.command(name, *args)
         except (SystemError, RuntimeError, ValueError) as exc:
             # Commands can fail in harmless ways, e.g. seeking while a file
             # is still opening. Log instead of crashing the UI.
-            log.debug("mpv command %s%r failed: %s", name, args, exc)
+            shown = tuple(_shorten(arg) for arg in args)
+            log.debug("mpv command %s%r failed: %s", name, shown, exc)
+            return False
+        return True
 
     def _set_property(self, name: str, value: Any) -> None:
         if self._shut_down:
@@ -1024,8 +1128,12 @@ class MpvPlayer(Player):
             self._eof = reached
 
     def _on_track_list(self, value: Any) -> None:
-        self._set_subtitle_tracks(subtitle_tracks_from_track_list(value))
+        self._set_subtitle_tracks(subtitle_tracks_from_track_list(value, self._generated_urls()))
         self._schedule_media_info_update()
+        self._settle_generated_subtitles()
+
+    def _generated_urls(self) -> dict[str, str]:
+        return {url: key for key, url in self._generated.items()}
 
     def _set_subtitle_tracks(self, tracks: list[SubtitleTrackInfo]) -> None:
         if tracks != self._subtitle_tracks:
@@ -1188,7 +1296,7 @@ class MpvPlayer(Player):
                 video_params=self._get_property("video_params"),
                 audio_params=self._get_property("audio_params"),
                 decoders=self._decoders,
-                subtitle_tracks=subtitle_tracks_from_track_list(track_list),
+                subtitle_tracks=subtitle_tracks_from_track_list(track_list, self._generated_urls()),
                 audio_output=self._get_property("current_ao"),
                 audio_output_failed=self._audio_output_failed,
             )

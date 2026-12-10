@@ -77,6 +77,8 @@ class FakePlayer(Player):
         self._volume = 100.0
         self._muted = False
         self._tracks: list[SubtitleTrackInfo] = []
+        #: The text of the tracks Tarkka made, by key (set_generated_subtitles).
+        self.generated_srt: dict[str, str] = {}
         self._sid: int | None = None
         self._video_size: tuple[int, int] | None = None
         self._video_view = FIT
@@ -116,6 +118,7 @@ class FakePlayer(Player):
         self.report_video_size(video_size)
         self._start_time = start_time
         self._tracks = list(tracks or [])
+        self.generated_srt = {}
         if media_info is None:
             media_info = default_media_info(self._path, duration, video_size, self._tracks)
         self.report_media_info(media_info)
@@ -159,6 +162,7 @@ class FakePlayer(Player):
     def load(self, path: Path) -> None:
         self._path = path
         self._has_media = False
+        self.generated_srt = {}
         if self._tracks:
             self.set_tracks([])
         self.report_video_size(None)
@@ -179,6 +183,7 @@ class FakePlayer(Player):
         if self._duration != 0.0:
             self._duration = 0.0
             self.duration_changed.emit(0.0)
+        self.generated_srt = {}
         if self._tracks:
             self.set_tracks([])
         if self._sid is not None:
@@ -196,6 +201,25 @@ class FakePlayer(Player):
         )
         self.set_tracks([*self._tracks, info])
         self.select_subtitle_track(track_id)
+
+    def set_generated_subtitles(self, key: str, title: str, srt: str) -> None:
+        if not self._has_media:
+            return
+        self.generated_srt[key] = srt
+        old = next((info for info in self._tracks if info.generated_key == key), None)
+        track_id = old.id if old else max((info.id for info in self._tracks), default=0) + 1
+        info = SubtitleTrackInfo(
+            id=track_id, title=title, codec="subrip", external=True, generated_key=key
+        )
+        self.set_tracks([*(t for t in self._tracks if t is not old), info])
+
+    def remove_generated_subtitles(self, key: str) -> None:
+        self.generated_srt.pop(key, None)
+        old = next((info for info in self._tracks if info.generated_key == key), None)
+        if old is not None:
+            if self._sid == old.id:
+                self.select_subtitle_track(None)
+            self.set_tracks([t for t in self._tracks if t is not old])
 
     @property
     def has_media(self) -> bool:

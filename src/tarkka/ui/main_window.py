@@ -538,6 +538,9 @@ class MainWindow(QMainWindow):
         self._menus["subtitles"] = subtitles
         self._subtitle_tracks_group = QActionGroup(self)
         self._subtitle_tracks_group.setExclusive(True)
+        self._subtitle_tracks_group.triggered.connect(
+            lambda action: self._player.select_subtitle_track(action.data())
+        )
         self._subtitles_off_action = self._track_action("Off", None)
         self._subtitles_end = QAction(self)
         self._subtitles_end.setSeparator(True)
@@ -821,23 +824,31 @@ class MainWindow(QMainWindow):
         action.setCheckable(True)
         action.setActionGroup(self._subtitle_tracks_group)
         action.setData(track_id)
-        action.triggered.connect(
-            lambda _checked=False, tid=track_id: self._player.select_subtitle_track(tid)
-        )
         return action
 
     def _update_subtitle_menu(self, tracks: list[SubtitleTrackInfo]) -> None:
-        """Rebuild the on-screen track choices from the engine's track list."""
-        for action in self._subtitle_track_actions:
+        """Update the on-screen track choices from the engine's track list.
+
+        The actions are reused, so an open menu does not flicker when a track
+        that grows (speech recognition) is replaced every few seconds.
+        """
+        actions = self._subtitle_track_actions
+        for action in actions[len(tracks) :]:
             for menu in (self.menu("Subtitles"), self._onscreen_menu):
                 menu.removeAction(action)
             self._subtitle_tracks_group.removeAction(action)
             action.deleteLater()
-        self._subtitle_track_actions = [
-            self._track_action(onscreen_track_label(info), info.id) for info in tracks
+        del actions[len(tracks) :]
+        for action, info in zip(actions, tracks, strict=False):
+            action.setText(onscreen_track_label(info))
+            action.setData(info.id)
+        added = [
+            self._track_action(onscreen_track_label(info), info.id)
+            for info in tracks[len(actions) :]
         ]
+        actions.extend(added)
         for menu in (self.menu("Subtitles"), self._onscreen_menu):
-            menu.insertActions(self._subtitles_end, self._subtitle_track_actions)
+            menu.insertActions(self._subtitles_end, added)
         self._subtitles_off_action.setEnabled(bool(tracks))
         self._check_subtitle_track(self._player.subtitle_track_id if tracks else None)
 

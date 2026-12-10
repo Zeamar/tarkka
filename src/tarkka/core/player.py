@@ -51,6 +51,9 @@ class SubtitleTrackInfo:
     image_based: bool = False
     default: bool = False
     forced: bool = False
+    #: The key of a track Tarkka made (:meth:`Player.set_generated_subtitles`),
+    #: or "" for the media's own tracks and subtitle files.
+    generated_key: str = ""
 
 
 class Player(QObject):
@@ -130,6 +133,19 @@ class Player(QObject):
 
     def add_subtitle_file(self, path: Path) -> None:
         """Add an external subtitle file to the current media and show it."""
+        raise NotImplementedError
+
+    def set_generated_subtitles(self, key: str, title: str, srt: str) -> None:
+        """Add a subtitle track that Tarkka made, as SRT text, or replace the one with ``key``.
+
+        It is listed in :attr:`subtitle_tracks` with ``generated_key`` set and
+        is not shown until it is selected; a replaced track that was shown
+        stays shown. The tracks go with the media.
+        """
+        raise NotImplementedError
+
+    def remove_generated_subtitles(self, key: str) -> None:
+        """Remove the track that :meth:`set_generated_subtitles` added with ``key``."""
         raise NotImplementedError
 
     @property

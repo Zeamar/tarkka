@@ -24,7 +24,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, Literal
 
-from PySide6.QtCore import QObject, Qt, Signal, Slot
+from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
 
 from tarkka.core.player import Player, SubtitleTrackInfo
 from tarkka.core.subtitles.cache import CachedStream, SubtitleCache, cache_key
@@ -36,7 +36,7 @@ from tarkka.core.subtitles.ffmpeg import (
     StreamInfo,
 )
 from tarkka.core.subtitles.model import Cue, SubtitleTrack, TrackKind, TrackStatus
-from tarkka.core.subtitles.srt import decode_subtitle_bytes, parse_srt
+from tarkka.core.subtitles.srt import decode_subtitle_bytes, format_srt, parse_srt
 
 log = logging.getLogger(__name__)
 
@@ -46,6 +46,8 @@ UNSUPPORTED_MESSAGE = "This subtitle format cannot be read as text."
 #: Minimum time between progress reports from a worker.
 PROGRESS_INTERVAL_S = 0.2
 SHUTDOWN_WAIT_S = 2.0
+#: How often the player gets the cues of a generated track that is still growing.
+SCREEN_UPDATE_MS = 3000
 
 # Kinds of results posted by workers.
 _PROBED = "probed"
@@ -92,6 +94,11 @@ class SubtitleStore(QObject):
         self._tokens: list[CancelToken] = []
         self._threads: list[threading.Thread] = []
         self._shut_down = False
+        #: Generated tracks given to the player: key → (title, SRT text).
+        self._on_screen: dict[str, tuple[str, str]] = {}
+        self._screen_timer = QTimer(self)
+        self._screen_timer.setSingleShot(True)
+        self._screen_timer.timeout.connect(self._update_screen_tracks)
 
         self._job_event.connect(self._on_job_event, Qt.ConnectionType.QueuedConnection)
         player.file_loaded.connect(self._on_file_loaded)
@@ -133,20 +140,34 @@ class SubtitleStore(QObject):
         return self._tools is not None
 
     def add_track(self, track: SubtitleTrack) -> None:
-        """Add a track to the current media (for features that create subtitles)."""
+        """Add a track to the current media (for features that create subtitles).
+
+        A generated track with cues is also given to the player, which lists
+        it for showing on screen.
+        """
         self._tracks[track.key] = track
         self._link_engine_ids()
         self.tracks_changed.emit()
+        if track.kind is TrackKind.GENERATED:
+            self._schedule_screen_update(now=True)
 
     def track_changed(self, key: str) -> None:
-        """Report a change a feature made to a track it created (cues, progress, activity)."""
-        if key in self._tracks:
+        """Report a change a feature made to a track it created (cues, progress, activity).
+
+        While the track has an activity (it is still growing), the player
+        gets its cues every few seconds; afterwards at once.
+        """
+        track = self._tracks.get(key)
+        if track is not None:
             self.track_updated.emit(key)
+            if track.kind is TrackKind.GENERATED:
+                self._schedule_screen_update(now=not track.activity)
 
     def remove_track(self, key: str) -> None:
         """Remove a track a feature created."""
         if self._tracks.pop(key, None) is not None:
             self.tracks_changed.emit()
+            self._schedule_screen_update(now=True)
 
     def set_track_cues(
         self, key: str, cues: Iterable[Cue], status: TrackStatus = TrackStatus.READY
@@ -158,11 +179,12 @@ class SubtitleStore(QObject):
         track.set_cues(cues)
         track.status = status
         track.progress = None
-        self.track_updated.emit(key)
+        self.track_changed(key)
 
     def shutdown(self) -> None:
         """Stop all workers. Called when the application closes."""
         self._shut_down = True
+        self._screen_timer.stop()
         self._cancel_jobs()
         deadline = time.monotonic() + SHUTDOWN_WAIT_S
         for thread in self._threads:
@@ -175,6 +197,7 @@ class SubtitleStore(QObject):
     def _on_file_loaded(self, path: str) -> None:
         if self._shut_down:
             return
+        self._forget_screen_tracks()
         self._cancel_jobs()
         self._generation += 1
         self._media_path = Path(path)
@@ -191,6 +214,7 @@ class SubtitleStore(QObject):
     def _on_media_closed(self) -> None:
         if self._shut_down:
             return
+        self._forget_screen_tracks()
         self._cancel_jobs()
         self._generation += 1  # results still on their way are dropped
         self._media_path = None
@@ -456,6 +480,39 @@ class SubtitleStore(QObject):
             track.message = ""
         self.track_updated.emit(key)
 
+    # -- generated tracks on screen ------------------------------------------------
+
+    def _schedule_screen_update(self, *, now: bool) -> None:
+        if now:
+            self._screen_timer.start(0)
+        elif not self._screen_timer.isActive():
+            self._screen_timer.start(SCREEN_UPDATE_MS)
+
+    def _forget_screen_tracks(self) -> None:
+        """The player drops the tracks with the media."""
+        self._screen_timer.stop()
+        self._on_screen = {}
+
+    @Slot()
+    def _update_screen_tracks(self) -> None:
+        """Give the player the generated tracks that have cues, and take back removed ones."""
+        if self._shut_down or not self._player.has_media:
+            return
+        wanted = {
+            key: (track.title, format_srt(track.cues))
+            for key, track in self._tracks.items()
+            if track.kind is TrackKind.GENERATED
+            and track.status is TrackStatus.READY
+            and track.cues
+        }
+        for key in [key for key in self._on_screen if key not in wanted]:
+            del self._on_screen[key]
+            self._player.remove_generated_subtitles(key)
+        for key, value in wanted.items():
+            if self._on_screen.get(key) != value:
+                self._on_screen[key] = value
+                self._player.set_generated_subtitles(key, *value)
+
     def _link_engine_ids(self) -> None:
         for track in self._tracks.values():
             track.engine_id = next(
@@ -464,6 +521,8 @@ class SubtitleStore(QObject):
 
 
 def _same_track(track: SubtitleTrack, info: SubtitleTrackInfo) -> bool:
+    if track.kind is TrackKind.GENERATED:
+        return info.generated_key == track.key
     if track.kind is TrackKind.EMBEDDED:
         return not info.external and info.stream_index == track.stream_index
     if track.kind is TrackKind.EXTERNAL:

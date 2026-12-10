@@ -195,4 +195,10 @@ as if it were public already; Git history is permanent.
   or `gzip` from the search path (on Windows also the current folder), so
   `build_media.py` links liblzma and libbz2 into it and checks the built
   library for those commands; keep both when changing the build.
+- Generated tracks (the speech transcript) reach mpv as `memory://`
+  subtitles, replaced as a whole on each update (ADR 0035). Their
+  `external-filename` is the whole text: never log it or treat it as a
+  path. mpv reports `track-list` before `sid`, so read `sid` from mpv when
+  the selection matters right after a change, and make the next change
+  only once the track list shows the last one.
 - Logs: `~/.local/state/tarkka/tarkka.log` and `crash.log`.

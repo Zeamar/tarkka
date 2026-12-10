@@ -66,6 +66,10 @@ like subtitles. It runs on your own computer with OpenAI's Whisper models
   Transcript panel as **Speech (language)** and grows while the video plays;
   the panel shows the progress and a Stop button (also Subtitles → Stop
   recognising speech). Stopping keeps the lines found so far.
+- **On the video.** The transcript is also a subtitle track: choose
+  **Speech (language)** in the Subtitles menu (or the control bar's
+  subtitles button) to show it on the video. While recognition runs, it
+  takes in the new lines every few seconds.
 - **Speed.** Recognition uses the processor, leaving two of its threads
   free. With the Accurate model it takes roughly as long as the recording
   on a typical laptop, and a fraction of that on a fast desktop processor;

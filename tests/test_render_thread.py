@@ -203,6 +203,43 @@ def test_dragging_sliders_and_zooming_do_not_stall_playback(qtbot, caplog, playi
     assert levels, "the level meter stopped while options were changing"
 
 
+def test_replacing_a_long_generated_subtitle_track_does_not_stall_playback(
+    qtbot, caplog, playing
+) -> None:
+    """A growing transcript of two hours, shown and replaced while the video plays (ADR 0035)."""
+    from tarkka.core.subtitles.model import Cue
+    from tarkka.core.subtitles.srt import format_srt
+
+    lines = [
+        Cue(i * 3.0, i * 3.0 + 2.5, f"Line {i}, a sentence of ordinary length.", "")
+        for i in range(2400)
+    ]
+    texts = [format_srt(lines[: 2000 + step * 20]) for step in range(20)]
+
+    def shown() -> bool:
+        tracks = [t for t in playing.subtitle_tracks if t.generated_key == "speech"]
+        return bool(tracks) and playing.subtitle_track_id == tracks[-1].id
+
+    playing.set_generated_subtitles("speech", "Speech", texts[0])
+    qtbot.waitUntil(
+        lambda: any(t.generated_key for t in playing.subtitle_tracks), timeout=TIMEOUT_MS
+    )
+    playing.select_subtitle_track(playing.subtitle_tracks[-1].id)
+    qtbot.waitUntil(shown, timeout=TIMEOUT_MS)
+    caplog.clear()
+
+    def replace(text: str) -> None:
+        playing.set_generated_subtitles("speech", "Speech", text)
+
+    durations = drive(
+        qtbot, [lambda text=text: replace(text) for text in texts[1:]], interval_ms=150
+    )
+    qtbot.waitUntil(lambda: not playing._generated_busy and shown(), timeout=TIMEOUT_MS)
+    assert mpv_messages(caplog, STALLED) == 0
+    assert mpv_messages(caplog, UNDERRUN) == 0
+    assert max(durations) < SLOW_CALL_S
+
+
 def test_closing_during_playback_does_not_stall_and_the_next_file_plays(
     qtbot, caplog, c_numeric_locale, long_clip: Path, video_clip: Path
 ) -> None:

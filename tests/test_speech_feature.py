@@ -180,6 +180,93 @@ def test_without_the_filter_recognition_is_unavailable(qtbot, tmp_path, player, 
     service.shutdown()
 
 
+# -- on screen ---------------------------------------------------------------------
+
+
+def test_a_generated_track_is_offered_for_the_screen(
+    qtbot, tmp_path, player, subtitles, monkeypatch
+):
+    monkeypatch.setattr("tarkka.core.subtitles.store.SCREEN_UPDATE_MS", 1000)
+    _load(player, tmp_path / "film.mkv")
+    track = SubtitleTrack(
+        key=TRACK_KEY, kind=TrackKind.GENERATED, title="Speech (English)",
+        status=TrackStatus.READY, activity="Recognising speech",
+    )  # fmt: skip
+    subtitles.add_track(track)
+    qtbot.wait(50)
+    assert TRACK_KEY not in player.generated_srt  # no lines yet
+
+    track.add_cues([Cue(1.0, 2.0, "One", "One")])
+    subtitles.track_changed(TRACK_KEY)
+    qtbot.wait(100)
+    assert TRACK_KEY not in player.generated_srt  # while it grows, every few seconds
+    qtbot.waitUntil(lambda: TRACK_KEY in player.generated_srt, timeout=3000)
+    (info,) = [t for t in player.subtitle_tracks if t.generated_key == TRACK_KEY]
+    assert info.title == "Speech (English)"
+    assert "00:00:01,000 --> 00:00:02,000\nOne" in player.generated_srt[TRACK_KEY]
+    assert [t.key for t in subtitles.tracks] == [TRACK_KEY]  # not listed twice
+    assert track.engine_id == info.id
+    assert subtitles.track_for_engine_id(info.id) is track
+
+    track.add_cues([Cue(3.0, 4.0, "Two", "Two")])
+    track.activity = ""
+    subtitles.track_changed(TRACK_KEY)
+    qtbot.waitUntil(lambda: "Two" in player.generated_srt[TRACK_KEY], timeout=300)  # at once
+
+    subtitles.remove_track(TRACK_KEY)
+    qtbot.waitUntil(lambda: TRACK_KEY not in player.generated_srt, timeout=300)
+    assert not player.subtitle_tracks
+
+
+def test_the_subtitles_menu_offers_the_transcript(qtbot, tmp_path, player, subtitles):
+    from tarkka.ui.main_window import MainWindow
+
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    window = MainWindow(player, settings=settings, subtitles=subtitles, features=[])
+    qtbot.addWidget(window)
+    menu = window.menu("Subtitles")
+
+    def choice(text: str):
+        return next((a for a in menu.actions() if a.text() == text), None)
+
+    _load(player, tmp_path / "film.mkv")
+    track = SubtitleTrack(
+        key=TRACK_KEY, kind=TrackKind.GENERATED, title="Speech (English)",
+        status=TrackStatus.READY, cues=[Cue(1.0, 2.0, "One", "One")],
+    )  # fmt: skip
+    subtitles.add_track(track)
+    qtbot.waitUntil(lambda: choice("Speech (English)") is not None, timeout=1000)
+    action = choice("Speech (English)")
+    action.trigger()
+    (info,) = player.subtitle_tracks
+    assert player.subtitle_track_id == info.id and action.isChecked()
+
+    track.add_cues([Cue(3.0, 4.0, "Two", "Two")])
+    track.title = "Speech (English), stopped"
+    subtitles.track_changed(TRACK_KEY)
+    qtbot.waitUntil(lambda: choice("Speech (English), stopped") is not None, timeout=1000)
+    assert choice("Speech (English), stopped") is action  # the menu is updated, not rebuilt
+    assert action.isChecked()
+
+
+@runs_fake_ffmpeg
+def test_a_cached_transcript_is_offered_when_the_file_opens_again(
+    qtbot, tmp_path, player, make_service
+):
+    service = make_service(fake_whisper_ffmpeg(tmp_path, LINES))
+    film = tmp_path / "film.mkv"
+    _load(player, film)
+    with qtbot.waitSignal(service.finished, timeout=10000):
+        service.start(1, "en", models.MODELS[0])
+    qtbot.waitUntil(lambda: TRACK_KEY in player.generated_srt, timeout=1000)
+    qtbot.waitUntil(lambda: next((tmp_path / "cache").glob("*.speech.json"), None) is not None)
+
+    _load(player, film)  # opened again: the player has forgotten the track
+    assert not player.subtitle_tracks and not player.generated_srt
+    qtbot.waitUntil(lambda: TRACK_KEY in player.generated_srt, timeout=3000)
+    assert "Fine." in player.generated_srt[TRACK_KEY]
+
+
 # -- transcript panel --------------------------------------------------------------
 
 
