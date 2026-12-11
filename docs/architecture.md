@@ -527,7 +527,10 @@ FFmpeg on one audio stream (`AudioTrackInfo.stream_index`) with `-copyts`,
 the Silero voice model and JSON output on standard output, at a low
 priority with two logical processors left free, in FFmpeg's own folder
 (ggml also looks for backends in the current folder), and reads progress
-from `-progress` on standard error. `SpeechService` puts the lines into a
+from `-progress` on standard error. FFmpeg's time there stands still while
+whisper.cpp recognises a piece of speech, so `ProgressEstimate` goes on at
+the run's pace between its steps and stays below 100 % until FFmpeg
+reports the end (ADR 0034, follow-up). `SpeechService` puts the lines into a
 generated track of the `SubtitleStore` (key `speech`) as they come,
 shifted by `Player.start_time`; the track is `READY` with an `activity`,
 `progress` and `stop`, so the transcript panel lists and searches it while

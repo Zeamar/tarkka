@@ -12,7 +12,8 @@ as it is ready::
 
 with the times in milliseconds. It does not escape the text, so a line that
 is not valid JSON is read by its layout instead. Progress comes from
-FFmpeg's ``-progress`` report on standard error.
+FFmpeg's ``-progress`` report on standard error, smoothed by
+:class:`ProgressEstimate`.
 
 Timestamps are the file's own (``-copyts``) and are shifted by the player's
 start time by the caller, as for subtitles (ADR 0008).
@@ -34,6 +35,7 @@ import os
 import re
 import subprocess
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -57,6 +59,17 @@ _GGML_NOTICE = ("load_backend:",)
 _LOG_CONTEXT = re.compile(r"^\[[^\]]*@\s*0x[0-9a-fA-F]+\]\s*")
 #: Language of the first lines, kept for the rest ("lock" in the filter).
 DETECT = "lock"
+#: The filter's queue in seconds. The bundled filter collects speech into
+#: pieces of up to five sixths of it (the patch); every whisper.cpp call
+#: encodes 30 s anyway.
+QUEUE_S = 30
+#: The longest piece of speech the filter hands to whisper.cpp at once.
+PIECE_S = QUEUE_S * 5 / 6
+#: The pace assumed until the first piece is recognised, in seconds of
+#: audio per second: slow, so that a slow processor does not fall behind it.
+_FIRST_PACE = 0.25
+#: The estimate stays below this until FFmpeg reports the end.
+_BEFORE_END = 0.99
 
 
 class RecognitionError(Exception):
@@ -122,9 +135,7 @@ def filter_graph(model: Path, vad_model: Path, language: str, beam_size: int = 1
     options = {
         "model": Path(os.path.abspath(model)).as_posix(),
         "language": language or DETECT,
-        # Speech is collected into pieces of up to five sixths of the queue
-        # (the patch); every whisper.cpp call encodes 30 s anyway.
-        "queue": "30",
+        "queue": str(QUEUE_S),
         "use_gpu": "false",
         "vad_model": Path(os.path.abspath(vad_model)).as_posix(),
         "destination": "pipe:1",
@@ -181,6 +192,48 @@ def parse_line(raw: bytes) -> Line | None:
     return Line(line.start, max(line.start, line.end), words, language)
 
 
+class ProgressEstimate:
+    """The fraction of the audio done, estimated from FFmpeg's progress reports.
+
+    FFmpeg reports how much audio it has passed on about twice a second.
+    That time stands still while whisper.cpp recognises a piece of speech
+    (up to :data:`PIECE_S`) and then jumps past the piece, so on a short
+    recording it moves in a few big steps, and the last piece is recognised
+    after the last step. Between steps the estimate goes on at the pace of
+    the run so far, at most one piece beyond the reported time and below
+    100 % until FFmpeg reports the end. It never goes back.
+
+    ``start_time`` is the player's start time in the file's own timestamps,
+    which FFmpeg reports (``-copyts``).
+    """
+
+    def __init__(
+        self, duration: float, start_time: float = 0.0, clock: Callable[[], float] = time.monotonic
+    ) -> None:
+        self._duration = duration
+        self._start_time = start_time
+        self._clock = clock
+        self._started = self._moved = clock()
+        self._position = 0.0
+        self._pace = _FIRST_PACE
+        self._fraction = 0.0
+
+    def update(self, time_passed_on: float | None) -> float:
+        """The fraction done when FFmpeg reports the time it has passed on, or None at the end."""
+        if time_passed_on is None:
+            self._fraction = 1.0
+            return self._fraction
+        position = time_passed_on - self._start_time
+        now = self._clock()
+        if position > self._position:
+            self._position, self._moved = position, now
+            self._pace = position / max(now - self._started, 1e-3)
+        ahead = min(self._pace * (now - self._moved), PIECE_S)
+        estimate = min(_BEFORE_END, (self._position + ahead) / self._duration)
+        self._fraction = max(self._fraction, estimate)
+        return self._fraction
+
+
 def recognise(
     tools: FfmpegTools,
     path: Path,
@@ -228,7 +281,8 @@ def recognise(
     _lower_priority(process.pid)
     report = None
     if on_progress is not None and duration > 0:
-        report = lambda seconds: on_progress(min(1.0, max(0.0, (seconds - start_time) / duration)))  # noqa: E731
+        estimate = ProgressEstimate(duration, start_time)
+        report = lambda seconds: on_progress(estimate.update(seconds))  # noqa: E731
     errors = _ErrorOutput(process.stderr, report)
     try:
         assert process.stdout is not None
@@ -264,11 +318,15 @@ def _lower_priority(pid: int) -> None:
 
 
 class _ErrorOutput:
-    """Reads FFmpeg's standard error in a thread: progress reports and the first error."""
+    """Reads FFmpeg's standard error in a thread: progress reports and the first error.
+
+    ``progress`` gets the time FFmpeg has passed on (in the file's
+    timestamps), and None when FFmpeg reports the end.
+    """
 
     _KEEP = 4096
 
-    def __init__(self, stream: object, progress: Callable[[float], None] | None) -> None:
+    def __init__(self, stream: object, progress: Callable[[float | None], None] | None) -> None:
         self._progress = progress
         self._errors: list[str] = []
         self._kept = 0
@@ -284,9 +342,13 @@ class _ErrorOutput:
                 continue
             if _PROGRESS.match(line):
                 key, _, value = line.partition("=")
+                if self._progress is None:
+                    continue
                 # "N/A" before the first frame
-                if key == "out_time_us" and self._progress is not None and _NUMBER.match(value):
+                if key == "out_time_us" and _NUMBER.match(value):
                     self._progress(int(value) / 1_000_000)
+                elif key == "progress" and value == "end":
+                    self._progress(None)
             elif not line.startswith(_GGML_NOTICE) and self._kept < self._KEEP:
                 self._errors.append(line)
                 self._kept += len(line)

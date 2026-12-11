@@ -192,3 +192,24 @@ graphics card, where it was two thirds of a run.
 The skip patch now needs whisper.cpp with that patch, and both have to be
 kept working when either is updated; whisper.cpp could take the new
 functions, which are small additions to its VAD API.
+
+## Follow-up 2026-12-11: the progress is an estimate
+
+The progress came from the time FFmpeg reports it has passed on. That time
+stands still while whisper.cpp recognises a piece of speech and then jumps
+past it, and the last piece is recognised after the last jump. On a
+recording of a minute or two the percentage therefore stood still for each
+whisper.cpp call (about half a minute on a six-core office PC with
+Accurate) and moved in steps of a fifth or more, and it could show 45 %
+while only the last piece was left. On a feature film the steps are about
+3 % and were not noticed.
+
+`ProgressEstimate` now goes on between FFmpeg's steps at the pace of the
+run so far, at most one piece (25 s of audio) beyond the reported time,
+never backwards, and below 100 % until FFmpeg reports the end; before the
+first piece is done it assumes a slow pace. On the 104 s test recording
+with four threads the percentage now grows every few seconds instead of
+standing still for ten; the end of a short recording still comes as a
+jump when its last piece is longer than the pace so far suggests, since
+nothing tells how long that piece is. Exact progress would need the filter
+to report it, a change to the patch that this does not need.
