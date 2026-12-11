@@ -1,9 +1,9 @@
 Tarkka - a video player for close inspection
 =============================================
 
-Search the subtitles, read along in a transcript, zoom into the picture,
-step frame by frame, and clean up the sound to hear speech better. Nothing
-needs to be installed:
+Search the subtitles, read along in a transcript (also one made from the
+speech), zoom into the picture, step frame by frame, and clean up the
+sound to hear speech better. Nothing needs to be installed:
 
 - Windows: run tarkka.exe in this folder. Keep the folder together; the
   program needs the files next to it.

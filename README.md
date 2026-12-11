@@ -53,8 +53,7 @@ every file; hide the panels you do not need.
 Audio files work the same way, and practically every format plays, thanks
 to [mpv](https://mpv.io) and FFmpeg.
 
-Planned: speech recognition for media without subtitles, and OCR for
-image-based subtitles.
+Planned: OCR for image-based subtitles.
 
 ## Download
 
@@ -99,10 +98,10 @@ mouse controls, and where Tarkka keeps its files.
 
 ## Status
 
-Version 0.5: usable, with the features of phases 1–4 of the
+Version 0.6: usable, with the features of phases 1–4 of the
 [roadmap](docs/requirements.md) and the first of phase 5 (the equalizer,
-the clean-up filters and the waveform). Versions stay below 1.0 until the planned
-speech recognition and OCR are in. Changes are listed in the
+the clean-up filters, the waveform and speech recognition). Versions stay
+below 1.0 until the planned OCR is in. Changes are listed in the
 [changelog](CHANGELOG.md).
 
 ## Feedback

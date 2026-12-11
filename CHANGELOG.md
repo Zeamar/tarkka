@@ -4,7 +4,13 @@ All notable changes are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.6.0] - 2026-12-11
+
+Speech recognition: a transcript for media without subtitles, made on your
+own computer with OpenAI's Whisper models, which the Transcript panel
+follows and searches while it grows and the video shows like subtitles.
+Four models range from quick ones for clear English to a thorough one for
+hard speech in other languages.
 
 ### Added
 
