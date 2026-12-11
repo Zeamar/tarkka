@@ -58,17 +58,19 @@ Planned: OCR for image-based subtitles.
 ## Download
 
 The [latest release](https://github.com/Zeamar/tarkka/releases/latest) has
-packages for Windows and Linux. They include everything Tarkka needs, libmpv
-and FFmpeg too; nothing has to be installed.
+packages for Windows and Linux. They include everything Tarkka needs beyond
+the operating system itself, libmpv and FFmpeg too; nothing has to be
+installed.
 
 - **Windows (64-bit):** unzip `tarkka-<version>-windows-x64.zip` anywhere
   and run `tarkka.exe` in the unzipped folder. The build is not signed, so
   Windows SmartScreen may warn before the first start ("More info" → "Run
   anyway").
 - **Linux (x86-64):** make `Tarkka-<version>-x86_64.AppImage` executable
-  (`chmod +x`) and run it. It needs glibc 2.39 or newer (Ubuntu 24.04,
-  Linux Mint 22, Debian 13, Fedora 40 or later) and FUSE (`fusermount`,
-  from the `fuse3` or `fuse` package); without FUSE, start it with
+  (`chmod +x`) and run it. It runs on glibc 2.39 or newer (Ubuntu 24.04,
+  Linux Mint 22, Debian 13, Fedora 40 or later). It mounts itself with
+  FUSE (`fusermount`, from the `fuse3` or `fuse` package), which most
+  desktop systems have; without FUSE, start it with
   `--appimage-extract-and-run`.
 
 The release's other files are not needed to run Tarkka: the

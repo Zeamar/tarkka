@@ -130,18 +130,18 @@ def release_notes(version: str) -> str:
 def download_guide(version: str) -> str:
     """Which of the release's files to download, and what the others are."""
     return f"""\
-**Download** the file for your system. It includes everything Tarkka needs;
-nothing has to be installed.
+**Download** the file for your system. It includes everything Tarkka needs
+beyond the operating system itself; nothing has to be installed.
 
 - **Windows (64-bit):** `{windows_zip_name(version)}`. Unzip it anywhere and
   run `tarkka.exe` in the unzipped folder. The build is not signed, so
   Windows SmartScreen may warn before the first start ("More info" → "Run
   anyway").
 - **Linux (x86-64):** `{appimage_name(version)}`. Make it executable and run
-  it. It needs glibc 2.39 or newer (Ubuntu 24.04, Linux Mint 22, Debian 13,
-  Fedora 40 or later) and FUSE; the
-  [README](https://github.com/Zeamar/tarkka#download) says what to do
-  without FUSE.
+  it. It runs on glibc 2.39 or newer (Ubuntu 24.04, Linux Mint 22, Debian 13,
+  Fedora 40 or later). It mounts itself with FUSE, which most desktop
+  systems have; the [README](https://github.com/Zeamar/tarkka#download)
+  says how to start it without FUSE.
 
 You do not need the other files to run Tarkka. `{media_sources_name(version)}`
 is the source code of libmpv, FFmpeg and the libraries built into the
