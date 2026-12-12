@@ -8,6 +8,7 @@ from collections.abc import Callable
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -26,6 +27,27 @@ from tarkka.core.media_info import AudioTrackInfo
 from tarkka.core.speech.languages import WHISPER_LANGUAGES, language_name, whisper_language
 from tarkka.core.speech.manager import ModelManager
 from tarkka.core.speech.models import MODELS, SpeechModel, model_by_id, suggested_model
+from tarkka.core.speech.recognition import GpuDevice
+from tarkka.core.speech.service import GpuDevices
+
+#: The note under the choices.
+RECOGNITION_NOTE = (
+    "The lines appear in the Transcript panel as they are recognised, and the video can "
+    "be watched meanwhile. On the processor, the Accurate model can take about as long as "
+    "the recording, and Thorough about one and a half times as long."
+)
+#: Added when the graphics card can be used (ADR 0037).
+GPU_NOTE = (
+    " A dedicated graphics card is many times faster; its first run after installing "
+    "Tarkka or updating the driver takes a few seconds longer."
+)
+
+
+def gpu_device_text(device: GpuDevice) -> str:
+    """How a graphics card is listed: integrated ones with a warning."""
+    if device.integrated:
+        return f"{device.name} (integrated, can be slower than the processor)"
+    return device.name
 
 
 def format_megabytes(size: int) -> str:
@@ -52,6 +74,9 @@ class RecogniseDialog(QDialog):
         open_models: Callable[[QWidget], None],
         *,
         last_model: str = "",
+        gpu: GpuDevices | None = None,
+        use_gpu: bool = False,
+        gpu_name: str = "",
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -59,6 +84,8 @@ class RecogniseDialog(QDialog):
         self._tracks = tracks
         self._manager = manager
         self._last_model = last_model
+        self._gpu = gpu if gpu is not None and gpu.supported else None
+        self._gpu_name = gpu_name
 
         self._track_combo = QComboBox()
         selected = 0
@@ -83,17 +110,30 @@ class RecogniseDialog(QDialog):
         model_row.addWidget(self._model_combo, 1)
         model_row.addWidget(models_button)
 
+        # The graphics card (ADR 0037): off by default, cards looked for only
+        # once it is chosen.
+        self._gpu_box = QCheckBox("Use the graphics card:")
+        self._gpu_box.setChecked(use_gpu and self._gpu is not None)
+        self._gpu_combo = QComboBox()
+        self._gpu_hint = QLabel()
+        self._gpu_hint.setWordWrap(True)
+        gpu_row = QWidget()
+        gpu_layout = QHBoxLayout(gpu_row)
+        gpu_layout.setContentsMargins(0, 0, 0, 0)
+        gpu_layout.addWidget(self._gpu_box)
+        gpu_layout.addWidget(self._gpu_combo, 1)
+
         form = QFormLayout()
         form.addRow("Audio track:", self._track_combo)
         form.addRow("Language:", self._language_combo)
         form.addRow("Model:", model_row)
+        form.addRow("", gpu_row)
+        form.addRow("", self._gpu_hint)
+        form.setRowVisible(gpu_row, self._gpu is not None)
+        form.setRowVisible(self._gpu_hint, False)  # until no card is found
+        self._form = form
 
-        note = QLabel(
-            "The lines appear in the Transcript panel as they are recognised, and the "
-            "video can be watched meanwhile. Recognition runs on this computer's "
-            "processor; with the Accurate model it can take about as long as the recording, "
-            "with Thorough about one and a half times as long."
-        )
+        note = QLabel(RECOGNITION_NOTE + (GPU_NOTE if self._gpu is not None else ""))
         note.setWordWrap(True)
         note.setEnabled(False)  # greyed-out text
 
@@ -115,8 +155,13 @@ class RecogniseDialog(QDialog):
         self._language_combo.currentIndexChanged.connect(self._update_hint)
         self._model_combo.currentIndexChanged.connect(self._update_hint)
         manager.changed.connect(self._fill_models)
+        self._gpu_box.toggled.connect(self._on_gpu_toggled)
+        self._gpu_combo.currentIndexChanged.connect(self._on_gpu_chosen)
+        if self._gpu is not None:
+            self._gpu.found.connect(self._fill_gpus)
         self._on_track_changed()
         self._fill_models()
+        self._on_gpu_toggled(self._gpu_box.isChecked())
 
     @property
     def stream_index(self) -> int:
@@ -130,6 +175,57 @@ class RecogniseDialog(QDialog):
     def model(self) -> SpeechModel | None:
         model = model_by_id(str(self._model_combo.currentData() or ""))
         return model if model is not None and self._manager.is_installed(model) else None
+
+    @property
+    def use_gpu(self) -> bool:
+        """Whether Use the graphics card is ticked."""
+        return self._gpu_box.isChecked()
+
+    @property
+    def gpu_device(self) -> GpuDevice | None:
+        """The graphics card to recognise on, or None for the processor."""
+        if self._gpu is None or not self.use_gpu or not self._gpu.devices:
+            return None
+        index = self._gpu_combo.currentIndex()
+        return self._gpu.devices[index] if 0 <= index < len(self._gpu.devices) else None
+
+    def _on_gpu_toggled(self, checked: bool) -> None:
+        if checked and self._gpu is not None:
+            self._gpu.find()
+        self._fill_gpus()
+
+    def _on_gpu_chosen(self) -> None:
+        device = self.gpu_device
+        if device is not None:
+            self._gpu_name = device.name
+
+    def _fill_gpus(self) -> None:
+        gpu = self._gpu
+        if gpu is None:
+            return
+        self._gpu_combo.blockSignals(True)
+        self._gpu_combo.clear()
+        devices = gpu.devices
+        if devices is None:
+            self._gpu_combo.addItem("Looking for graphics cards…" if gpu.searching else "")
+        elif not devices:
+            self._gpu_combo.addItem("No graphics card found")
+            if self._gpu_box.isChecked():
+                self._gpu_hint.setText("No graphics card that Vulkan can use was found.")
+                self._form.setRowVisible(self._gpu_hint, True)
+                self._gpu_box.blockSignals(True)
+                self._gpu_box.setChecked(False)
+                self._gpu_box.blockSignals(False)
+        else:
+            for device in devices:
+                self._gpu_combo.addItem(gpu_device_text(device))
+            names = [device.name for device in devices]
+            wanted = self._gpu_name
+            self._gpu_combo.setCurrentIndex(names.index(wanted) if wanted in names else 0)
+        self._gpu_combo.blockSignals(False)
+        self._gpu_combo.setEnabled(self._gpu_box.isChecked() and bool(devices))
+        self._gpu_box.setEnabled(devices is None or bool(devices))
+        self._update_hint()
 
     def _on_track_changed(self) -> None:
         index = self._track_combo.currentIndex()
@@ -156,7 +252,8 @@ class RecogniseDialog(QDialog):
     def _update_hint(self) -> None:
         model = self.model
         start = self._buttons.button(QDialogButtonBox.StandardButton.Ok)
-        start.setEnabled(model is not None)
+        waiting = self.use_gpu and self._gpu is not None and self._gpu.devices is None
+        start.setEnabled(model is not None and not waiting)
         if model is None:
             self._hint.setText("Download a model first: Speech models….")
             return

@@ -11,13 +11,14 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QSettings, Qt, QTimer
-from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
+from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QMessageBox, QPushButton
 
 from tarkka.core.media_info import AudioTrackInfo, MediaInfo
 from tarkka.core.speech import models
 from tarkka.core.speech.cache import TranscriptCache
 from tarkka.core.speech.manager import ModelManager
-from tarkka.core.speech.service import TRACK_KEY, SpeechService
+from tarkka.core.speech.recognition import GpuDevice
+from tarkka.core.speech.service import TRACK_KEY, GpuDevices, SpeechService
 from tarkka.core.subtitles.ffmpeg import CancelToken
 from tarkka.core.subtitles.model import Cue, SubtitleTrack, TrackKind, TrackStatus
 from tarkka.core.subtitles.store import SubtitleStore
@@ -322,6 +323,180 @@ def test_the_panel_shows_a_growing_track_with_progress_and_stop(qtbot, tmp_path,
     subtitles.track_changed(TRACK_KEY)
     assert not panel._activity_bar.isVisible()
     panel.shutdown()
+
+
+# -- graphics card (ADR 0037) ------------------------------------------------------
+
+CARDS = ("0 = Built In (radv) | uma: 1 | fp16: 1", "1 = Big Card (NVIDIA) | uma: 0 | fp16: 1")
+
+
+def _runs(tmp_path: Path) -> list[dict]:
+    """FFmpeg's runs apart from looking at its filter's options."""
+    path = tmp_path / "runs.jsonl"
+    runs = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+    return [run for run in runs if "-h" not in run["args"]]
+
+
+def _graph(run: dict) -> str:
+    return run["args"][run["args"].index("-af") + 1]
+
+
+@runs_fake_ffmpeg
+def test_a_failure_on_the_card_runs_again_on_the_processor(qtbot, tmp_path, player, make_service):
+    # whisper.cpp could not set up the card and would have gone on with the processor.
+    tools = fake_whisper_ffmpeg(tmp_path, LINES, vulkan=True, gpu_fails="init")
+    service = make_service(tools)
+    qtbot.waitUntil(lambda: service.available is True)
+    _load(player, tmp_path / "film.mkv", start_time=10.0)
+    fell_back: list[str] = []
+    gpu_failed: list[str] = []
+    service.fell_back.connect(fell_back.append)
+    service.gpu_failed.connect(gpu_failed.append)
+
+    with qtbot.waitSignal(service.finished, timeout=10000):
+        service.start(1, "", models.MODELS[0], GpuDevice(0, "Fake Card"))
+    track = service.track()
+    assert track is not None
+    # The card's lines are dropped, not doubled.
+    assert [c.plain for c in track.cues] == ["Hello there.", "How are you?", "Fine."]
+    assert len(fell_back) == 1 and fell_back[0].startswith("Fake Card could not be used")
+    assert gpu_failed == fell_back
+    first, second = _runs(tmp_path)
+    assert first["ggml"] is not None and ":use_gpu=true:" in _graph(first)
+    assert second["ggml"] is None and ":use_gpu=false:" in _graph(second)
+
+
+@runs_fake_ffmpeg
+def test_when_the_processor_fails_too_the_card_is_not_blamed(qtbot, tmp_path, player, make_service):
+    tools = fake_whisper_ffmpeg(
+        tmp_path, [], code=1, stderr="Invalid data found when processing input\n",
+        vulkan=True, gpu_fails="crash",
+    )  # fmt: skip
+    service = make_service(tools)
+    qtbot.waitUntil(lambda: service.available is True)
+    _load(player, tmp_path / "film.mkv")
+    fell_back: list[str] = []
+    gpu_failed: list[str] = []
+    service.fell_back.connect(fell_back.append)
+    service.gpu_failed.connect(gpu_failed.append)
+
+    with qtbot.waitSignal(service.failed, timeout=10000) as failure:
+        service.start(1, "", models.MODELS[0], GpuDevice(0, "Fake Card"))
+    assert "Invalid data found" in failure.args[0]
+    assert len(fell_back) == 1 and gpu_failed == []
+    assert len(_runs(tmp_path)) == 2
+
+
+def _gpu_dialog(qtbot, model_store, gpu: GpuDevices, **kwargs) -> RecogniseDialog:
+    manager = ModelManager(model_store)
+    track = AudioTrackInfo(id=1, codec="aac", selected=True, stream_index=1)
+    dialog = RecogniseDialog(
+        [track], manager, lambda _over: None, last_model="fast", gpu=gpu, **kwargs
+    )
+    qtbot.addWidget(dialog)
+    return dialog
+
+
+def _combo_texts(dialog: RecogniseDialog) -> list[str]:
+    combo = dialog._gpu_combo
+    return [combo.itemText(index) for index in range(combo.count())]
+
+
+@runs_fake_ffmpeg
+def test_cards_are_looked_for_only_when_the_card_is_chosen(qtbot, tmp_path, model_store):
+    tools = fake_whisper_ffmpeg(tmp_path, [], vulkan=True, devices=CARDS)
+    gpu = GpuDevices(tools)
+    dialog = _gpu_dialog(qtbot, model_store, gpu)
+    box = dialog._gpu_box
+    start = dialog._buttons.button(QDialogButtonBox.StandardButton.Ok)
+    assert box.isVisibleTo(dialog) and not box.isChecked() and start.isEnabled()
+    assert dialog.gpu_device is None and _runs(tmp_path) == []  # no Vulkan driver touched
+
+    box.setChecked(True)
+    assert gpu.searching and not start.isEnabled()
+    assert _combo_texts(dialog) == ["Looking for graphics cards…"]
+    qtbot.waitUntil(lambda: gpu.devices is not None)
+    assert _combo_texts(dialog) == [
+        "Big Card", "Built In (integrated, can be slower than the processor)"
+    ]  # fmt: skip
+    assert dialog.gpu_device == GpuDevice(1, "Big Card") and start.isEnabled()
+
+    box.setChecked(False)
+    assert dialog.gpu_device is None
+    box.setChecked(True)
+    assert len(_runs(tmp_path)) == 1  # looked for once a session
+    gpu.shutdown()
+
+
+@runs_fake_ffmpeg
+def test_the_chosen_card_is_offered_again(qtbot, tmp_path, model_store):
+    tools = fake_whisper_ffmpeg(tmp_path, [], vulkan=True, devices=CARDS)
+    gpu = GpuDevices(tools)
+    dialog = _gpu_dialog(qtbot, model_store, gpu, use_gpu=True, gpu_name="Built In")
+    assert dialog._gpu_box.isChecked() and gpu.searching
+    qtbot.waitUntil(lambda: gpu.devices is not None)
+    assert dialog.gpu_device == GpuDevice(0, "Built In", integrated=True)
+    gpu.shutdown()
+
+
+@runs_fake_ffmpeg
+def test_without_a_card_the_choice_is_turned_off(qtbot, tmp_path, model_store):
+    tools = fake_whisper_ffmpeg(tmp_path, [], vulkan=True, devices=())
+    gpu = GpuDevices(tools)
+    dialog = _gpu_dialog(qtbot, model_store, gpu, use_gpu=True)
+    assert not dialog._gpu_hint.isVisibleTo(dialog)
+    qtbot.waitUntil(lambda: gpu.devices is not None)
+    assert not dialog._gpu_box.isChecked() and not dialog._gpu_box.isEnabled()
+    assert dialog.gpu_device is None
+    assert dialog._gpu_hint.isVisibleTo(dialog)
+    assert dialog._gpu_hint.text() == "No graphics card that Vulkan can use was found."
+    gpu.shutdown()
+
+
+def test_without_the_backend_the_card_is_not_offered(qtbot, tmp_path, model_store):
+    tools = fake_whisper_ffmpeg(tmp_path, [])  # an FFmpeg run from source
+    for gpu in (GpuDevices(tools), GpuDevices(None)):
+        assert not gpu.supported and gpu.devices == []
+        dialog = _gpu_dialog(qtbot, model_store, gpu, use_gpu=True)
+        assert not dialog._gpu_box.isVisibleTo(dialog) and not dialog.use_gpu
+        assert dialog.gpu_device is None
+
+
+@runs_fake_ffmpeg
+def test_the_feature_remembers_the_card_until_it_fails(
+    qtbot, tmp_path, model_store, monkeypatch, no_blocking_warnings
+):
+    tools = fake_whisper_ffmpeg(tmp_path, LINES, vulkan=True, devices=CARDS, gpu_fails="init")
+    feature = SpeechFeature(tools=tools, models=model_store, cache=None)
+    player = FakePlayer()
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    settings.setValue("features/speech/model", "fast")
+    window = MainWindow(
+        player, settings=settings, subtitles=SubtitleStore(player, tools=None), features=[feature]
+    )
+    qtbot.addWidget(window)
+    _load(player, tmp_path / "film.mkv")
+
+    def choose_the_card(dialog: RecogniseDialog) -> int:
+        dialog._gpu_box.setChecked(True)
+        qtbot.waitUntil(lambda: dialog.gpu_device is not None)
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(RecogniseDialog, "exec", choose_the_card)
+    service = feature.service
+    assert service is not None
+    with qtbot.waitSignal(service.finished, timeout=10000):
+        feature.open_recognise_dialog()
+        assert settings.value("features/speech/use_gpu", type=bool) is True
+        assert settings.value("features/speech/gpu_device") == "Big Card"
+    looking, on_the_card, on_the_processor = _runs(tmp_path)
+    assert _graph(looking) == "whisper" and _graph(on_the_card).endswith(":gpu_device=1")
+    assert on_the_processor["ggml"] is None
+    assert settings.value("features/speech/use_gpu", type=bool) is False
+    assert len(no_blocking_warnings) == 1
+    assert "processor instead" in no_blocking_warnings[0]
+    no_blocking_warnings.clear()
+    window.close()
 
 
 # -- feature -----------------------------------------------------------------------

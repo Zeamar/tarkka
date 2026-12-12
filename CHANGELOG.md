@@ -6,6 +6,14 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Speech recognition on the graphics card: Use the graphics card in the
+  Recognise speech dialog runs it through Vulkan on a card you choose,
+  many times faster than on the processor with a dedicated card. It is off
+  by default; if the card fails, recognition starts again on the
+  processor.
+
 ## [0.6.0] - 2026-12-11
 
 Speech recognition: a transcript for media without subtitles, made on your

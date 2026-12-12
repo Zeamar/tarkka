@@ -23,6 +23,7 @@ from tarkka.core.picture import (
     clamp_adjustment,
 )
 from tarkka.core.player import Player, SubtitleTrackInfo
+from tarkka.core.speech.recognition import VULKAN_FOLDER, VULKAN_LIBRARY
 from tarkka.core.speed import NORMAL_SPEED, clamp_speed
 from tarkka.core.subtitles.ffmpeg import FfmpegTools
 from tarkka.core.view import FIT, VideoView
@@ -409,30 +410,69 @@ def fake_whisper_ffmpeg(
     code: int = 0,
     delay: float = 0,
     beam_search: bool = True,
+    vulkan: bool = False,
+    devices: tuple[str, ...] = ("0 = Fake Card (fake) | uma: 0 | fp16: 1",),
+    gpu_fails: str = "",
 ) -> FfmpegTools:
     """An "ffmpeg" that prints the given lines and records how it was run.
 
     Its whisper filter has the bundled FFmpeg's ``beam_size`` option if
-    ``beam_search`` is set.
+    ``beam_search`` is set. Each run is recorded in ``record.json`` (the
+    last) and ``runs.jsonl`` (all).
+
+    With ``vulkan``, a ggml Vulkan backend lies next to it (ADR 0037). When
+    ``GGML_BACKEND_PATH`` is set, it writes ggml's start-up lines with
+    ``devices`` (``ggml_vulkan: <device>``), as ggml does even without a
+    model. ``gpu_fails`` makes the card fail: "load" (the backend does not
+    load), "init" (whisper.cpp cannot set up the card and goes on without
+    it) or "crash" (FFmpeg ends with an error after the lines).
     """
     options = "whisper AVOptions:\n  model     <string>  ..F.A...... Path to the model\n"
     if beam_search:
         options += "  beam_size <int>     ..F.A...... Beam search width (1: greedy)\n"
     script = tmp_path / "bin" / "ffmpeg"
     script.parent.mkdir(parents=True, exist_ok=True)
+    if vulkan:
+        backend = script.parent / VULKAN_FOLDER / VULKAN_LIBRARY
+        backend.parent.mkdir(exist_ok=True)
+        backend.write_bytes(b"")
     record = tmp_path / "record.json"
+    runs = tmp_path / "runs.jsonl"
     script.write_text(
         f"#!{sys.executable}\n"
         "import json, os, sys, time\n"
-        f"json.dump({{'args': sys.argv[1:], 'cwd': os.getcwd(),"
-        f" 'ggml': os.environ.get('GGML_BACKEND_PATH')}}, open({str(record)!r}, 'w'))\n"
-        "if '-h' in sys.argv:\n"
+        "args = sys.argv[1:]\n"
+        "ggml = os.environ.get('GGML_BACKEND_PATH')\n"
+        "run = {'args': args, 'cwd': os.getcwd(), 'ggml': ggml}\n"
+        f"json.dump(run, open({str(record)!r}, 'w'))\n"
+        f"open({str(runs)!r}, 'a').write(json.dumps(run) + '\\n')\n"
+        "if '-h' in args:\n"
         f"    print('Filter whisper\\n  Transcribe audio using whisper.cpp.\\n' + {options!r})\n"
         "    sys.exit(0)\n"
+        "graph = args[args.index('-af') + 1] if '-af' in args else ''\n"
+        "gpu = ':use_gpu=true:' in graph\n"
+        "if ggml:\n"
+        "    # ggml takes a relative path from the current folder, as dlopen does.\n"
+        f"    if {gpu_fails!r} == 'load' or not os.path.isfile(ggml):\n"
+        "        sys.stderr.write(f'load_backend: failed to load {ggml}: no Vulkan driver\\n')\n"
+        "    else:\n"
+        f"        sys.stderr.write('ggml_vulkan: Found {len(devices)} Vulkan devices:\\n')\n"
+        f"        for device in {list(devices)!r}:\n"
+        "            sys.stderr.write('ggml_vulkan: ' + device + '\\n')\n"
+        "        sys.stderr.write(f'load_backend: loaded Vulkan backend from {ggml}\\n')\n"
+        "if graph == 'whisper':\n"
+        "    sys.stderr.write('[Parsed_whisper_0 @ 0x1] No whisper model path specified\\n')\n"
+        "    sys.exit(1)\n"
+        f"if gpu and {gpu_fails!r} == 'init':\n"
+        "    sys.stderr.write('[Parsed_whisper_0 @ 0x1] whisper_backend_init_gpu: '\n"
+        "                     'failed to initialize Vulkan backend\\n')\n"
         f"sys.stderr.write({stderr!r}); sys.stderr.flush()\n"
         f"for line in {stdout!r}:\n"
         "    print(line, flush=True)\n"
         f"    time.sleep({delay})\n"
+        f"if gpu and {gpu_fails!r} == 'crash':\n"
+        "    sys.stderr.write('[Parsed_whisper_0 @ 0x1] vk::DeviceLostError\\n')\n"
+        "    sys.exit(134)\n"
         f"sys.exit({code})\n",
         encoding="utf-8",
     )

@@ -8,6 +8,13 @@ so the transcript can be read and searched while it grows. A finished
 transcript is kept in the :class:`~tarkka.core.speech.cache.TranscriptCache`
 and comes back when the file is opened again; a stopped one keeps its lines
 until another file is opened.
+
+Recognition can run on a graphics card (ADR 0037). :class:`GpuDevices`
+finds the cards once, when first asked. A run that fails on the card is run
+again on the processor: :attr:`SpeechService.fell_back` says so at once, and
+:attr:`SpeechService.gpu_failed` once the processor has done the work, so
+that a failure that has nothing to do with the card (a damaged file fails on
+the processor too) does not turn the card off.
 """
 
 from __future__ import annotations
@@ -24,7 +31,16 @@ from tarkka.core.player import Player
 from tarkka.core.speech.cache import Transcript, TranscriptCache
 from tarkka.core.speech.languages import language_name
 from tarkka.core.speech.models import ModelStore, SpeechModel
-from tarkka.core.speech.recognition import Line, RecognitionError, has_whisper, recognise
+from tarkka.core.speech.recognition import (
+    GpuDevice,
+    GpuFailed,
+    Line,
+    RecognitionError,
+    find_gpu_devices,
+    has_whisper,
+    recognise,
+    vulkan_backend,
+)
 from tarkka.core.subtitles.cache import cache_key
 from tarkka.core.subtitles.ffmpeg import Cancelled, CancelToken, FfmpegTools
 from tarkka.core.subtitles.model import Cue, SubtitleTrack, TrackKind, TrackStatus
@@ -38,6 +54,66 @@ ACTIVITY = "Recognising speech"
 SHUTDOWN_WAIT_S = 5
 
 
+class GpuDevices(QObject):
+    """The graphics cards that recognition can use, found once in a worker (ADR 0037).
+
+    Looking runs FFmpeg with ggml's Vulkan backend, so it happens only when
+    asked (:meth:`find`): while the user has not chosen the graphics card,
+    no Vulkan driver is touched.
+    """
+
+    #: The cards were found (:attr:`devices` is no longer None).
+    found = Signal()
+
+    _result = Signal(object)
+
+    def __init__(self, tools: FfmpegTools | None, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._tools = tools
+        self._supported = tools is not None and vulkan_backend(tools) is not None
+        self._devices: list[GpuDevice] | None = None if self._supported else []
+        self._thread: threading.Thread | None = None
+        self._result.connect(self._on_result, Qt.ConnectionType.QueuedConnection)
+
+    @property
+    def supported(self) -> bool:
+        """Whether the FFmpeg has ggml's Vulkan backend (the release packages' has)."""
+        return self._supported
+
+    @property
+    def devices(self) -> list[GpuDevice] | None:
+        """The cards, dedicated ones first; None until they are found."""
+        return self._devices
+
+    @property
+    def searching(self) -> bool:
+        return self._thread is not None and self._devices is None
+
+    def find(self) -> None:
+        """Look for the cards, unless that has been done or is under way."""
+        if self._devices is not None or self._thread is not None:
+            return
+        assert self._tools is not None
+        self._thread = threading.Thread(
+            target=self._find, args=(self._tools,), daemon=True, name="tarkka-speech-gpus"
+        )
+        self._thread.start()
+
+    def shutdown(self) -> None:
+        if self._thread is not None:
+            self._thread.join(SHUTDOWN_WAIT_S)
+
+    def _find(self, tools: FfmpegTools) -> None:
+        devices = find_gpu_devices(tools)
+        with contextlib.suppress(RuntimeError):  # being destroyed
+            self._result.emit(devices)
+
+    @Slot(object)
+    def _on_result(self, devices: list[GpuDevice]) -> None:
+        self._devices = devices
+        self.found.emit()
+
+
 class SpeechService(QObject):
     """Recognising the speech of the current media into a transcript track."""
 
@@ -47,6 +123,12 @@ class SpeechService(QObject):
     failed = Signal(str)
     #: A transcript was completed.
     finished = Signal()
+    #: Recognition on the graphics card failed and starts again on the
+    #: processor; the argument says why (ADR 0037).
+    fell_back = Signal(str)
+    #: The processor recognised what failed on the graphics card, so the card
+    #: was at fault; the argument says why it failed.
+    gpu_failed = Signal(str)
 
     #: Internal: (generation, kind, payload) from workers.
     _event = Signal(int, str, object)
@@ -74,6 +156,7 @@ class SpeechService(QObject):
         self._lines: list[Line] = []
         self._job: dict[str, Any] = {}
         self._offset = 0.0
+        self.gpu = GpuDevices(self._tools, self)
         self._event.connect(self._on_event, Qt.ConnectionType.QueuedConnection)
         player.file_loaded.connect(self._on_file_loaded)
         player.media_closed.connect(self._on_media_closed)
@@ -99,11 +182,14 @@ class SpeechService(QObject):
         """The transcript track of the current media, finished or not."""
         return self._subtitles.track(TRACK_KEY)
 
-    def start(self, stream_index: int, language: str, model: SpeechModel) -> None:
+    def start(
+        self, stream_index: int, language: str, model: SpeechModel, gpu: GpuDevice | None = None
+    ) -> None:
         """Recognise one audio stream of the current media with a downloaded model.
 
-        ``language`` is a Whisper language code, or "" to detect it. Replaces
-        an earlier transcript of the media.
+        ``language`` is a Whisper language code, or "" to detect it. ``gpu``
+        is the graphics card to use, or None for the processor. Replaces an
+        earlier transcript of the media.
         """
         path = self._subtitles.media_path
         vad = self._models.vad_path
@@ -126,7 +212,7 @@ class SpeechService(QObject):
         self._spawn(
             self._recognise, self._generation, token, self._tools, path, stream_index, language,
             self._models.path(model.file), model.beam_size, vad, self._offset,
-            self._player.duration,
+            self._player.duration, gpu,
         )  # fmt: skip
         self.changed.emit()
 
@@ -149,6 +235,7 @@ class SpeechService(QObject):
         for thread in self._threads:
             thread.join(SHUTDOWN_WAIT_S)
         self._threads = []
+        self.gpu.shutdown()
 
     # -- player events -----------------------------------------------------------
 
@@ -207,18 +294,27 @@ class SpeechService(QObject):
         vad: Path,
         start_time: float,
         duration: float,
+        gpu: GpuDevice | None,
     ) -> None:
         def post(kind: str, payload: object) -> None:
             if not token.cancelled:
                 self._post(generation, kind, payload)
 
-        try:
+        def run(device: GpuDevice | None) -> None:
             recognise(
                 tools, path, stream_index, lambda line: post("line", line),
                 model=model, vad_model=vad, language=language, beam_size=beam_size,
                 start_time=start_time, duration=duration,
-                on_progress=lambda f: post("progress", f), token=token,
+                on_progress=lambda f: post("progress", f), gpu=device, token=token,
             )  # fmt: skip
+
+        try:
+            try:
+                run(gpu)
+            except GpuFailed as exc:
+                post("restart", str(exc))
+                run(None)
+                post("gpu_failed", str(exc))
         except Cancelled:
             return
         except RecognitionError as exc:
@@ -255,6 +351,16 @@ class SpeechService(QObject):
             return
         if kind == "line":
             self._add_line(track, payload)
+        elif kind == "restart":
+            # The lines so far came from the graphics card; the processor starts over.
+            self._lines = []
+            track.set_cues([])
+            track.title = _title(self._job["language"])  # detected again
+            track.progress = 0.0
+            self._subtitles.track_changed(TRACK_KEY)
+            self.fell_back.emit(str(payload))
+        elif kind == "gpu_failed":
+            self.gpu_failed.emit(str(payload))
         elif kind == "progress":
             if track.progress is None or round(payload * 1000) != round(track.progress * 1000):
                 track.progress = payload

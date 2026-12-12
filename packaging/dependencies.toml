@@ -137,6 +137,17 @@ licence = "ISC"
 licences = { "COPYING" = "libass-COPYING.txt" }
 upstream.github = "libass/libass"
 
+[media.spirv_headers]
+platforms = ["windows", "linux"]
+name = "SPIRV-Headers (spirv.hpp, compiled into ggml's Vulkan backend)"
+version = "1.4.363.0"
+url = "https://github.com/KhronosGroup/SPIRV-Headers/archive/refs/tags/vulkan-sdk-1.4.363.0.tar.gz"
+sha256 = "5b3a0d099f5c7649e29c0938476c462e71d66ad89a0bde42fa1ba3eb476956c9"
+licence = "MIT"
+licences = { "LICENSE" = "SPIRV-Headers-LICENSE.txt" }
+upstream.github = "KhronosGroup/SPIRV-Headers"
+upstream.tag = "vulkan-sdk-{version}"
+
 [media.whisper]
 platforms = ["windows", "linux"]
 name = "whisper.cpp (with ggml), for FFmpeg's whisper filter"
@@ -202,7 +213,7 @@ upstream.follows = "libplacebo"
 
 [media.vulkan_headers]
 platforms = ["windows", "linux"]
-name = "Vulkan-Headers (headers libplacebo compiles against, also without Vulkan)"
+name = "Vulkan-Headers (headers libplacebo compiles against, also without Vulkan, and ggml's Vulkan backend)"
 version = "74d8a6cb930c (libplacebo's submodule)"
 url = "https://github.com/KhronosGroup/Vulkan-Headers/archive/74d8a6cb930c68ef617b202c3ff3c59d919e086b.tar.gz"
 sha256 = "75967a8288ff16044a86d1af462b96d2e75c435937efb75f2bb4102ab0382f29"

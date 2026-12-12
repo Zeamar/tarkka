@@ -91,3 +91,28 @@ def test_ggml_backends_are_found_in_bin(
     backend = make_library(build.prefix, relative, b"")
     make_library(build.prefix, "bin/ffmpeg", b"")
     assert build_media.ggml_backends(build) == [backend]
+
+
+def test_the_vulkan_import_library_names_what_ggml_imports() -> None:
+    # mingw-w64 has no vulkan-1 import library; ggml's Vulkan backend calls
+    # these four itself and finds the rest through vkGetInstanceProcAddr (ADR 0037).
+    definition = build_media.vulkan_loader_def()
+    assert definition.startswith("LIBRARY vulkan-1.dll\nEXPORTS\n")
+    names = definition.split("EXPORTS\n", 1)[1].split()
+    assert names == list(build_media.VULKAN_LOADER_IMPORTS)
+    assert "vkGetInstanceProcAddr" in names
+
+
+@pytest.mark.parametrize(
+    ("platform", "relative"),
+    [("linux", "bin/libggml-vulkan.so"), ("windows", "bin/ggml-vulkan.dll")],
+)
+def test_the_ggml_vulkan_backend_must_be_built(
+    tmp_path: Path, monkeypatch, platform: str, relative: str
+) -> None:
+    monkeypatch.setattr(build_media, "MEDIA", tmp_path)
+    build = build_media.Build(platform)
+    with pytest.raises(SystemExit):
+        build_media.ggml_vulkan_backend(build)
+    backend = make_library(build.prefix, relative, b"")
+    assert build_media.ggml_vulkan_backend(build) == backend
