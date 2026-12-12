@@ -345,14 +345,18 @@ jobs:
       # folder named with ä: Windows keeps them in the user's profile, which
       # whisper.cpp could not open under a user name with ä or ö
       # (packaging/patches/whisper-windows-utf8-model-path.patch). A skipped
-      # test would hide a regression, so a skip fails the step.
+      # test would hide a regression, so a skip fails the step. pytest's
+      # output goes through PowerShell in UTF-8 both ways, so that a failure
+      # shows the folder's ä rather than a replacement character.
       - name: Speech recognition test
         env:
           QT_QPA_PLATFORM: offscreen
+          PYTHONIOENCODING: utf-8
           TARKKA_TEST_WHISPER_MODEL: ${{ github.workspace }}\build\whisper-models\ggml-tiny.bin
           TARKKA_TEST_WHISPER_VAD: ${{ github.workspace }}\build\whisper-models\ggml-silero-v6.2.0.bin
           TARKKA_TEST_SPEECH_CLIP: ${{ github.workspace }}\build\speech-clip\speech.mka
         run: |
+          [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
           $env:PATH = "$PWD\build\native;$env:PATH"
           $output = python -m pytest -q -rs -m integration tests/test_speech_core.py
           $output
