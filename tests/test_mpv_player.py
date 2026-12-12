@@ -812,6 +812,17 @@ def test_routine_decoder_errors_are_logged_for_debugging_only(
     assert levels["mpv/ffmpeg/video: h264: something else"] == logging.ERROR
 
 
+def test_the_text_of_memory_subtitles_is_not_logged(
+    player: MpvPlayer, caplog: pytest.LogCaptureFixture
+) -> None:
+    """At its verbose level mpv logs a memory:// track's whole text, line by line (ADR 0035)."""
+    caplog.set_level(logging.DEBUG, logger="tarkka.backends.mpv.player")
+    player._on_log("v", "memory", "Opening memory://1\n")
+    player._on_log("v", "memory", "00:00:00,000 --> 00:00:02,500\n")
+    player._on_log("error", "memory", "something failed\n")
+    assert [record.getMessage() for record in caplog.records] == ["mpv/memory: something failed"]
+
+
 def collect_levels(qtbot, player: MpvPlayer, seconds: float) -> list:
     levels: list = []
     player.audio_levels_changed.connect(levels.append)
