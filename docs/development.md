@@ -110,8 +110,13 @@ built FFmpeg has no encoders from outside FFmpeg. The speech recognition
 test also needs `TARKKA_TEST_WHISPER_MODEL` and `TARKKA_TEST_WHISPER_VAD`,
 the paths of a Whisper model and the Silero voice model (the release
 workflow downloads `ggml-tiny.bin` and `ggml-silero-v6.2.0.bin` at the
-revisions pinned in `src/tarkka/core/speech/models.py`), and synthesises
-its speech with `TARKKA_TEST_FFMPEG`'s libflite, which Ubuntu's FFmpeg has.
+revisions pinned in `src/tarkka/core/speech/models.py`). It copies them
+into a folder named `Tärkeä`: Windows keeps the models in the user's
+profile, whose path can have letters outside ASCII. It synthesises its
+speech with `TARKKA_TEST_FFMPEG`'s libflite, which Ubuntu's FFmpeg has;
+`TARKKA_TEST_SPEECH_CLIP` names a clip made beforehand instead
+(`python3 -m tests.speech_clip OUTPUT`), as in the Windows job, whose
+bundled FFmpeg has no libflite.
 
 A release: set the version in `src/tarkka/__init__.py`, date its section in
 `CHANGELOG.md`, commit, and push a tag `v<version>`; the workflow then creates

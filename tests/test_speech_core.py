@@ -7,6 +7,7 @@ import hashlib
 import json
 import logging
 import os
+import shutil
 import ssl
 import sys
 import threading
@@ -19,6 +20,8 @@ from tarkka.core.speech.languages import WHISPER_LANGUAGES, language_name, whisp
 from tarkka.core.speech.recognition import Line, RecognitionError
 from tarkka.core.subtitles.ffmpeg import Cancelled, CancelToken, FfmpegTools
 from tests.fakes import fake_whisper_ffmpeg, runs_fake_ffmpeg
+from tests.speech_clip import SILENCE_BEFORE_S
+from tests.speech_clip import ffmpeg_arguments as speech_clip_arguments
 
 # -- languages ---------------------------------------------------------------------
 
@@ -390,20 +393,41 @@ def test_cues_are_written_as_srt() -> None:
 #: release workflow downloads the tiny model at the pinned revision.
 WHISPER_MODEL = os.environ.get("TARKKA_TEST_WHISPER_MODEL", "")
 WHISPER_VAD = os.environ.get("TARKKA_TEST_WHISPER_VAD", "")
+#: A ready speech clip (:mod:`tests.speech_clip`), for an FFmpeg without libflite.
+SPEECH_CLIP = os.environ.get("TARKKA_TEST_SPEECH_CLIP", "")
+#: The folder the test's models are copied to. Windows keeps the models in the
+#: user's profile, whose path can have letters outside ASCII; whisper.cpp built
+#: with mingw-w64 opened them in the ANSI code page and failed
+#: (packaging/patches/whisper-windows-utf8-model-path.patch).
+NON_ASCII_FOLDER = "Tärkeä"
 
 
 @pytest.fixture(scope="session")
-def speech_clip(media_dir: Path) -> Path:
-    """Three seconds of silence, then a synthesised English sentence (needs libflite)."""
+def whisper_models(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
+    """The Whisper model and the voice model, copied into a folder named with ä."""
+    if not (WHISPER_MODEL and WHISPER_VAD):
+        pytest.skip("set TARKKA_TEST_WHISPER_MODEL and TARKKA_TEST_WHISPER_VAD")
+    folder = tmp_path_factory.mktemp("models") / NON_ASCII_FOLDER
+    folder.mkdir()
+    model, vad = (Path(shutil.copy(path, folder)) for path in (WHISPER_MODEL, WHISPER_VAD))
+    return model, vad
+
+
+@pytest.fixture(scope="session")
+def speech_clip(request: pytest.FixtureRequest) -> Path:
+    """Silence, then a synthesised English sentence (:mod:`tests.speech_clip`).
+
+    Made with libflite, or ``TARKKA_TEST_SPEECH_CLIP`` if it is set.
+    """
     from tests.conftest import _run_ffmpeg
 
-    path = media_dir / "speech.mka"
+    if SPEECH_CLIP:
+        path = Path(SPEECH_CLIP)
+        assert path.is_file(), f"TARKKA_TEST_SPEECH_CLIP is not a file: {path}"
+        return path
+    path = request.getfixturevalue("media_dir") / "speech.mka"
     try:
-        _run_ffmpeg(
-            "-f", "lavfi",
-            "-i", "flite=text='The quick brown fox jumps over the lazy dog.':voice=slt",
-            "-af", "adelay=3000:all=1,apad=pad_dur=2", "-c:a", "flac", str(path),
-        )  # fmt: skip
+        _run_ffmpeg(*speech_clip_arguments(str(path)))
     except Exception:
         pytest.skip("the media FFmpeg cannot synthesise speech (no libflite)")
     return path
@@ -412,22 +436,24 @@ def speech_clip(media_dir: Path) -> Path:
 @pytest.mark.integration
 @pytest.mark.parametrize("beam_size", [1, 5])
 def test_the_real_filter_recognises_speech_where_it_starts(
-    speech_clip: Path, beam_size: int
+    whisper_models: tuple[Path, Path], speech_clip: Path, beam_size: int
 ) -> None:
-    if not (WHISPER_MODEL and WHISPER_VAD):
-        pytest.skip("set TARKKA_TEST_WHISPER_MODEL and TARKKA_TEST_WHISPER_VAD")
+    """The real whisper filter, with both models in a folder whose name has ä."""
     tools = FfmpegTools.find()
     if tools is None or not recognition.has_whisper(tools):
         pytest.skip("the FFmpeg found has no whisper filter")
     if beam_size > 1 and not recognition.has_beam_search(tools):
         pytest.skip("the FFmpeg found has no beam search (Tarkka's patch)")
+    model, vad = whisper_models
     lines: list[Line] = []
     recognition.recognise(
-        tools, speech_clip, 0, lines.append, model=Path(WHISPER_MODEL),
-        vad_model=Path(WHISPER_VAD), language="en", beam_size=beam_size, threads=4,
+        tools, speech_clip, 0, lines.append, model=model, vad_model=vad, language="en",
+        beam_size=beam_size, threads=4,
     )  # fmt: skip
     text = " ".join(line.text for line in lines).lower()
     # The tiny model in the release workflow may miss a word.
     assert sum(word in text for word in ("quick", "fox", "lazy", "dog")) >= 3
     assert lines[0].language == "en"
-    assert 2.5 <= lines[0].start <= 3.5  # the silence before is skipped
+    # The silence before is skipped, which needs the voice model: without it
+    # the first line starts at 0.
+    assert SILENCE_BEFORE_S - 0.5 <= lines[0].start <= SILENCE_BEFORE_S + 0.5
