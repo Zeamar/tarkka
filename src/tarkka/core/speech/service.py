@@ -211,8 +211,7 @@ class SpeechService(QObject):
         token = self._token = CancelToken()
         self._spawn(
             self._recognise, self._generation, token, self._tools, path, stream_index, language,
-            self._models.path(model.file), model.beam_size, vad, self._offset,
-            self._player.duration, gpu,
+            self._models.path(model.file), model.beam_size, vad, self._player.duration, gpu,
         )  # fmt: skip
         self.changed.emit()
 
@@ -292,7 +291,6 @@ class SpeechService(QObject):
         model: Path,
         beam_size: int,
         vad: Path,
-        start_time: float,
         duration: float,
         gpu: GpuDevice | None,
     ) -> None:
@@ -304,8 +302,8 @@ class SpeechService(QObject):
             recognise(
                 tools, path, stream_index, lambda line: post("line", line),
                 model=model, vad_model=vad, language=language, beam_size=beam_size,
-                start_time=start_time, duration=duration,
-                on_progress=lambda f: post("progress", f), gpu=device, token=token,
+                duration=duration, on_progress=lambda f: post("progress", f), gpu=device,
+                token=token,
             )  # fmt: skip
 
         try:

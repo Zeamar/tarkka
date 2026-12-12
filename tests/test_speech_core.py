@@ -233,8 +233,9 @@ def test_recognition_hands_on_lines_and_progress(tmp_path: Path, monkeypatch) ->
         tmp_path,
         ['{"start":12000,"end":14500,"text":"Hello there.","language":"en"}', "noise",
          '{"start":15000,"end":16000,"text":"Bye.","language":"en"}'],
-        stderr="load_backend: loaded CPU backend\nout_time_us=N/A\nout_time_us=20000000\n"
-        "progress=continue\nout_time_us=110000000\nprogress=end\n",
+        stderr="load_backend: loaded CPU backend\nout_time_us=N/A\nout_time_us=0\n"
+        "progress=continue\nout_time_us=10000000\nprogress=continue\nout_time_us=110000000\n"
+        "progress=end\n",
     )  # fmt: skip
     assert recognition.has_whisper(tools)
     lines: list[Line] = []
@@ -242,11 +243,11 @@ def test_recognition_hands_on_lines_and_progress(tmp_path: Path, monkeypatch) ->
     media = tmp_path / "film.mkv"
     recognition.recognise(
         tools, media, 2, lines.append, model=tmp_path / "m.bin", vad_model=tmp_path / "v.bin",
-        language="fi", start_time=10.0, duration=100.0, on_progress=progress.append, threads=3,
+        language="fi", duration=100.0, on_progress=progress.append, threads=3,
     )  # fmt: skip
     assert lines == [Line(12.0, 14.5, "Hello there.", "en"), Line(15.0, 16.0, "Bye.", "en")]
     # FFmpeg's last report is past the end, but only its end report makes it 100 %.
-    assert progress == [0.1, 0.99, 1.0]
+    assert progress == pytest.approx([0.0, 0.1, 0.99, 1.0], abs=0.001)
     record = _recorded(tmp_path)
     args = record["args"]
     assert args[args.index("-i") + 1] == str(media)
@@ -276,22 +277,40 @@ def test_progress_moves_on_while_whisper_works_on_a_piece() -> None:
     # As FFmpeg reports it (measured): the time passed on stands still for
     # each whisper.cpp call and then jumps a whole piece.
     clock = _Clock()
-    estimate = recognition.ProgressEstimate(100.0, start_time=10.0, clock=clock)
+    estimate = recognition.ProgressEstimate(100.0, clock=clock)
     # Before the first piece is done, a slow pace is assumed.
-    assert _estimate_at(estimate, clock, 8.0, 10.0) == pytest.approx(0.02)
+    assert _estimate_at(estimate, clock, 8.0, 0.0) == pytest.approx(0.02)
     # A step to 20 s after 10 s: two seconds of audio per second from then on.
-    assert _estimate_at(estimate, clock, 10.0, 30.0) == pytest.approx(0.2)
-    assert _estimate_at(estimate, clock, 15.0, 30.0) == pytest.approx(0.3)
+    assert _estimate_at(estimate, clock, 10.0, 20.0) == pytest.approx(0.2)
+    assert _estimate_at(estimate, clock, 15.0, 20.0) == pytest.approx(0.3)
     # At most one piece beyond the last step.
-    assert _estimate_at(estimate, clock, 30.0, 30.0) == pytest.approx(0.45)
+    assert _estimate_at(estimate, clock, 30.0, 20.0) == pytest.approx(0.45)
     # A step to less than the estimate does not take it back.
-    assert _estimate_at(estimate, clock, 31.0, 50.0) == pytest.approx(0.45)
-    assert _estimate_at(estimate, clock, 41.0, 50.0) == pytest.approx((40 + 40 / 31 * 10) / 100)
+    assert _estimate_at(estimate, clock, 31.0, 40.0) == pytest.approx(0.45)
+    assert _estimate_at(estimate, clock, 41.0, 40.0) == pytest.approx((40 + 40 / 31 * 10) / 100)
+
+
+def test_progress_counts_from_ffmpegs_first_report() -> None:
+    # As measured with FFmpeg 6.1 and 9.1 on MPEG-TS recordings: even with
+    # -copyts, the time passed on counts from the first timestamp, here of
+    # a recording whose timestamps start at 50 000 s ...
+    clock = _Clock()
+    estimate = recognition.ProgressEstimate(60.0, clock=clock)
+    assert _estimate_at(estimate, clock, 0.0, 0.0) == 0.0
+    assert _estimate_at(estimate, clock, 10.0, 30.0) == pytest.approx(0.5)
+    # ... and for one whose timestamps start below zero (just before
+    # MPEG-TS's 33-bit timestamps wrap), from zero once they pass it.
+    estimate = recognition.ProgressEstimate(60.0, clock=clock)
+    passed_on = [-22.3, -14.3, -6.8, 0.0, 7.8, 15.4]
+    done = [_estimate_at(estimate, clock, 11.0 + i, t) for i, t in enumerate(passed_on)]
+    assert done == sorted(done)
+    assert done[-1] == pytest.approx((15.4 + 22.3) / 60)
 
 
 def test_progress_stays_below_100_percent_until_ffmpeg_reports_the_end() -> None:
     clock = _Clock()
     estimate = recognition.ProgressEstimate(60.0, clock=clock)
+    assert _estimate_at(estimate, clock, 0.0, 0.0) == 0.0
     assert _estimate_at(estimate, clock, 20.0, 50.0) == pytest.approx(50 / 60)
     assert _estimate_at(estimate, clock, 40.0, 50.0) == 0.99
     assert _estimate_at(estimate, clock, 41.0, 61.0) == 0.99
