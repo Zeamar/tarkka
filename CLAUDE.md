@@ -96,6 +96,9 @@ as if it were public already; Git history is permanent.
 - FFmpeg and mpv disagree on where a file's timeline starts. Extract
   subtitles with `-copyts` and subtract `Player.start_time` (mpv's
   `demuxer-start-time`); never rely on FFmpeg's default rebasing (ADR 0008).
+  The time in FFmpeg's `-progress` reports does not follow `-copyts`: it
+  counts from the first timestamp passed on, so count progress from the
+  first report (ADR 0034, follow-up 2026-12-12).
 - FFmpeg and file reading run only in worker threads; workers post results
   through a queued signal and never touch tracks or widgets.
 - Panel widgets must not take keyboard focus (`NoFocus`; the search field is

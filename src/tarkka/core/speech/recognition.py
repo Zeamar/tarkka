@@ -319,17 +319,18 @@ class ProgressEstimate:
     the run so far, at most one piece beyond the reported time and below
     100 % until FFmpeg reports the end. It never goes back.
 
-    ``start_time`` is the player's start time in the file's own timestamps,
-    which FFmpeg reports (``-copyts``).
+    The time counts from FFmpeg's first report. Even with ``-copyts``,
+    FFmpeg reports it from the first timestamp it passes on rather than in
+    the file's timestamps (and in those until they pass zero, for a file
+    that starts below it). Subtracting the file's start time instead kept a
+    broadcast recording, whose timestamps start hours in, at 0 %.
     """
 
-    def __init__(
-        self, duration: float, start_time: float = 0.0, clock: Callable[[], float] = time.monotonic
-    ) -> None:
+    def __init__(self, duration: float, clock: Callable[[], float] = time.monotonic) -> None:
         self._duration = duration
-        self._start_time = start_time
         self._clock = clock
         self._started = self._moved = clock()
+        self._origin: float | None = None
         self._position = 0.0
         self._pace = _FIRST_PACE
         self._fraction = 0.0
@@ -339,7 +340,9 @@ class ProgressEstimate:
         if time_passed_on is None:
             self._fraction = 1.0
             return self._fraction
-        position = time_passed_on - self._start_time
+        if self._origin is None:
+            self._origin = time_passed_on
+        position = time_passed_on - self._origin
         now = self._clock()
         if position > self._position:
             self._position, self._moved = position, now
@@ -360,7 +363,6 @@ def recognise(
     vad_model: Path,
     language: str = "",
     beam_size: int = 1,
-    start_time: float = 0.0,
     duration: float = 0.0,
     on_progress: Callable[[float], None] | None = None,
     threads: int | None = None,
@@ -369,10 +371,10 @@ def recognise(
 ) -> None:
     """Recognise the speech of one audio stream, handing each line to ``on_line``.
 
+    The lines' times are the file's own timestamps (``-copyts``).
     ``beam_size`` above 1 decodes with beam search if the FFmpeg can, and
     greedily otherwise. ``on_progress`` gets the fraction done (0 to 1) when
-    ``duration`` is known; ``start_time`` is the player's start time in the
-    file's own timestamps. ``gpu`` is the graphics card to recognise on, or
+    ``duration`` is known. ``gpu`` is the graphics card to recognise on, or
     None for the processor. Raises :class:`RecognitionError` if FFmpeg fails,
     :class:`GpuFailed` if anything goes wrong on the card (FFmpeg is then
     stopped as soon as that shows), and
@@ -401,7 +403,7 @@ def recognise(
     _lower_priority(process.pid)
     report = None
     if on_progress is not None and duration > 0:
-        estimate = ProgressEstimate(duration, start_time)
+        estimate = ProgressEstimate(duration)
         report = lambda seconds: on_progress(estimate.update(seconds))  # noqa: E731
     gpu_problems: list[str] = []
 

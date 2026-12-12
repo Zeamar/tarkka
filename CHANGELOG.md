@@ -20,6 +20,9 @@ All notable changes are documented here. The format follows
   as ä or ö: whisper.cpp in the Windows package could not open a model from
   a folder whose path had letters outside ASCII, and the models are kept in
   the user's profile. It now opens them from any folder.
+- The speech recognition progress stayed at 0 % for recordings whose
+  timestamps start late, such as TV recordings, until the transcript was
+  done.
 
 ## [0.6.0] - 2026-12-11
 

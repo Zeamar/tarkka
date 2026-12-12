@@ -218,3 +218,17 @@ standing still for ten; the end of a short recording still comes as a
 jump when its last piece is longer than the pace so far suggests, since
 nothing tells how long that piece is. Exact progress would need the filter
 to report it, a change to the patch that this does not need.
+
+## Follow-up 2026-12-12: the progress counts from FFmpeg's first report
+
+On a broadcast recording (MPEG-TS) whose timestamps start more than an hour
+in, the percentage stayed at 0 % for the whole run. `ProgressEstimate`
+subtracted the file's start time from FFmpeg's reported time, assuming that
+with `-copyts` FFmpeg reports it in the file's timestamps. It does not:
+FFmpeg 6.1 and 9.1 report it from the first timestamp they pass on, so the
+position came out negative. (For a file that starts below zero, they report
+the file's timestamps until these pass zero and count from there.) On files
+that start at zero, as most do, the two agree, which is why this went
+unnoticed. The estimate now counts from FFmpeg's first report, whatever the
+file's start time. The recognised lines are not affected: their times come
+from the filter, in the file's timestamps.
