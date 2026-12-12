@@ -17,7 +17,7 @@ import pytest
 
 from tarkka.core.speech import models, recognition
 from tarkka.core.speech.languages import WHISPER_LANGUAGES, language_name, whisper_language
-from tarkka.core.speech.recognition import Line, RecognitionError
+from tarkka.core.speech.recognition import GpuDevice, GpuFailed, Line, RecognitionError
 from tarkka.core.subtitles.ffmpeg import Cancelled, CancelToken, FfmpegTools
 from tests.fakes import fake_whisper_ffmpeg, runs_fake_ffmpeg
 from tests.speech_clip import SILENCE_BEFORE_S
@@ -349,6 +349,146 @@ def test_beam_search_is_used_when_the_filter_has_it(
     graph = (args := _recorded(tmp_path)["args"])[args.index("-af") + 1]
     assert (":beam_size=5" in graph) is beam_search
     assert ("no beam search" in caplog.text) is not beam_search
+
+
+# -- graphics card (ADR 0037) ------------------------------------------------------
+
+WORD = '{"start":1000,"end":2000,"text":"Word.","language":"en"}'
+CARD = GpuDevice(0, "Fake Card")
+
+
+def _runs(tmp_path: Path) -> list[dict]:
+    path = tmp_path / "runs.jsonl"
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def test_ggmls_device_lines_are_read() -> None:
+    # As ggml-vulkan writes them (an NVIDIA card and a Ryzen's integrated GPU)
+    lines = [
+        "load_backend: loaded CPU backend from /opt/tarkka/libggml-cpu-zen4.so",
+        "ggml_vulkan: Found 2 Vulkan devices:",
+        "ggml_vulkan: 0 = NVIDIA GeForce RTX 5060 Ti (NVIDIA) | uma: 0 | fp16: 1 | bf16: 0"
+        " | warp size: 32 | shared memory: 49152 | int dot: 0 | matrix cores: KHR_coopmat",
+        "ggml_vulkan: 1 = AMD Ryzen 9 7950X 16-Core Processor (RADV RAPHAEL_MENDOCINO)"
+        " (radv) | uma: 1 | fp16: 1 | bf16: 0 | warp size: 32 | matrix cores: none",
+        "load_backend: loaded Vulkan backend from /opt/tarkka/ggml-vulkan/libggml-vulkan.so",
+    ]
+    assert recognition.parse_devices(lines) == [
+        GpuDevice(0, "NVIDIA GeForce RTX 5060 Ti"),
+        GpuDevice(1, "AMD Ryzen 9 7950X 16-Core Processor (RADV RAPHAEL_MENDOCINO)", True),
+    ]
+
+
+def test_the_card_is_asked_for_in_the_filter() -> None:
+    graph = recognition.filter_graph(Path("m.bin"), Path("v.bin"), "fi", gpu=GpuDevice(2, "X"))
+    assert ":use_gpu=true:" in graph and graph.endswith(":gpu_device=2")
+    assert ":use_gpu=false:" in recognition.filter_graph(Path("m.bin"), Path("v.bin"), "fi")
+    assert "gpu_device" not in recognition.filter_graph(Path("m.bin"), Path("v.bin"), "fi")
+
+
+@runs_fake_ffmpeg
+def test_cards_are_found_dedicated_ones_first(tmp_path: Path) -> None:
+    devices = ("0 = Built In (radv) | uma: 1 | fp16: 1", "1 = Big Card (NVIDIA) | uma: 0")
+    tools = fake_whisper_ffmpeg(tmp_path, [], vulkan=True, devices=devices)
+    backend = recognition.vulkan_backend(tools)
+    assert backend == tmp_path / "bin" / "ggml-vulkan" / recognition.VULKAN_LIBRARY
+    assert recognition.find_gpu_devices(tools) == [
+        GpuDevice(1, "Big Card"), GpuDevice(0, "Built In", integrated=True)
+    ]  # fmt: skip
+    (run,) = _runs(tmp_path)
+    assert run["ggml"] == os.path.join("ggml-vulkan", recognition.VULKAN_LIBRARY)
+    assert Path(run["cwd"]) / run["ggml"] == backend
+    assert run["args"][run["args"].index("-af") + 1] == "whisper"  # no model: lists and stops
+
+
+@runs_fake_ffmpeg
+def test_the_backend_is_named_in_ascii_wherever_tarkka_lies(tmp_path: Path) -> None:
+    # On Windows, ggml reads GGML_BACKEND_PATH in the ANSI code page and then
+    # takes it for UTF-8, so a folder named with "ä" must not reach it.
+    folder = tmp_path / "Käyttäjä ✓"
+    tools = fake_whisper_ffmpeg(folder, [WORD], vulkan=True, stderr="out_time_us=1000000\n")
+    assert recognition.find_gpu_devices(tools) == [CARD]
+    lines: list[Line] = []
+    recognition.recognise(
+        tools, tmp_path / "a.mkv", 1, lines.append, model=tmp_path, vad_model=tmp_path, gpu=CARD
+    )
+    assert [line.text for line in lines] == ["Word."]
+    for run in _runs(folder):
+        assert run["ggml"].isascii() and not os.path.isabs(run["ggml"])
+
+
+@runs_fake_ffmpeg
+@pytest.mark.parametrize("gpu_fails", ["", "load"])
+def test_no_cards_without_the_backend_or_vulkan(tmp_path: Path, gpu_fails: str) -> None:
+    tools = fake_whisper_ffmpeg(tmp_path, [], vulkan=gpu_fails == "load", gpu_fails=gpu_fails)
+    assert recognition.find_gpu_devices(tools) == []
+    # Without the backend, FFmpeg is not even run.
+    assert len(_runs(tmp_path)) == (1 if gpu_fails else 0)
+
+
+@runs_fake_ffmpeg
+def test_recognition_on_the_card_names_the_backend(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("GGML_BACKEND_PATH", "/somewhere/libggml-evil.so")
+    tools = fake_whisper_ffmpeg(tmp_path, [WORD], vulkan=True, stderr="out_time_us=1000000\n")
+    lines: list[Line] = []
+    recognition.recognise(
+        tools, tmp_path / "a.mkv", 1, lines.append, model=tmp_path, vad_model=tmp_path, gpu=CARD
+    )
+    assert [line.text for line in lines] == ["Word."]
+    record = _recorded(tmp_path)
+    assert Path(record["cwd"]) / record["ggml"] == recognition.vulkan_backend(tools)
+    graph = record["args"][record["args"].index("-af") + 1]
+    assert ":use_gpu=true:" in graph and graph.endswith(":gpu_device=0")
+    # On the processor, no Vulkan driver is touched.
+    recognition.recognise(tools, tmp_path / "a.mkv", 1, print, model=tmp_path, vad_model=tmp_path)
+    assert _recorded(tmp_path)["ggml"] is None
+
+
+@runs_fake_ffmpeg
+@pytest.mark.parametrize(
+    ("gpu_fails", "devices", "reason"),
+    [
+        ("load", (), r"^Vulkan could not be loaded \(failed to load .*no Vulkan driver\)$"),
+        ("", ("0 = Other Card (fake) | uma: 0",), r"^Fake Card was not found$"),
+        ("", ("1 = Fake Card (fake) | uma: 0",), r"^Fake Card was not found$"),
+        ("init", None, r"^Fake Card could not be used \(whisper_backend_init_gpu: failed"),
+        ("crash", None, r"^FFmpeg failed: vk::DeviceLostError$"),
+    ],
+)
+def test_a_card_that_is_not_used_fails_the_run(
+    tmp_path: Path, gpu_fails: str, devices: tuple[str, ...] | None, reason: str
+) -> None:
+    more = {"devices": devices} if devices is not None else {}
+    tools = fake_whisper_ffmpeg(tmp_path, [WORD], vulkan=True, gpu_fails=gpu_fails, **more)
+    with pytest.raises(GpuFailed, match=reason):
+        recognition.recognise(
+            tools, tmp_path / "a.mkv", 1, print, model=tmp_path, vad_model=tmp_path, gpu=CARD
+        )
+
+
+@runs_fake_ffmpeg
+def test_a_card_that_whisper_cannot_use_is_given_up_at_once(tmp_path: Path) -> None:
+    # whisper.cpp would go on with the processor; FFmpeg is stopped when it
+    # first passes audio on, after the filter's start-up.
+    tools = fake_whisper_ffmpeg(
+        tmp_path, [WORD] * 100, delay=0.05, vulkan=True, gpu_fails="init",
+        stderr="out_time_us=1000000\n",
+    )  # fmt: skip
+    seen: list[Line] = []
+    with pytest.raises(GpuFailed):
+        recognition.recognise(
+            tools, tmp_path / "a.mkv", 1, seen.append, model=tmp_path, vad_model=tmp_path, gpu=CARD
+        )
+    assert len(seen) < 50
+
+
+def test_without_the_backend_the_card_fails_at_once(tmp_path: Path) -> None:
+    tools = FfmpegTools(str(tmp_path / "ffmpeg"), "")
+    assert recognition.vulkan_backend(tools) is None
+    with pytest.raises(GpuFailed, match="no Vulkan backend"):
+        recognition.recognise(
+            tools, tmp_path / "a.mkv", 1, print, model=tmp_path, vad_model=tmp_path, gpu=CARD
+        )
 
 
 def test_an_ffmpeg_without_the_filter_is_recognised(tmp_path: Path) -> None:

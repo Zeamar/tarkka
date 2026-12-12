@@ -461,9 +461,10 @@ Two more show what is in the file
   the lane is visible.
 - **speech** (`features/speech/`) adds Recognise speech, Stop, Speech
   models and Save transcript as SRT to the Subtitles menu, with the dialog
-  that chooses the audio track, language and model, and the Speech models
-  window. The work is done by `SpeechService` and `ModelManager` in
-  `core/speech` (below).
+  that chooses the audio track, language, model and graphics card, and the
+  Speech models window. It remembers the model and the card, and turns the
+  card off when it fails. The work is done by `SpeechService` and
+  `ModelManager` in `core/speech` (below).
 
 The picture feature shows the resolution when 1:1 is chosen
 (`ZoomController.actual_size_shown`).
@@ -543,6 +544,24 @@ skips audio without speech and one that adds beam search
 greedily (ADR 0036). Like every generated
 track, the store also gives the transcript to the player, which lists it
 in the Subtitles menu for showing on the video (below).
+
+Recognition can run on a graphics card with ggml's Vulkan backend
+([ADR 0037](decisions/0037-speech-recognition-on-the-graphics-card.md)).
+The packages bundle it in a `ggml-vulkan` folder next to FFmpeg, where ggml
+does not look by itself; `recognition.vulkan_backend()` finds it, and only
+a run on the card names it in `GGML_BACKEND_PATH` (removed from every other
+run), relative to FFmpeg's folder, which is the run's current folder, so
+that the path is ASCII wherever Tarkka lies. `GpuDevices`, owned by `SpeechService`, lists the cards once a
+session when first asked: `find_gpu_devices()` runs FFmpeg with the backend
+and without a model, and `parse_devices()` reads ggml's `ggml_vulkan: N =`
+lines. A run on the card passes `use_gpu=true` and `gpu_device=N`.
+whisper.cpp silently uses the processor when it cannot use the card, so
+`recognise()` checks ggml's start-up lines on standard error when FFmpeg
+first reports progress (the Vulkan backend loaded, the card listed under
+the same number and name, no `whisper_backend_init_gpu` failure) and stops
+FFmpeg with `GpuFailed` if anything is wrong; a failed exit on the card is
+a `GpuFailed` too. `SpeechService` then drops the lines so far, runs again
+on the processor (`fell_back`) and, if that works, reports `gpu_failed`.
 
 ## Subtitle subsystem
 

@@ -68,8 +68,11 @@ together with the library.
 
 The script needs the CMake, meson and ninja pinned in
 `packaging/requirements-media.txt`, and Ubuntu packages: for Windows
-`mingw-w64 nasm make patch pkgconf`, for Linux the list in the script's
-docstring (compilers' helpers and the headers of the system libraries).
+`mingw-w64 nasm make patch pkgconf glslc`, for Linux the list in the
+script's docstring (compilers' helpers, `glslc` and `libvulkan1` for ggml's
+Vulkan backend, and the headers of the system libraries). The backend goes
+into `out/ggml-vulkan/`
+([ADR 0037](decisions/0037-speech-recognition-on-the-graphics-card.md)).
 To build the AppImage locally:
 
 ```bash

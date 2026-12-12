@@ -43,6 +43,9 @@ DOWNLOADS = BUILD / "downloads"
 NATIVE = BUILD / "native"
 NOTICES = BUILD / "licenses"
 MEDIA = BUILD / "media"  # from build_media.py (ADR 0024, ADR 0031)
+#: The folder of ggml's Vulkan backend next to FFmpeg, as build_media.py makes it
+#: and Tarkka looks for it (ADR 0037).
+VULKAN_FOLDER = "ggml-vulkan"
 DIST = ROOT / "dist"
 BUNDLE = DIST / "tarkka"
 ICON_SIZES = (16, 24, 32, 48, 64, 128, 256)
@@ -223,6 +226,14 @@ def prepare_native(platform_name: str) -> None:
             shutil.copy2(path, NATIVE / path.name)
             if platform_name == "linux":  # workflow artifacts lose the executable bit
                 (NATIVE / path.name).chmod(0o755)
+    # ggml's Vulkan backend, in a folder of its own (ADR 0037)
+    vulkan = NATIVE / VULKAN_FOLDER
+    shutil.rmtree(vulkan, ignore_errors=True)
+    if (out / VULKAN_FOLDER).is_dir():
+        shutil.copytree(out / VULKAN_FOLDER, vulkan)
+        if platform_name == "linux":
+            for path in vulkan.iterdir():
+                path.chmod(0o755)
     for path in (out / "LICENSES").iterdir():
         shutil.copy2(path, NOTICES / path.name)
     print("Native files:", ", ".join(sorted(path.name for path in NATIVE.iterdir())))

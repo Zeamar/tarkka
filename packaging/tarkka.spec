@@ -18,6 +18,9 @@ NATIVE_FILES = sorted(
     for path in NATIVE.glob("*")
     if path.suffix in (".dll", ".exe") or ".so" in path.name or path.name in ("ffmpeg", "ffprobe")
 )
+# ggml's Vulkan backend, in a folder where ggml does not look by itself (ADR 0037).
+VULKAN_FOLDER = "ggml-vulkan"
+VULKAN_FILES = sorted((NATIVE / VULKAN_FOLDER).glob("*"))
 REQUIRED = (
     ["libmpv-2.dll", "ffmpeg.exe", "ffprobe.exe"]
     if WINDOWS
@@ -36,7 +39,9 @@ LINUX_SYSTEM_LIBRARIES = re.compile(
     r"|libX11-xcb\.so|libxcb-dri[23]\.so|libwayland-client\.so|libasound\.so|libjack\.so"
     r"|libpipewire-0\.3\.so|libfontconfig\.so|libfreetype\.so|libharfbuzz\.so|libfribidi\.so"
     r"|libcom_err\.so|libexpat\.so|libgpg-error\.so|libICE\.so|libSM\.so|libusb-1\.0\.so"
-    r"|libuuid\.so|libz\.so|libgmp\.so|libmvec\.so)"
+    r"|libuuid\.so|libz\.so|libgmp\.so|libmvec\.so"
+    # The Vulkan loader belongs with the graphics drivers (ADR 0037).
+    r"|libvulkan\.so)"
 )
 
 missing = [name for name in REQUIRED if not (NATIVE / name).is_file()]
@@ -46,7 +51,8 @@ if missing:
 a = Analysis(
     [str(ROOT / "packaging" / "launcher.py")],
     pathex=[str(ROOT / "src")],
-    binaries=[(str(NATIVE / name), ".") for name in NATIVE_FILES],
+    binaries=[(str(NATIVE / name), ".") for name in NATIVE_FILES]
+    + [(str(path), VULKAN_FOLDER) for path in VULKAN_FILES],
     datas=[(str(ROOT / "src" / "tarkka" / "resources" / "tarkka.svg"), "tarkka/resources")],
     hiddenimports=[],
     excludes=["tkinter", "unittest", "pydoc", "PySide6.QtNetwork", "PySide6.QtQml"],
@@ -55,7 +61,10 @@ a = Analysis(
 
 # Qt's own translations: Tarkka's interface is in English only.
 a.datas = [entry for entry in a.datas if "/translations/" not in entry[0].replace("\\", "/")]
-if not WINDOWS:
+if WINDOWS:
+    # The Vulkan loader comes with the graphics driver (ADR 0037).
+    a.binaries = [entry for entry in a.binaries if Path(entry[0]).name.lower() != "vulkan-1.dll"]
+else:
     a.binaries = [
         entry for entry in a.binaries if not LINUX_SYSTEM_LIBRARIES.match(Path(entry[0]).name)
     ]

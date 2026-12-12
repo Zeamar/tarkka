@@ -207,4 +207,18 @@ as if it were public already; Git history is permanent.
   reports `track-list` before `sid`, so read `sid` from mpv when
   the selection matters right after a change, and make the next change
   only once the track list shows the last one.
+- ggml's Vulkan backend lies in `ggml-vulkan/` next to FFmpeg, where ggml
+  does not look; only a run on the graphics card names it in
+  `GGML_BACKEND_PATH`, and every other FFmpeg run removes that variable, so
+  that the processor never touches a Vulkan driver (ADR 0037). Keep that
+  path relative to FFmpeg's folder (the run's current folder): on Windows
+  ggml reads it in the ANSI code page and libstdc++ takes it for UTF-8, so
+  an absolute path through a folder named with ä breaks. whisper.cpp
+  falls back to the processor without an error when it cannot use the
+  card, so Tarkka checks ggml's start-up lines (`load_backend:`,
+  `ggml_vulkan: N = name (driver) | uma: …`), which ggml writes to
+  standard error whatever FFmpeg's log level. The card list comes from an
+  FFmpeg run without a model: the whisper filter loads the backends before
+  it checks the model path. Check both against the real FFmpeg when
+  updating whisper.cpp.
 - Logs: `~/.local/state/tarkka/tarkka.log` and `crash.log`.

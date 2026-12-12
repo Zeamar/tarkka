@@ -73,11 +73,25 @@ like subtitles. It runs on your own computer with OpenAI's Whisper models
   **Speech (language)** in the Subtitles menu (or the control bar's
   subtitles button) to show it on the video. While recognition runs, it
   takes in the new lines every few seconds.
-- **Speed.** Recognition uses the processor, leaving two of its threads
-  free. With the Accurate model it takes roughly as long as the recording
-  on a typical laptop, and a fraction of that on a fast desktop processor;
-  Thorough takes one and a half to two times as long as Accurate, and the
-  Fast and Balanced models are several times quicker.
+- **Speed.** By default, recognition uses the processor, leaving two of
+  its threads free. With the Accurate model it takes roughly as long as
+  the recording on a typical laptop, and a fraction of that on a fast
+  desktop processor; Thorough takes one and a half to two times as long as
+  Accurate, and the Fast and Balanced models are several times quicker.
+- **Graphics card.** In the release packages, **Use the graphics card** in
+  the Recognise speech dialog runs recognition on a graphics card through
+  Vulkan, and the list next to it chooses the card. A dedicated card is
+  many times faster than the processor: on a current mid-range card, an
+  hour of recording takes about a minute and a half with Accurate. An
+  integrated graphics chip, listed as such, is usually slower than the
+  processor. The first run after installing Tarkka or updating the
+  graphics driver takes a few seconds longer while the driver prepares the
+  card's programs. The card computes with less precision, so a few words
+  can come out differently than on the processor, but not worse on the
+  whole. The choice is remembered; the cards are looked for only once it
+  is made, so with the box off no graphics driver is used for recognition.
+  If the card fails, recognition starts again on the processor, says why,
+  and leaves the box off until you tick it again.
 - **Saving.** A finished transcript is kept with the subtitle cache, so the
   file opens with it next time. Subtitles → Save transcript as SRT… writes
   it as a subtitle file, by default next to the video with the video's

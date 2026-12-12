@@ -5,8 +5,8 @@ Runs on Ubuntu 24.04. Windows is cross-compiled with mingw-w64, Linux is
 built natively against the libraries every Linux desktop has:
 
     pip install --require-hashes -r packaging/requirements-media.txt
-    sudo apt install mingw-w64 nasm make patch pkgconf    # windows
-    sudo apt install nasm make patch pkgconf patchelf \\
+    sudo apt install mingw-w64 nasm make patch pkgconf glslc    # windows
+    sudo apt install nasm make patch pkgconf patchelf glslc libvulkan1 \\
         libfreetype-dev libfribidi-dev libharfbuzz-dev libfontconfig-dev \\
         libasound2-dev libpipewire-0.3-dev libpulse-dev libdrm-dev \\
         libdisplay-info-dev                         # linux
@@ -15,9 +15,11 @@ built natively against the libraries every Linux desktop has:
 The sources, their versions and checksums are the ``media`` entries of
 packaging/dependencies.toml; ``platforms`` says which builds use each one,
 and ``patches`` names Tarkka's changes in packaging/patches. Only what
-Tarkka needs is built: no Lua, JavaScript, network protocols, Vulkan or
-encoders from outside FFmpeg. FFmpeg includes whisper.cpp for its speech
-recognition filter (ADR 0034).
+Tarkka needs is built: no Lua, JavaScript, network protocols, Vulkan
+rendering or encoders from outside FFmpeg. FFmpeg includes whisper.cpp for
+its speech recognition filter (ADR 0034), with ggml's Vulkan backend for
+recognition on a graphics card (ADR 0037), whose shaders the build
+machine's glslc compiles.
 
 Results in build/media/:
 
@@ -26,7 +28,10 @@ Results in build/media/:
   Windows also the mingw-w64 runtime DLLs and ``out/runtime.txt`` naming the
   Ubuntu packages they come from. On Linux every file looks for the others
   in its own folder (RUNPATH ``$ORIGIN``); the system libraries they need
-  are listed in ``out/system-libraries.txt``.
+  are listed in ``out/system-libraries.txt``. ggml's Vulkan backend is in
+  ``out/ggml-vulkan/``, where ggml does not look for backends by itself:
+  Tarkka names it in ``GGML_BACKEND_PATH`` when the user has chosen a
+  graphics card (ADR 0037).
 - ``media-sources.tar`` (``sources``): every source archive of both
   platforms, the patches, this script, the dependency list and the
   requirements, i.e. the complete corresponding source of both ``out/``
@@ -277,34 +282,79 @@ def build_ffmpeg(build: Build, *options: str) -> None:
     run(["make", "install"], build.env(), cwd=directory)
 
 
-def build_whisper(build: Build, *options: str) -> None:
+def build_whisper(build: Build, vulkan_library: Path, *options: str, cxx_flags: str = "") -> None:
     """whisper.cpp with ggml, for FFmpeg's whisper filter (ADR 0034).
 
-    Only ggml's CPU backend is built, in variants for x86-64 processors
-    from SSE 4.2 to AVX-512 as separate libraries; ggml loads the best one
-    the processor runs, from the folder of the program (ffmpeg). Without
+    ggml's CPU backend is built in variants for x86-64 processors from
+    SSE 4.2 to AVX-512 as separate libraries; ggml loads the best one the
+    processor runs, from the folder of the program (ffmpeg). Without
     OpenMP: libgomp's barriers on Windows sleep on semaphores, which made
     recognition twenty times slower there. ggml's own threads are as fast
     once whisper.cpp keeps a threadpool (patches/whisper-persistent-threadpool.patch);
     without one, ggml starts its threads for every graph.
+
+    The Vulkan backend (ADR 0037) is built against the pinned Vulkan-Headers
+    and SPIRV-Headers and linked against ``vulkan_library``, the system's
+    Vulkan loader or an import library for it. Its shaders are compiled by
+    the build machine's glslc; ggml's CMake builds its shader generator
+    with the build machine's compilers when cross-compiling.
     """
+    install_spirv_headers(build)
     print("== whisper.cpp", flush=True)
     directory = fresh_build_dir(build, "whisper")
     env = build.env()
     # ggml records the commit of the Git checkout around its source, which
     # would be Tarkka's: the build folder is inside it.
     env["GIT_CEILING_DIRECTORIES"] = str(build.sources)
+    # ggml includes spirv.hpp without asking CMake where it is, and the build
+    # machine may have an older one in /usr/include.
+    cxx_flags = f"{cxx_flags} -isystem {build.prefix / 'include'}".strip()
     run(
         ["cmake", "-S", str(build.sources / "whisper"), "-B", str(directory), "-G", "Ninja",
          "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_INSTALL_PREFIX={build.prefix}",
          "-DCMAKE_INSTALL_LIBDIR=lib", "-DBUILD_SHARED_LIBS=ON", "-DWHISPER_BUILD_IS_DEV=OFF",
          "-DWHISPER_BUILD_TESTS=OFF", "-DWHISPER_BUILD_EXAMPLES=OFF",
          "-DWHISPER_BUILD_SERVER=OFF", "-DGGML_NATIVE=OFF", "-DGGML_BACKEND_DL=ON",
-         "-DGGML_CPU_ALL_VARIANTS=ON", "-DGGML_OPENMP=OFF", "-DGGML_CCACHE=OFF", *options],
+         "-DGGML_CPU_ALL_VARIANTS=ON", "-DGGML_OPENMP=OFF", "-DGGML_CCACHE=OFF",
+         "-DGGML_VULKAN=ON", f"-DVulkan_INCLUDE_DIR={vulkan_headers(build)}",
+         f"-DVulkan_LIBRARY={vulkan_library}", f"-DVulkan_GLSLC_EXECUTABLE={glslc()}",
+         f"-DSPIRV-Headers_DIR={build.prefix / 'share' / 'cmake' / 'SPIRV-Headers'}",
+         f"-DCMAKE_CXX_FLAGS={cxx_flags}", *options],
         env,
     )  # fmt: skip
     run(["cmake", "--build", str(directory), f"-j{JOBS}"], env)
     run(["cmake", "--install", str(directory)], env)
+
+
+def install_spirv_headers(build: Build) -> None:
+    """SPIRV-Headers into the prefix: headers and the CMake package ggml asks for."""
+    print("== SPIRV-Headers", flush=True)
+    directory = fresh_build_dir(build, "spirv_headers")
+    run(
+        ["cmake", "-S", str(build.sources / "spirv_headers"), "-B", str(directory), "-G", "Ninja",
+         f"-DCMAKE_INSTALL_PREFIX={build.prefix}", "-DSPIRV_HEADERS_ENABLE_TESTS=OFF"],
+        build.env(),
+    )  # fmt: skip
+    run(["cmake", "--install", str(directory)], build.env())
+
+
+def vulkan_headers(build: Build) -> Path:
+    """The pinned Vulkan-Headers, unpacked into libplacebo's tree (its submodule)."""
+    entry = media_entries()["vulkan_headers"]
+    return build.sources / entry["into"] / "include"
+
+
+def glslc() -> str:
+    """The build machine's GLSL compiler, which compiles ggml's Vulkan shaders (ADR 0037)."""
+    found = shutil.which("glslc")
+    if found is None:
+        raise SystemExit("glslc is needed for ggml's Vulkan shaders: sudo apt install glslc")
+    return found
+
+
+#: Where ggml's Vulkan backend goes in out/: a folder ggml does not search
+#: by itself, so that only Tarkka's GGML_BACKEND_PATH loads it (ADR 0037).
+VULKAN_FOLDER = "ggml-vulkan"
 
 
 def ggml_backends(build: Build) -> list[Path]:
@@ -314,6 +364,15 @@ def ggml_backends(build: Build) -> list[Path]:
     if not backends:
         raise SystemExit(f"No ggml CPU backends in {build.prefix / 'bin'}")
     return backends
+
+
+def ggml_vulkan_backend(build: Build) -> Path:
+    """ggml's Vulkan backend, which ggml loads only when told to (ADR 0037)."""
+    name = "ggml-vulkan.dll" if build.platform == "windows" else "libggml-vulkan.so"
+    path = build.prefix / "bin" / name
+    if not path.is_file():
+        raise SystemExit(f"No ggml Vulkan backend in {build.prefix / 'bin'}")
+    return path
 
 
 def build_libarchive(build: Build) -> None:
@@ -408,6 +467,18 @@ CXX = f"{HOST}-g++-posix"
 # of them (lib<name>.a); the API sets (api-ms-win-*) are resolved by Windows.
 MINGW_LIB = Path("/usr") / HOST / "lib"
 SYSTEM_DLL_PREFIXES = ("api-ms-win-", "ext-ms-win-")
+#: The Vulkan loader, which every current graphics driver installs; only ggml's
+#: Vulkan backend imports it, and Tarkka loads that only on request (ADR 0037).
+VULKAN_LOADER_DLL = "vulkan-1.dll"
+#: The functions ggml's Vulkan backend imports from the loader; it looks up
+#: the others at run time. mingw-w64 has no import library for the loader, so
+#: one is made from this list. A ggml that imports more fails to link.
+VULKAN_LOADER_IMPORTS = (
+    "vkCmdCopyBuffer",
+    "vkGetDeviceProcAddr",
+    "vkGetInstanceProcAddr",
+    "vkGetPhysicalDeviceFeatures2",
+)
 
 
 def meson_cross_file(prefix: Path) -> str:
@@ -483,12 +554,12 @@ def build_windows(build: Build) -> None:
     )  # fmt: skip
     build_meson(build, "libass", "-Ddirectwrite=enabled", "-Dfontconfig=disabled", *LIBASS_OPTIONS)
     build_whisper(
-        build, f"-DCMAKE_TOOLCHAIN_FILE={toolchain}",
+        build, vulkan_import_library(build), f"-DCMAKE_TOOLCHAIN_FILE={toolchain}",
         # GCC cannot align the stack to 32 bytes on 64-bit Windows (GCC bug
         # 54412) yet uses aligned moves for AVX values spilled to it; the
         # assembler turns them into unaligned ones, which are as fast.
         "-DCMAKE_C_FLAGS=-Wa,-muse-unaligned-vector-move",
-        "-DCMAKE_CXX_FLAGS=-Wa,-muse-unaligned-vector-move",
+        cxx_flags="-Wa,-muse-unaligned-vector-move",
     )  # fmt: skip
     build_ffmpeg(
         build,
@@ -513,6 +584,27 @@ def build_windows(build: Build) -> None:
     )  # fmt: skip
 
 
+def vulkan_loader_def() -> str:
+    """A module definition of the Vulkan loader with the functions ggml imports."""
+    return f"LIBRARY {VULKAN_LOADER_DLL}\nEXPORTS\n" + "".join(
+        f"    {name}\n" for name in VULKAN_LOADER_IMPORTS
+    )
+
+
+def vulkan_import_library(build: Build) -> Path:
+    """An import library for vulkan-1.dll, which mingw-w64 lacks (ADR 0037)."""
+    definition = build.work / "vulkan-1.def"
+    definition.write_text(vulkan_loader_def(), encoding="utf-8")
+    library = build.prefix / "lib" / "libvulkan-1.dll.a"
+    library.parent.mkdir(parents=True, exist_ok=True)
+    run(
+        [f"{HOST}-dlltool", "--input-def", str(definition), "--output-lib", str(library),
+         "--dllname", VULKAN_LOADER_DLL],
+        build.env(),
+    )  # fmt: skip
+    return library
+
+
 def build_zlib_windows(build: Build) -> None:
     print("== zlib", flush=True)
     source = build.sources / "zlib"
@@ -535,16 +627,23 @@ def build_zlib_windows(build: Build) -> None:
 
 
 def collect_windows(build: Build, entries: dict[str, dict]) -> None:
-    """Copy the programs, libmpv and every DLL they need into out/, with licences."""
+    """Copy the programs, libmpv and every DLL they need into out/, with licences.
+
+    ggml's Vulkan backend goes into out/ggml-vulkan/; the DLLs it needs
+    besides the Vulkan loader are in out/, the folder of the program that
+    loads it, where Windows looks first.
+    """
     out = build.out
     out.mkdir(parents=True, exist_ok=True)
     bin_dir = build.prefix / "bin"
+    vulkan = ggml_vulkan_backend(build)
     wanted = [
         bin_dir / "libmpv-2.dll", bin_dir / "ffmpeg.exe", bin_dir / "ffprobe.exe",
-        *ggml_backends(build),
+        *ggml_backends(build), vulkan,
     ]  # fmt: skip
     runtime_dirs = toolchain_dll_dirs()
     copied: dict[str, Path] = {}
+    targets: list[Path] = []
     system: set[str] = set()
     missing: list[str] = []
     while wanted:
@@ -552,12 +651,15 @@ def collect_windows(build: Build, entries: dict[str, dict]) -> None:
         if path.name.lower() in copied:
             continue
         copied[path.name.lower()] = path
-        shutil.copy2(path, out / path.name)
+        target = out / VULKAN_FOLDER / path.name if path == vulkan else out / path.name
+        target.parent.mkdir(exist_ok=True)
+        shutil.copy2(path, target)
+        targets.append(target)
         for name in imported_dlls(path):
             lowered = name.lower()
             if lowered in copied:
                 continue
-            if is_system_dll(lowered):
+            if is_system_dll(lowered) or (path == vulkan and lowered == VULKAN_LOADER_DLL):
                 system.add(lowered)
                 continue
             found = next((d / name for d in (bin_dir, *runtime_dirs) if (d / name).is_file()), None)
@@ -568,13 +670,12 @@ def collect_windows(build: Build, entries: dict[str, dict]) -> None:
     if missing:
         raise SystemExit("Not built and not part of Windows:\n  " + "\n  ".join(missing))
     print("Windows DLLs used:", ", ".join(sorted(system)))
-    for path in out.iterdir():
-        if path.suffix in (".dll", ".exe"):
-            run([f"{HOST}-strip", "--strip-unneeded", str(path)], os.environ.copy())
+    for target in targets:
+        run([f"{HOST}-strip", "--strip-unneeded", str(target)], os.environ.copy())
     licences = copy_licences(build, entries)
     runtime = [path for path in copied.values() if path.parent != bin_dir]
     (out / "runtime.txt").write_text(runtime_notice(runtime, licences), encoding="utf-8")
-    print("Windows media files:", ", ".join(sorted(p.name for p in out.iterdir())))
+    print("Windows media files:", ", ".join(sorted(t.relative_to(out).as_posix() for t in targets)))
 
 
 def imported_dlls(path: Path) -> list[str]:
@@ -653,7 +754,7 @@ def build_linux(build: Build) -> None:
     # FreeType, FriBidi, HarfBuzz and Fontconfig are the system's (they are not
     # bundled; packaging/tarkka.spec).
     build_meson(build, "libass", "-Dfontconfig=enabled", "-Ddirectwrite=disabled", *LIBASS_OPTIONS)
-    build_whisper(build)
+    build_whisper(build, system_vulkan_loader())
     build_ffmpeg(
         build,
         "--enable-pthreads", "--enable-libdrm", "--enable-vaapi",
@@ -673,13 +774,27 @@ def build_linux(build: Build) -> None:
     )  # fmt: skip
 
 
+def system_vulkan_loader() -> Path:
+    """The build machine's Vulkan loader, which ggml's Vulkan backend links against.
+
+    It is not bundled: it comes with the graphics drivers (ADR 0037).
+    """
+    found = subprocess.run(
+        ["cc", "-print-file-name=libvulkan.so.1"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    if not os.path.isabs(found):
+        raise SystemExit("The Vulkan loader is needed: sudo apt install libvulkan1")
+    return Path(found).resolve()
+
+
 def collect_linux(build: Build, entries: dict[str, dict]) -> None:
     """Copy libmpv, the programs, ggml's backends and the built libraries they need into out/.
 
     Each file is copied under its soname, stripped, and given the RUNPATH
     ``$ORIGIN`` so that it finds the others next to it without
-    ``LD_LIBRARY_PATH``. Libraries that were not built here are the
-    system's; they are listed in ``out/system-libraries.txt``.
+    ``LD_LIBRARY_PATH``; ggml's Vulkan backend goes into out/ggml-vulkan/
+    with the RUNPATH ``$ORIGIN/..``. Libraries that were not built here are
+    the system's; they are listed in ``out/system-libraries.txt``.
     """
     out = build.out
     out.mkdir(parents=True, exist_ok=True)
@@ -689,6 +804,7 @@ def collect_linux(build: Build, entries: dict[str, dict]) -> None:
         ("ffmpeg", build.prefix / "bin" / "ffmpeg"),
         ("ffprobe", build.prefix / "bin" / "ffprobe"),
         *((path.name, path) for path in ggml_backends(build)),
+        (f"{VULKAN_FOLDER}/{ggml_vulkan_backend(build).name}", ggml_vulkan_backend(build)),
     ]
     copied: set[str] = set()
     system: dict[str, set[str]] = {}
@@ -697,6 +813,7 @@ def collect_linux(build: Build, entries: dict[str, dict]) -> None:
         if name in copied:
             continue
         copied.add(name)
+        (out / name).parent.mkdir(exist_ok=True)
         shutil.copyfile(path.resolve(), out / name)
         (out / name).chmod(0o755)
         for needed in needed_libraries(path):
@@ -705,8 +822,10 @@ def collect_linux(build: Build, entries: dict[str, dict]) -> None:
             else:
                 system.setdefault(needed, set()).add(name)
     for name in sorted(copied):
+        # The Vulkan backend, in its own folder, finds the others one level up.
+        runpath = "$ORIGIN/.." if "/" in name else "$ORIGIN"
         run(["strip", "--strip-unneeded", str(out / name)], os.environ.copy())
-        run(["patchelf", "--set-rpath", "$ORIGIN", str(out / name)], os.environ.copy())
+        run(["patchelf", "--set-rpath", runpath, str(out / name)], os.environ.copy())
     (out / "system-libraries.txt").write_text(
         "".join(f"{lib}\t{', '.join(sorted(users))}\n" for lib, users in sorted(system.items())),
         encoding="utf-8",

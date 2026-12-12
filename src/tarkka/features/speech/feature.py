@@ -2,7 +2,9 @@
 """Subtitles → Recognise speech, Speech models and Save transcript as SRT (ADR 0034).
 
 The transcript is a track of the subtitle store, so the Transcript panel
-lists, follows and searches it like subtitles while it grows.
+lists, follows and searches it like subtitles while it grows. Recognition
+runs on the processor, or on a graphics card when the user ticks it; the
+choice is remembered and turned off again when the card fails (ADR 0037).
 """
 
 from __future__ import annotations
@@ -23,6 +25,9 @@ from tarkka.features.api import Feature, FeatureContext
 from tarkka.features.speech.dialogs import RecogniseDialog, SpeechModelsWindow
 
 KEY_MODEL = "model"
+#: Whether to recognise on the graphics card, and which card (its name).
+KEY_GPU = "use_gpu"
+KEY_GPU_DEVICE = "gpu_device"
 TITLE = "Speech recognition"
 UNAVAILABLE = (
     "Speech recognition needs FFmpeg with its whisper filter (FFmpeg 8 or newer, built "
@@ -75,6 +80,12 @@ class SpeechFeature(Feature):
         service.changed.connect(self._update_actions)
         service.failed.connect(self._show_failure)
         service.finished.connect(lambda: context.show_message("Speech recognised"))
+        service.fell_back.connect(
+            lambda _reason: context.show_message(
+                "The graphics card failed: recognising speech on the processor instead"
+            )
+        )
+        service.gpu_failed.connect(self._on_gpu_failed)
         manager.failed.connect(self._show_failure)
         context.subtitles.tracks_changed.connect(self._update_actions)
         context.subtitles.track_updated.connect(self._update_actions)
@@ -107,13 +118,22 @@ class SpeechFeature(Feature):
         dialog = RecogniseDialog(
             tracks, manager, self.open_models_window,
             last_model=str(context.settings.value(KEY_MODEL, "", str) or ""),
+            gpu=service.gpu,
+            use_gpu=bool(context.settings.value(KEY_GPU, False, bool)),
+            gpu_name=str(context.settings.value(KEY_GPU_DEVICE, "", str) or ""),
             parent=context.parent_widget,
         )  # fmt: skip
         if dialog.exec() != QDialog.DialogCode.Accepted or dialog.model is None:
             return
         context.settings.set_value(KEY_MODEL, dialog.model.id)
-        service.start(dialog.stream_index, dialog.language, dialog.model)
-        context.show_message("Recognising speech: the lines appear in the Transcript panel")
+        gpu = dialog.gpu_device
+        if service.gpu.supported:
+            context.settings.set_value(KEY_GPU, gpu is not None)
+        if gpu is not None:
+            context.settings.set_value(KEY_GPU_DEVICE, gpu.name)
+        service.start(dialog.stream_index, dialog.language, dialog.model, gpu)
+        where = f" on {gpu.name}" if gpu is not None else ""
+        context.show_message(f"Recognising speech{where}: the lines appear in the Transcript panel")
 
     def open_models_window(self, over: QWidget | None = None) -> None:
         """Show the Speech models window; over a modal dialog, as a modal window on top of it.
@@ -179,6 +199,17 @@ class SpeechFeature(Feature):
         self.stop_action.setEnabled(service.running)
         track = service.track()
         self.save_action.setEnabled(track is not None and bool(track.cues) and not track.activity)
+
+    def _on_gpu_failed(self, reason: str) -> None:
+        """The card failed where the processor did not: stop using it until chosen again."""
+        if self._context is None:
+            return
+        self._context.settings.set_value(KEY_GPU, False)
+        self._show_failure(
+            f"Speech recognition on the graphics card failed: {reason}.\n\n"
+            "The speech was recognised on the processor instead, and the graphics card "
+            "will not be used until you choose it again in the Recognise speech dialog."
+        )
 
     def _show_failure(self, message: str) -> None:
         if self._context is not None:
