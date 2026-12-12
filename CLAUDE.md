@@ -199,8 +199,12 @@ as if it were public already; Git history is permanent.
   subtitles, replaced as a whole on each update (ADR 0035). Their
   `external-filename` is the whole text: never log it or treat it as a
   path. mpv itself logs that text line by line at its verbose level
-  (component `memory`); `MpvPlayer._on_log` drops those lines, since the
-  render-thread tests run at that level and the flood stalled them. mpv reports `track-list` before `sid`, so read `sid` from mpv when
+  (component `memory`); `MpvPlayer._on_log` drops those lines. The
+  render-thread tests need that level, so they ask mpv not to write them
+  at all (`msg-level=all=v,memory=warn` with the client level
+  `terminal-default`): even dropped, python-mpv's event thread handled
+  each one, which slowed the timed replacements on a busy runner. mpv
+  reports `track-list` before `sid`, so read `sid` from mpv when
   the selection matters right after a change, and make the next change
   only once the track list shows the last one.
 - ggml's Vulkan backend lies in `ggml-vulkan/` next to FFmpeg, where ggml

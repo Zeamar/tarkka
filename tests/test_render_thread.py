@@ -52,13 +52,28 @@ def long_clip(media_dir: Path) -> Path:
     return path
 
 
+def log_verbosely(player: MpvPlayer, caplog) -> None:
+    """Pass mpv's verbose messages to the log, where mpv reports a stall.
+
+    Not those of the ``memory`` stream: opening a ``memory://`` subtitle
+    logs its whole text there, a message per line (ADR 0035), about 9 000
+    for each replacement of a two-hour transcript. The program asks mpv only
+    for warnings and never gets them. Here python-mpv's event thread would
+    handle each one while a replacement is timed, competing with it for the
+    GIL and the CPU; on one shared core a replacement took 1.7 times as long.
+    ``terminal-default`` takes the levels from ``msg-level``, so mpv does not
+    write those messages at all.
+    """
+    player._mpv["msg-level"] = "all=v,memory=warn"
+    player._mpv.set_loglevel("terminal-default")
+    caplog.set_level(logging.DEBUG, logger="tarkka.backends.mpv.player")
+
+
 @pytest.fixture
 def playing(qtbot, caplog, c_numeric_locale, long_clip: Path) -> Iterator[MpvPlayer]:
     """A player rendering on the GUI thread, playing ``long_clip``."""
     player = MpvPlayer(video_output="libmpv", audio_output="null")
-    # mpv reports the stall at its verbose level.
-    player._mpv.set_loglevel("v")
-    caplog.set_level(logging.DEBUG, logger="tarkka.backends.mpv.player")
+    log_verbosely(player, caplog)
     output = SoftwareVideoOutput(player._mpv)
     try:
         with qtbot.waitSignal(player.file_loaded, timeout=TIMEOUT_MS):
@@ -235,9 +250,6 @@ def test_replacing_a_long_generated_subtitle_track_does_not_stall_playback(
         qtbot, [lambda text=text: replace(text) for text in texts[1:]], interval_ms=150
     )
     qtbot.waitUntil(lambda: not playing._generated_busy and shown(), timeout=TIMEOUT_MS)
-    # mpv logs the whole text at this level; the player drops it, or the flood
-    # itself stalls the GUI thread on a slow machine.
-    assert mpv_messages(caplog, "mpv/memory:") == 0
     assert mpv_messages(caplog, STALLED) == 0
     assert mpv_messages(caplog, UNDERRUN) == 0
     assert max(durations) < SLOW_CALL_S
@@ -252,8 +264,7 @@ def test_closing_during_playback_does_not_stall_and_the_next_file_plays(
     device reports that; ``test_unload_pauses_before_stopping`` checks the order.
     """
     player = MpvPlayer(video_output="libmpv", audio_output="null")
-    player._mpv.set_loglevel("v")
-    caplog.set_level(logging.DEBUG, logger="tarkka.backends.mpv.player")
+    log_verbosely(player, caplog)
     output = SoftwareVideoOutput(player._mpv)
     try:
         with qtbot.waitSignal(player.file_loaded, timeout=TIMEOUT_MS):

@@ -14,6 +14,13 @@ All notable changes are documented here. The format follows
   by default; if the card fails, recognition starts again on the
   processor.
 
+### Fixed
+
+- Speech recognition failed on Windows when the user name had letters such
+  as ä or ö: whisper.cpp in the Windows package could not open a model from
+  a folder whose path had letters outside ASCII, and the models are kept in
+  the user's profile. It now opens them from any folder.
+
 ## [0.6.0] - 2026-12-11
 
 Speech recognition: a transcript for media without subtitles, made on your
