@@ -147,8 +147,13 @@ The models are downloaded on request and never bundled.**
 - The patch has to be kept working with each FFmpeg update until FFmpeg
   takes it or something like it.
 - The tests use a fake FFmpeg for the worker and the parsing; one
-  integration test in the AppImage job runs the built FFmpeg with the tiny
-  model, which CI downloads at its pinned revision and caches.
+  integration test in the AppImage job and in the Windows job runs the
+  built FFmpeg with the tiny model, which CI downloads at its pinned
+  revision and caches. The test copies the models into a folder named
+  with ä, since whisper.cpp built with mingw-w64 could not open them under
+  a Windows user name with ä or ö (a patch fixes it). The Windows job takes
+  its speech clip from a Linux job, since the bundled FFmpeg has no
+  libflite to synthesise it.
 
 ## Follow-up 2026-12-10: voice activity detection runs once over the audio
 

@@ -235,9 +235,35 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+  # The clip for the Windows job's speech recognition test, synthesised with
+  # Ubuntu's FFmpeg: the bundled one has no libflite (tests/speech_clip.py).
+  speech-clip:
+    name: Speech test clip
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Make the clip
+        run: |
+          mkdir -p build/speech-clip
+          python3 -m tests.speech_clip build/speech-clip/speech.mka
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: speech-clip
+          path: build/speech-clip/speech.mka
+          retention-days: 1
+          if-no-files-found: error
+
   windows:
     name: Windows zip
-    needs: windows-media
+    needs: [windows-media, speech-clip]
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
@@ -262,6 +288,40 @@ jobs:
       - name: Put libmpv and FFmpeg in build/native
         run: python packaging/build.py --fetch windows
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: speech-clip
+          path: build/speech-clip
+
+      # The same speech models as in the Linux job: change both together.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: build/whisper-models
+          key: whisper-models-5359861c-9ffd54a1
+
+      - name: Download the speech models for the tests
+        working-directory: build
+        run: |
+          $models = @(
+            @{ Name = 'ggml-tiny.bin'
+               Url = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny.bin'
+               Sha256 = 'be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21' }
+            @{ Name = 'ggml-silero-v6.2.0.bin'
+               Url = 'https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/ggml-silero-v6.2.0.bin'
+               Sha256 = '2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987' }
+          )
+          New-Item -ItemType Directory -Force whisper-models | Out-Null
+          foreach ($model in $models) {
+            $path = "whisper-models\$($model.Name)"
+            if (-not (Test-Path $path)) {
+              curl.exe -sSfL --retry 3 -o $path $model.Url
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
+            $hash = (Get-FileHash -Algorithm SHA256 $path).Hash
+            if ($hash -ne $model.Sha256) { throw "$path has the SHA-256 $hash" }
+            "$path OK"
+          }
+
       # Two steps: PowerShell reports only the last command's exit status.
       - name: Unit tests
         env:
@@ -280,6 +340,28 @@ jobs:
         run: |
           $env:PATH = "$PWD\build\native;$env:PATH"
           python -m pytest -q -m integration tests/test_subtitle_extraction.py tests/test_loudness.py tests/test_bundle.py tests/test_system_info.py "tests/test_mpv_player.py::test_the_equalizer_changes_the_level_live_and_keeps_it_across_seeks_and_files" "tests/test_mpv_player.py::test_the_clean_up_filters_work_live_before_the_equalizer_and_stay_across_files" "tests/test_mpv_player.py::test_media_inside_a_zip_archive_plays"
+
+      # The bundled FFmpeg's whisper filter, with the models copied into a
+      # folder named with ä: Windows keeps them in the user's profile, which
+      # whisper.cpp could not open under a user name with ä or ö
+      # (packaging/patches/whisper-windows-utf8-model-path.patch). A skipped
+      # test would hide a regression, so a skip fails the step. pytest's
+      # output goes through PowerShell in UTF-8 both ways, so that a failure
+      # shows the folder's ä rather than a replacement character.
+      - name: Speech recognition test
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTHONIOENCODING: utf-8
+          TARKKA_TEST_WHISPER_MODEL: ${{ github.workspace }}\build\whisper-models\ggml-tiny.bin
+          TARKKA_TEST_WHISPER_VAD: ${{ github.workspace }}\build\whisper-models\ggml-silero-v6.2.0.bin
+          TARKKA_TEST_SPEECH_CLIP: ${{ github.workspace }}\build\speech-clip\speech.mka
+        run: |
+          [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+          $env:PATH = "$PWD\build\native;$env:PATH"
+          $output = python -m pytest -q -rs -m integration tests/test_speech_core.py
+          $output
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($output -match 'skipped') { throw 'A speech recognition test was skipped' }
 
       - name: Build and check the zip
         run: python packaging/build.py ${{ env.EXPECT_TAG }}
