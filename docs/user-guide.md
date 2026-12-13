@@ -162,7 +162,9 @@ Both heights are remembered.
 It is drawn on a decibel scale from the centre line outwards: the centre is
 -60 dB, the edges are full scale. The lighter outline is the peak level and
 the darker body the average (RMS) level, so speech stands out from the
-pauses even in a quiet recording. Bookmarks, search hits and the A–B loop
+pauses even in a quiet recording. A low waveform, such as the strip under a
+video, is drawn in one tone, since there the outline would be only a few
+pixels wide; it fades in as you make the strip higher. Bookmarks, search hits and the A–B loop
 are marked on it as on the seek bar, and the line across it is the
 current position.
 

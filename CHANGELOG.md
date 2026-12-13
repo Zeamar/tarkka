@@ -15,6 +15,13 @@ All notable changes are documented here. The format follows
   ran on and its time, and now also a graphics card failure found before
   the recognition started (a missing Vulkan backend).
 
+### Changed
+
+- A low waveform, such as the strip under a video, is drawn in one tone. Its
+  lighter peak outline was only a few pixels wide there and made the
+  waveform look blurred. The outline fades in as the strip is made higher,
+  and is fully shown from about 220 pixels.
+
 ### Fixed
 
 - Starting speech recognition again switched the Transcript panel to the

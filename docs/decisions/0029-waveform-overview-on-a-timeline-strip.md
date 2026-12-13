@@ -120,3 +120,25 @@ waveform is more readable when it does not reach the edges.
 - The strip mirrors the seek bar's marks, so features keep using
   `set_seekbar_markers()` and `set_seekbar_range()` and their marks appear
   in both places.
+
+## Follow-up 2026-12-13: one tone in low lanes
+
+The band of the peak beyond the RMS level is about 7 % of the lane's height
+on each side for speech and film sound alike, measured over whole files. In
+the strip under a video (96 pixels by default) it is therefore 6–7 pixels
+wide and reads as a blurred, antialiased edge rather than as a level of its
+own.
+
+Lanes up to 120 pixels high now draw the peak in the tone of the RMS body,
+so the whole waveform is one dark shape. From 220 pixels, where the band is
+about 15 pixels wide, the two tones are drawn as before. In between, the
+peak's tone fades from the body's to its own (eased at both ends), so it
+does not pop in while the strip is dragged one pixel higher. The opacities
+keep the body's tone the same at every height. Variants that switched
+earlier (one tone up to 48 or 80 pixels) were compared on speech and film
+sound at heights from 24 to 300 pixels and still showed a lighter edge,
+if a faint one, in the default strip.
+
+The overview of the whole file while zoomed (16 pixels) is always one
+tone; audio files, whose waveform fills the picture area, usually show both
+tones.

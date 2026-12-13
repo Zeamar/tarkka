@@ -5,6 +5,8 @@ The levels come from :class:`~tarkka.core.loudness.store.LoudnessStore`,
 which measures them with FFmpeg only while the lane is shown. They are drawn
 in dB from the centre line outwards, the peak lighter and the RMS level
 darker, so that a quiet recording's speech still stands out from its pauses.
+A low lane draws both in one tone: there the lighter band would be a few
+pixels wide and look like a blurred edge (see :func:`tone_alphas`).
 """
 
 from __future__ import annotations
@@ -26,6 +28,29 @@ MEASURING = "Measuring the waveform…"
 #: Opacity of the peak and of the RMS level, drawn in the palette's text colour.
 PEAK_ALPHA = 90
 RMS_ALPHA = 210
+#: Lanes up to this height draw the peak in the RMS level's tone: the lighter
+#: band, about 7 % of the height on each side, would be a few pixels wide.
+ONE_TONE_UP_TO = 120
+#: From this height the two tones are drawn in full; in between the peak's
+#: tone fades from the RMS level's to its own, so it does not pop in.
+TWO_TONES_FROM = 220
+
+
+def tone_alphas(height: float) -> tuple[int, int]:
+    """Opacity of the peak lines and of the RMS lines drawn over them, for a lane height.
+
+    The RMS lines are drawn over the peak lines, so where they overlap the
+    tone is that of both together. That tone stays the same at every
+    height; only the band of the peak beyond the RMS level fades from it to
+    the lighter tone.
+    """
+    core = 1 - (1 - PEAK_ALPHA / 255) * (1 - RMS_ALPHA / 255)
+    fraction = (height - ONE_TONE_UP_TO) / (TWO_TONES_FROM - ONE_TONE_UP_TO)
+    fraction = min(1.0, max(0.0, fraction))
+    fraction = fraction * fraction * (3 - 2 * fraction)  # eases in and out of the fade
+    peak = core + (PEAK_ALPHA / 255 - core) * fraction
+    rms = 1 - (1 - core) / (1 - peak)
+    return round(peak * 255), round(max(0.0, rms) * 255)
 
 
 def level_height(level: int, half_height: float) -> float:
@@ -131,8 +156,9 @@ class WaveformFeature(Feature):
             palette.color(QPalette.ColorRole.Mid),
         )
         peaks, rms_lines = waveform_lines(self.store.levels, rect, start, end)
-        for lines, alpha in ((peaks, PEAK_ALPHA), (rms_lines, RMS_ALPHA)):
-            if lines:
+        peak_alpha, rms_alpha = tone_alphas(rect.height())
+        for lines, alpha in ((peaks, peak_alpha), (rms_lines, rms_alpha)):
+            if lines and alpha:
                 colour = QColor(text)
                 colour.setAlpha(alpha)
                 painter.setPen(QPen(colour, 1))
