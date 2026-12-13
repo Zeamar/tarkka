@@ -8,9 +8,9 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QSettings
-from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QSettings, QUrl
+from PySide6.QtGui import QDesktopServices, QGuiApplication
+from PySide6.QtWidgets import QApplication, QLabel
 
 from tarkka import system_info
 from tarkka.core.subtitles.store import SubtitleStore
@@ -37,7 +37,9 @@ class FakeReport:
         return self._result()
 
 
-def make_window(qtbot, tmp_path: Path, report: Callable[[], str] | None) -> MainWindow:
+def make_window(
+    qtbot, tmp_path: Path, report: Callable[[], str] | None, log_folder: Path | None = None
+) -> MainWindow:
     settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
     player = FakePlayer()
     win = MainWindow(
@@ -45,6 +47,7 @@ def make_window(qtbot, tmp_path: Path, report: Callable[[], str] | None) -> Main
         settings=settings,
         subtitles=SubtitleStore(player, tools=None),
         system_report=report,
+        log_folder=log_folder,
     )
     qtbot.addWidget(win)
     win.show()
@@ -119,6 +122,27 @@ def test_one_window_that_does_not_block_and_collects_once(
     assert open_system_info(qtbot, window) is shown
     assert shown.isVisible()
     assert len(report.threads) == 1
+
+
+def test_open_log_folder_shows_the_folder_of_the_logs(
+    qtbot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened: list[QUrl] = []
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(url) or True)
+    folder = tmp_path / "logs"
+    win = make_window(qtbot, tmp_path, FakeReport(), folder)
+    shown = open_system_info(qtbot, win)
+    assert shown.log_folder_button is not None
+    assert shown.log_folder_button.text() == "Open log &folder"
+    shown.log_folder_button.click()
+    assert opened == [QUrl.fromLocalFile(str(folder))]
+    win.close()
+
+
+def test_without_a_log_folder_there_is_no_button(qtbot, window: MainWindow) -> None:
+    shown = open_system_info(qtbot, window)
+    assert shown.log_folder_button is None
+    assert "Open log folder" not in " ".join(label.text() for label in shown.findChildren(QLabel))
 
 
 def test_a_report_that_fails_is_said_so(qtbot, tmp_path: Path) -> None:

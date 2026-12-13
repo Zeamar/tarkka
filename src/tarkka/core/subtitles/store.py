@@ -69,6 +69,9 @@ class SubtitleStore(QObject):
     tracks_changed = Signal()
     #: The status, progress or cues of one track changed. Argument: track key.
     track_updated = Signal(str)
+    #: A feature asks for a track to be shown, such as one it has just started
+    #: making; the transcript panel switches to it. Argument: track key.
+    track_requested = Signal(str)
 
     #: Internal: (generation, kind, payload) posted by worker threads.
     _job_event = Signal(int, str, object)
@@ -96,6 +99,9 @@ class SubtitleStore(QObject):
         self._shut_down = False
         #: Generated tracks given to the player: key → (title, SRT text).
         self._on_screen: dict[str, tuple[str, str]] = {}
+        #: Generated tracks that were shown on screen when their cues were
+        #: cleared, to be shown again when they have cues.
+        self._show_again: set[str] = set()
         self._screen_timer = QTimer(self)
         self._screen_timer.setSingleShot(True)
         self._screen_timer.timeout.connect(self._update_screen_tracks)
@@ -104,6 +110,7 @@ class SubtitleStore(QObject):
         player.file_loaded.connect(self._on_file_loaded)
         player.media_closed.connect(self._on_media_closed)
         player.subtitle_tracks_changed.connect(self._on_engine_tracks)
+        player.subtitle_track_changed.connect(self._on_engine_selection)
 
     # -- public API ------------------------------------------------------------
 
@@ -143,7 +150,10 @@ class SubtitleStore(QObject):
         """Add a track to the current media (for features that create subtitles).
 
         A generated track with cues is also given to the player, which lists
-        it for showing on screen.
+        it for showing on screen. A track with the key of an earlier one
+        replaces it in its place, so a panel that shows it goes on showing it.
+        If the earlier one was on screen, the new one is shown there once it
+        has cues, unless another track is chosen meanwhile.
         """
         self._tracks[track.key] = track
         self._link_engine_ids()
@@ -162,6 +172,11 @@ class SubtitleStore(QObject):
             self.track_updated.emit(key)
             if track.kind is TrackKind.GENERATED:
                 self._schedule_screen_update(now=not track.activity)
+
+    def request_track(self, key: str) -> None:
+        """Ask for a track that has been added to be shown in the transcript panel."""
+        if key in self._tracks:
+            self.track_requested.emit(key)
 
     def remove_track(self, key: str) -> None:
         """Remove a track a feature created."""
@@ -234,6 +249,22 @@ class SubtitleStore(QObject):
         self._add_external_tracks(self._engine_tracks)
         self._link_engine_ids()
         self.tracks_changed.emit()
+        for key in list(self._show_again):
+            track = self._tracks.get(key)
+            if track is None:
+                self._show_again.discard(key)
+            elif key in self._on_screen and track.engine_id is not None:
+                self._show_again.discard(key)
+                self._player.select_subtitle_track(track.engine_id)
+
+    @Slot(object)
+    def _on_engine_selection(self, track_id: int | None) -> None:
+        # Taking a track off the screen selects none; choosing another track
+        # means the user no longer wants the cleared one back.
+        if track_id is not None and self._show_again:
+            chosen = self.track_for_engine_id(track_id)
+            if chosen is None or chosen.key not in self._show_again:
+                self._show_again.clear()
 
     # -- jobs ----------------------------------------------------------------------
 
@@ -492,6 +523,7 @@ class SubtitleStore(QObject):
         """The player drops the tracks with the media."""
         self._screen_timer.stop()
         self._on_screen = {}
+        self._show_again = set()
 
     @Slot()
     def _update_screen_tracks(self) -> None:
@@ -505,8 +537,12 @@ class SubtitleStore(QObject):
             and track.status is TrackStatus.READY
             and track.cues
         }
+        selected = self._player.subtitle_track_id
         for key in [key for key in self._on_screen if key not in wanted]:
             del self._on_screen[key]
+            shown = next((i.id for i in self._engine_tracks if i.generated_key == key), None)
+            if key in self._tracks and shown is not None and shown == selected:
+                self._show_again.add(key)  # cleared, not removed: show it when it has cues
             self._player.remove_generated_subtitles(key)
         for key, value in wanted.items():
             if self._on_screen.get(key) != value:

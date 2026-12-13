@@ -376,6 +376,7 @@ class TranscriptPanel(QWidget):
     def _connect_signals(self) -> None:
         self._store.tracks_changed.connect(self._rebuild_track_choices)
         self._store.track_updated.connect(self._on_track_updated)
+        self._store.track_requested.connect(self._on_track_requested)
         self._player.position_changed.connect(self._on_position)
         self._player.subtitle_track_changed.connect(self._on_onscreen_track_changed)
 
@@ -444,6 +445,22 @@ class TranscriptPanel(QWidget):
         track = self._store.track(key)
         if track is not None and track.language:
             self._settings.set_value(KEY_LANGUAGE, track.language)
+        self._show_track()
+        self._run_search()
+
+    def _on_track_requested(self, key: str) -> None:
+        """A feature asks for a track, such as a transcript it has just started.
+
+        It is shown as if picked, so that it stays when other tracks come and
+        go, but its language does not become the one preferred for other files.
+        """
+        index = self._tracks_combo.findData(key)
+        if index < 0:
+            return
+        self._user_chose_track = True
+        self._track_key = key
+        with QSignalBlocker(self._tracks_combo):
+            self._tracks_combo.setCurrentIndex(index)
         self._show_track()
         self._run_search()
 

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Help → System information: the ``--system-info`` report, with a Copy button."""
+"""Help → System information: the ``--system-info`` report, with Copy and Open log folder."""
 
 from __future__ import annotations
 
@@ -7,9 +7,10 @@ import contextlib
 import logging
 import threading
 from collections.abc import Callable
+from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, Signal, Slot
-from PySide6.QtGui import QFontDatabase, QGuiApplication
+from PySide6.QtCore import QObject, Qt, QUrl, Signal, Slot
+from PySide6.QtGui import QDesktopServices, QFontDatabase, QGuiApplication
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
@@ -27,6 +28,9 @@ INTRO = (
     "For a bug report: Copy puts this on the clipboard. "
     "The folders contain your user name; replace it if you prefer."
 )
+#: Added to the intro when the window has the Open log folder button.
+LOG_INTRO = " Open log folder shows the log files, which can help too."
+
 COLLECTING_TEXT = "Collecting system information…"
 
 
@@ -41,13 +45,20 @@ class SystemInfoWindow(QDialog):
     ``report`` starts libmpv and runs FFmpeg, so it is called in a worker
     thread when the window is first shown; until it returns, the window says
     it is collecting and Copy is disabled. Like the media information window,
-    it opens without taking the keyboard from the main window.
+    it opens without taking the keyboard from the main window. With a
+    ``log_folder``, Open log folder shows it in the file manager.
     """
 
     #: The report has arrived (or failed) and is shown.
     report_shown = Signal()
 
-    def __init__(self, report: Callable[[], str], parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        report: Callable[[], str],
+        parent: QWidget | None = None,
+        *,
+        log_folder: Path | None = None,
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle(TITLE)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
@@ -57,7 +68,8 @@ class SystemInfoWindow(QDialog):
         self._signals = _Signals(self)
         self._signals.finished.connect(self._on_finished, Qt.ConnectionType.QueuedConnection)
 
-        intro = QLabel(INTRO)
+        self._log_folder = log_folder
+        intro = QLabel(INTRO + (LOG_INTRO if log_folder is not None else ""))
         intro.setWordWrap(True)
 
         self._view = QPlainTextEdit()
@@ -72,6 +84,12 @@ class SystemInfoWindow(QDialog):
         self._copy_button.setEnabled(False)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.addButton(self._copy_button, QDialogButtonBox.ButtonRole.ActionRole)
+        self._log_folder_button: QPushButton | None = None
+        if log_folder is not None:
+            self._log_folder_button = QPushButton("Open log &folder")
+            self._log_folder_button.setToolTip("Show the folder of the log files")
+            self._log_folder_button.clicked.connect(self.open_log_folder)
+            buttons.addButton(self._log_folder_button, QDialogButtonBox.ButtonRole.ActionRole)
         buttons.rejected.connect(self.close)
         for button in buttons.buttons():
             # Space must not press a button by accident.
@@ -90,6 +108,14 @@ class SystemInfoWindow(QDialog):
     @property
     def copy_button(self) -> QPushButton:
         return self._copy_button
+
+    @property
+    def log_folder_button(self) -> QPushButton | None:
+        return self._log_folder_button
+
+    def open_log_folder(self) -> None:
+        if self._log_folder is not None:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._log_folder)))
 
     def text(self) -> str:
         """The report as shown, or "" until it has arrived."""
