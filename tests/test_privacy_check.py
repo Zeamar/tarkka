@@ -46,6 +46,12 @@ def test_noreply_and_example_emails_are_allowed() -> None:
     assert labels("user@example.com") == []
 
 
+def test_dependabots_sign_off_is_allowed_but_other_github_addresses_are_not() -> None:
+    assert labels("Signed-off-by: dependabot[bot] <support@github.com>") == []
+    assert labels("someone" + AT + "github.com") == ["e-mail address"]
+    assert labels("not-support" + AT + "github.com") == ["e-mail address"]
+
+
 def test_personal_pattern_is_found_case_insensitively() -> None:
     assert labels("Jane prefers option B") == ["personal data (.privacy-patterns)"]
 

@@ -7,7 +7,8 @@ The check looks at the lines each commit adds and at the commit metadata
 
 - secrets: private keys, common API key and token formats, hard-coded
   passwords and keys
-- e-mail addresses, except no-reply and example addresses
+- e-mail addresses, except no-reply and example addresses and GitHub's
+  support address, which Dependabot signs its commits with
 - absolute home directory paths (``/home/<user>/``, ``C:\\Users\\<user>\\``)
 - personal patterns listed in the untracked file ``.privacy-patterns`` at the
   repository root: one case-insensitive regular expression per line, ``#``
@@ -53,7 +54,8 @@ GENERIC_PATTERNS: dict[str, re.Pattern[str]] = {
 }
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 ALLOWED_EMAIL = re.compile(
-    r"(@users\.noreply\.github\.com|^noreply@[a-z0-9.-]+|@example\.(com|org|net))$",
+    r"(@users\.noreply\.github\.com|^noreply@[a-z0-9.-]+|^support@github\.com"
+    r"|@example\.(com|org|net))$",
     re.IGNORECASE,
 )
 
