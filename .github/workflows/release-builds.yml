@@ -362,6 +362,8 @@ jobs:
         run: |
           [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
           $env:PATH = "$PWD\build\native;$env:PATH"
+          # ggml picks its code by the processor: name it for a failure's sake.
+          (Get-CimInstance Win32_Processor).Name
           $output = python -m pytest -q -rs -m integration tests/test_speech_core.py
           $output
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

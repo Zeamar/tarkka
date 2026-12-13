@@ -332,6 +332,31 @@ def test_a_failure_reports_ffmpegs_first_error(tmp_path: Path) -> None:
 
 
 @runs_fake_ffmpeg
+def test_a_crash_is_logged_with_the_processor_code_that_ran(tmp_path: Path, caplog) -> None:
+    tools = fake_whisper_ffmpeg(
+        tmp_path, [], code=3, stderr="load_backend: loaded CPU backend from ggml-cpu-zen4.dll\n"
+    )
+    with (
+        caplog.at_level(logging.WARNING, logger="tarkka.core.speech.recognition"),
+        pytest.raises(RecognitionError, match=r"FFmpeg failed with exit code 3$"),
+    ):
+        recognition.recognise(
+            tools, tmp_path / "a.mkv", 1, print, model=tmp_path, vad_model=tmp_path
+        )
+    assert caplog.messages == [
+        "FFmpeg ended with exit code 3; "
+        "ggml: load_backend: loaded CPU backend from ggml-cpu-zen4.dll"
+    ]
+
+
+@pytest.mark.parametrize(("code", "expected"), [(1, "1"), (-11, "-11"), (3221226356, "0xC0000374")])
+def test_exit_codes_of_crashes_are_shown_as_windows_documents_them(
+    code: int, expected: str
+) -> None:
+    assert recognition.exit_code_text(code) == expected
+
+
+@runs_fake_ffmpeg
 def test_recognition_can_be_cancelled(tmp_path: Path) -> None:
     line = '{"start":1000,"end":2000,"text":"Word.","language":"en"}'
     tools = fake_whisper_ffmpeg(tmp_path, [line] * 100, delay=0.05)

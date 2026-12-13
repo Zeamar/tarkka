@@ -432,24 +432,37 @@ def recognise(
         token.forget(process)
         errors.join()
     token.check()
+    code = process.returncode
+    if code != 0:
+        # Which of ggml's processor variants ran tells a crash on one kind of
+        # processor from one in the file or the model.
+        log.warning(
+            "FFmpeg ended with exit code %s; ggml: %s",
+            exit_code_text(code), " / ".join(errors.notices) or "-",
+        )  # fmt: skip
     if gpu is not None:
         problem = gpu_problems[0] if gpu_problems else _gpu_problem(errors, gpu)
-        if problem is None and process.returncode != 0:
+        if problem is None and code != 0:
             detail = errors.first_line()
             problem = (
                 f"FFmpeg failed: {detail}"
                 if detail
-                else f"FFmpeg failed with exit code {process.returncode}"
+                else f"FFmpeg failed with exit code {exit_code_text(code)}"
             )
         if problem is not None:
             raise GpuFailed(problem)
-    if process.returncode != 0:
+    if code != 0:
         detail = errors.first_line()
         raise RecognitionError(
             f"FFmpeg could not recognise the speech ({detail})"
             if detail
-            else f"FFmpeg failed with exit code {process.returncode}"
+            else f"FFmpeg failed with exit code {exit_code_text(code)}"
         )
+
+
+def exit_code_text(code: int) -> str:
+    """An exit code as Windows documents a crash's (``0xC0000374``), others in decimal."""
+    return f"0x{code:08X}" if code >= 0x80000000 else str(code)
 
 
 def _gpu_problem(output: _ErrorOutput, gpu: GpuDevice) -> str | None:
