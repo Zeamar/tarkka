@@ -29,8 +29,8 @@ every file; hide the panels you do not need.
   not search for or download subtitles.
 - **A transcript from the speech** for media without subtitles, made on
   your own computer with OpenAI's Whisper models, readable and searchable
-  while it grows, and savable as SRT. The models are downloaded only if you
-  want them.
+  while it grows, and savable as SRT. On a graphics card it is many times
+  faster. The models are downloaded only if you want them.
 - **Zoom into the picture** at any time with the mouse wheel, down to
   single pixels, with an overview of where you are in the frame.
   Brightness, contrast, gamma and saturation adjust live.
@@ -100,7 +100,7 @@ mouse controls, and where Tarkka keeps its files.
 
 ## Status
 
-Version 0.6: usable, with the features of phases 1–4 of the
+Version 0.7: usable, with the features of phases 1–4 of the
 [roadmap](docs/requirements.md) and the first of phase 5 (the equalizer,
 the clean-up filters, the waveform and speech recognition). Versions stay
 below 1.0 until the planned OCR is in. Changes are listed in the
