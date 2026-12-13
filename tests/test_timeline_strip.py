@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSettings, Qt
-from PySide6.QtGui import QColor, QMouseEvent
+from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QSlider
 
@@ -19,7 +19,16 @@ from tarkka.core.media_info import MediaInfo
 from tarkka.core.subtitles.store import SubtitleStore
 from tarkka.features.api import Feature, FeatureContext
 from tarkka.features.waveform import WaveformFeature
-from tarkka.features.waveform.feature import KEY_UNDER_VIDEO, MEASURING, waveform_lines
+from tarkka.features.waveform.feature import (
+    KEY_UNDER_VIDEO,
+    MEASURING,
+    ONE_TONE_UP_TO,
+    PEAK_ALPHA,
+    RMS_ALPHA,
+    TWO_TONES_FROM,
+    tone_alphas,
+    waveform_lines,
+)
 from tarkka.ui.main_window import KEY_LANE_HEIGHT, KEY_TIMELINE_HEIGHT, MainWindow
 from tarkka.ui.timeline_strip import (
     FOLLOW_MARGIN,
@@ -344,6 +353,53 @@ def test_the_waveform_says_what_it_is_doing(waveform, tmp_path) -> None:
     assert feature.status_text() == f"{MEASURING} 16 %"
     store._status = LoudnessStatus.READY
     assert feature.status_text() == ""
+
+
+def _overlap(peak_alpha: int, rms_alpha: int) -> float:
+    """Opacity where the RMS lines are drawn over the peak lines."""
+    return 1 - (1 - peak_alpha / 255) * (1 - rms_alpha / 255)
+
+
+def test_low_lanes_draw_one_tone_and_the_peak_tone_fades_in_as_they_grow() -> None:
+    today = _overlap(PEAK_ALPHA, RMS_ALPHA)
+    assert tone_alphas(16) == tone_alphas(ONE_TONE_UP_TO) == (round(today * 255), 0)
+    assert tone_alphas(TWO_TONES_FROM) == tone_alphas(600) == (PEAK_ALPHA, RMS_ALPHA)
+    peaks = [tone_alphas(height)[0] for height in range(ONE_TONE_UP_TO, TWO_TONES_FROM + 1, 10)]
+    assert peaks == sorted(peaks, reverse=True) and len(set(peaks)) == len(peaks)
+    for height in range(0, 400, 5):  # the body's tone never changes
+        assert _overlap(*tone_alphas(height)) == pytest.approx(today, abs=0.01)
+
+
+def _paint_lane(feature: WaveformFeature, height: int) -> QImage:
+    image = QImage(20, height, QImage.Format.Format_RGB32)
+    image.fill(QColor("white"))
+    painter = QPainter(image)
+    feature.paint(painter, QRectF(0, 0, 20, height), 0.0, 1.0)
+    painter.end()
+    return image
+
+
+def test_the_waveform_draws_the_peak_in_its_own_tone_only_in_high_lanes(waveform, tmp_path) -> None:
+    _win, player, feature = waveform
+    assert feature.store is not None
+    player.finish_loading(
+        tmp_path / "talk.flac", duration=1.0, video_size=None, media_info=_audio_only(tmp_path)
+    )
+    # One second at full scale with the RMS level at -30 dB: half the reach.
+    feature.store._levels = Levels(bytes([encode_db(0.0)] * 50), bytes([encode_db(-30.0)] * 50))
+    tones = {}
+    for height in (ONE_TONE_UP_TO, TWO_TONES_FROM):
+        image = _paint_lane(feature, height)
+        centre, half = height / 2, height / 2 - 1
+        body = image.pixelColor(5, int(centre - half / 4))
+        band = image.pixelColor(5, int(centre - half * 3 / 4))
+        tones[height] = (body.name(), band.name())
+    low_body, low_band = tones[ONE_TONE_UP_TO]
+    high_body, high_band = tones[TWO_TONES_FROM]
+    assert low_band == low_body  # one tone: no light edge that looks blurred
+    assert high_band != high_body
+    assert QColor(high_band).lightness() > QColor(high_body).lightness()
+    assert QColor(high_body).lightness() == pytest.approx(QColor(low_body).lightness(), abs=3)
 
 
 def test_waveform_lines_reach_out_by_decibels() -> None:

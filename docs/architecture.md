@@ -454,7 +454,8 @@ Two more show what is in the file
   and `audio_cleanup_changed`.
 - **waveform** (`features/waveform/`) draws the loudness of the whole file
   on a timeline lane: from the centre line outwards on a dB scale (-60 to
-  0 dBFS), the peak lighter and the RMS level darker, with the measuring
+  0 dBFS), the peak lighter and the RMS level darker (in one tone in low
+  lanes, fading to two as the lane grows; ADR 0029), with the measuring
   progress or the reason for no levels at the top right. The lane is
   visible for media without a moving picture, and under videos when View →
   Waveform (`W`, remembered) is on. Its `LoudnessStore` measures only while
