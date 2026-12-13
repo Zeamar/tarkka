@@ -3,7 +3,7 @@ import math
 
 import pytest
 
-from tarkka.core.timefmt import UNKNOWN_TIME, format_time, needs_hours
+from tarkka.core.timefmt import UNKNOWN_TIME, format_elapsed, format_time, needs_hours
 
 
 @pytest.mark.parametrize(
@@ -62,3 +62,20 @@ def test_format_time_with_milliseconds(seconds: float, show_hours: bool, expecte
 
 def test_format_time_with_milliseconds_unknown() -> None:
     assert format_time(None, milliseconds=True) == UNKNOWN_TIME
+
+
+@pytest.mark.parametrize(
+    ("seconds", "expected"),
+    [
+        (-1, "0.0 s"),
+        (3.44, "3.4 s"),
+        (59.9, "59.9 s"),
+        (59.96, "1 min"),
+        (63.2, "1 min 3 s"),
+        (3599.6, "1 h"),
+        (3725, "1 h 2 min"),
+        (7200, "2 h"),
+    ],
+)
+def test_format_elapsed(seconds: float, expected: str) -> None:
+    assert format_elapsed(seconds) == expected

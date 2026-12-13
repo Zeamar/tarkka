@@ -6,6 +6,8 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import logging
+import re
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -234,6 +236,84 @@ def test_a_generated_track_is_offered_for_the_screen(
     assert not player.subtitle_tracks
 
 
+def test_a_cleared_track_that_was_on_screen_is_shown_again(qtbot, tmp_path, player, subtitles):
+    """Starting recognition again keeps the transcript on screen (ADR 0035)."""
+    _load(player, tmp_path / "film.mkv")
+    srt = tmp_path / "film.en.srt"
+    srt.write_text("1\n00:00:01,000 --> 00:00:02,000\nFrom the file\n", encoding="utf-8")
+    player.add_subtitle_file(srt)
+    (file_info,) = player.subtitle_tracks
+
+    def speech(cues: list[Cue]) -> SubtitleTrack:
+        track = SubtitleTrack(
+            key=TRACK_KEY, kind=TrackKind.GENERATED, title="Speech", status=TrackStatus.READY
+        )
+        track.set_cues(cues)
+        return track
+
+    def on_screen() -> int | None:
+        return next((t.id for t in player.subtitle_tracks if t.generated_key == TRACK_KEY), None)
+
+    subtitles.add_track(speech([Cue(1.0, 2.0, "One", "One")]))
+    qtbot.waitUntil(lambda: on_screen() is not None, timeout=1000)
+    player.select_subtitle_track(on_screen())
+
+    subtitles.add_track(speech([]))  # recognition starts again
+    qtbot.waitUntil(lambda: on_screen() is None, timeout=1000)
+    assert player.subtitle_track_id is None
+    subtitles.add_track(speech([Cue(3.0, 4.0, "Two", "Two")]))
+    qtbot.waitUntil(lambda: player.subtitle_track_id is not None, timeout=1000)
+    assert player.subtitle_track_id == on_screen()
+    assert "Two" in player.generated_srt[TRACK_KEY]
+
+    # Chosen meanwhile, another track stays.
+    subtitles.add_track(speech([]))
+    qtbot.waitUntil(lambda: on_screen() is None, timeout=1000)
+    player.select_subtitle_track(file_info.id)
+    subtitles.add_track(speech([Cue(5.0, 6.0, "Three", "Three")]))
+    qtbot.waitUntil(lambda: on_screen() is not None, timeout=1000)
+    qtbot.wait(50)
+    assert player.subtitle_track_id == file_info.id
+
+    # A track that was not on screen is not put there.
+    subtitles.add_track(speech([]))
+    qtbot.waitUntil(lambda: on_screen() is None, timeout=1000)
+    subtitles.add_track(speech([Cue(7.0, 8.0, "Four", "Four")]))
+    qtbot.waitUntil(lambda: on_screen() is not None, timeout=1000)
+    qtbot.wait(50)
+    assert player.subtitle_track_id == file_info.id
+
+
+@runs_fake_ffmpeg
+def test_starting_recognition_shows_its_track_in_the_panel(
+    qtbot, tmp_path, player, subtitles, make_service
+):
+    tools = fake_whisper_ffmpeg(tmp_path, LINES, delay=0.05)
+    service = make_service(tools)
+    qtbot.waitUntil(lambda: service.available is True)
+    _load(player, tmp_path / "film.mkv")
+    srt = tmp_path / "film.en.srt"
+    srt.write_text("1\n00:00:01,000 --> 00:00:02,000\nFrom the file\n", encoding="utf-8")
+    player.add_subtitle_file(srt)
+    settings = FeatureSettings(QSettings(str(tmp_path / "s.ini"), QSettings.Format.IniFormat), "t")
+    panel = TranscriptPanel(player, subtitles, settings)
+    qtbot.addWidget(panel)
+    assert panel.track is not None and panel.track.kind is TrackKind.EXTERNAL
+
+    for _run in range(2):  # the first time, and again with the transcript shown
+        with qtbot.waitSignal(service.finished, timeout=10000) as done:
+            service.start(1, "", models.MODELS[0])
+            assert panel.track is service.track()
+            assert panel._tracks_combo.currentData() == TRACK_KEY
+        assert panel.track is service.track()
+        assert [c.plain for c in panel.track.cues] == [
+            "Hello there.", "How are you?", "Fine.",
+        ]  # fmt: skip
+        assert done.args[0] > 0  # how long it took
+    assert not settings.value("panel_language", "", str)  # not the user's choice of language
+    panel.shutdown()
+
+
 def test_the_subtitles_menu_offers_the_transcript(qtbot, tmp_path, player, subtitles):
     from tarkka.ui.main_window import MainWindow
 
@@ -364,6 +444,30 @@ def test_a_failure_on_the_card_runs_again_on_the_processor(qtbot, tmp_path, play
     first, second = _runs(tmp_path)
     assert first["ggml"] is not None and ":use_gpu=true:" in _graph(first)
     assert second["ggml"] is None and ":use_gpu=false:" in _graph(second)
+
+
+@runs_fake_ffmpeg
+def test_every_failure_on_the_card_and_the_time_taken_are_logged(
+    qtbot, tmp_path, player, make_service, caplog
+):
+    tools = fake_whisper_ffmpeg(tmp_path, LINES)  # no Vulkan backend next to it
+    service = make_service(tools)
+    qtbot.waitUntil(lambda: service.available is True)
+    _load(player, tmp_path / "film.mkv")
+
+    with (
+        caplog.at_level(logging.INFO, logger="tarkka.core.speech.service"),
+        qtbot.waitSignal(service.finished, timeout=10000),
+    ):
+        service.start(1, "en", models.MODELS[0], GpuDevice(0, "Fake Card"))
+    logged = [r.getMessage() for r in caplog.records if r.name == "tarkka.core.speech.service"]
+    assert logged[:2] == [
+        "Recognising speech with the Fast model on Fake Card, language: English",
+        "Speech recognition on Fake Card failed: this FFmpeg has no Vulkan backend",
+    ]
+    assert re.fullmatch(
+        r"Speech recognised in \d+\.\d s with the Fast model on the processor", logged[2]
+    )
 
 
 @runs_fake_ffmpeg

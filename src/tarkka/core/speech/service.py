@@ -22,6 +22,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import threading
+import time
 from pathlib import Path
 from typing import Any, Literal
 
@@ -121,8 +122,8 @@ class SpeechService(QObject):
     changed = Signal()
     #: Recognition failed; the argument is a message for the user.
     failed = Signal(str)
-    #: A transcript was completed.
-    finished = Signal()
+    #: A transcript was completed; the argument is how long it took, in seconds.
+    finished = Signal(float)
     #: Recognition on the graphics card failed and starts again on the
     #: processor; the argument says why (ADR 0037).
     fell_back = Signal(str)
@@ -156,6 +157,7 @@ class SpeechService(QObject):
         self._lines: list[Line] = []
         self._job: dict[str, Any] = {}
         self._offset = 0.0
+        self._started = 0.0
         self.gpu = GpuDevices(self._tools, self)
         self._event.connect(self._on_event, Qt.ConnectionType.QueuedConnection)
         player.file_loaded.connect(self._on_file_loaded)
@@ -201,13 +203,25 @@ class SpeechService(QObject):
         self._generation += 1
         self._offset = self._player.start_time
         self._lines = []
-        self._job = {"stream": stream_index, "language": language, "model": model.id}
-        self._subtitles.remove_track(TRACK_KEY)
+        self._job = {
+            "stream": stream_index, "language": language, "model": model.id,
+            "model_title": model.title, "device": gpu.name if gpu is not None else None,
+        }  # fmt: skip
+        # Replaces an earlier transcript in its place, and asks for it to be
+        # shown: it is what the user is waiting for, and the panel shows its
+        # progress and Stop button.
         track = SubtitleTrack(
             key=TRACK_KEY, kind=TrackKind.GENERATED, title=_title(language),
             status=TrackStatus.READY, activity=ACTIVITY, progress=0.0, stop=self.stop,
         )  # fmt: skip
         self._subtitles.add_track(track)
+        self._subtitles.request_track(TRACK_KEY)
+        self._started = time.monotonic()
+        log.info(
+            "Recognising speech with the %s model on %s, language: %s",
+            model.title, _device_text(self._job["device"]),
+            language_name(language) if language else "detected",
+        )  # fmt: skip
         token = self._token = CancelToken()
         self._spawn(
             self._recognise, self._generation, token, self._tools, path, stream_index, language,
@@ -310,6 +324,10 @@ class SpeechService(QObject):
             try:
                 run(gpu)
             except GpuFailed as exc:
+                # Every failure on the card is logged here, also one found
+                # before FFmpeg starts (a missing Vulkan backend).
+                card = gpu.name if gpu is not None else "the graphics card"
+                log.warning("Speech recognition on %s failed: %s", card, exc)
                 post("restart", str(exc))
                 run(None)
                 post("gpu_failed", str(exc))
@@ -352,6 +370,7 @@ class SpeechService(QObject):
         elif kind == "restart":
             # The lines so far came from the graphics card; the processor starts over.
             self._lines = []
+            self._job["device"] = None
             track.set_cues([])
             track.title = _title(self._job["language"])  # detected again
             track.progress = 0.0
@@ -373,6 +392,11 @@ class SpeechService(QObject):
             self.failed.emit(str(payload))
         elif kind == "done":
             self._token = None
+            elapsed = time.monotonic() - self._started
+            log.info(
+                "Speech recognised in %.1f s with the %s model on %s",
+                elapsed, self._job["model_title"], _device_text(self._job["device"]),
+            )  # fmt: skip
             self._finish_track(track, "")
             path = self._subtitles.media_path
             if self._cache is not None and path is not None:
@@ -381,7 +405,7 @@ class SpeechService(QObject):
                 transcript = Transcript(self._job["stream"], language, self._job["model"], cues)
                 self._spawn(self._save, path, transcript)
             self.changed.emit()
-            self.finished.emit()
+            self.finished.emit(elapsed)
 
     def _add_line(self, track: SubtitleTrack, line: Line) -> None:
         self._lines.append(line)
@@ -417,6 +441,10 @@ class SpeechService(QObject):
         if self._token is not None:
             self._token.cancel()
             self._token = None
+
+
+def _device_text(device: str | None) -> str:
+    return device if device is not None else "the processor"
 
 
 def _title(language: str, note: str = "") -> str:

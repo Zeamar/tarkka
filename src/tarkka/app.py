@@ -156,6 +156,7 @@ def main(argv: list[str] | None = None) -> int:
         subtitles=subtitles,
         features=builtin_features(),
         system_report=system_info.report,
+        log_folder=diagnostics.log_path.parent if diagnostics.log_path is not None else None,
     )
     install_interrupt_handler(app, window)
     window.show()

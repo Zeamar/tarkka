@@ -21,6 +21,7 @@ from tarkka.core.speech.models import ModelStore
 from tarkka.core.speech.service import SpeechService
 from tarkka.core.subtitles.ffmpeg import FfmpegTools
 from tarkka.core.subtitles.srt import format_srt
+from tarkka.core.timefmt import format_elapsed
 from tarkka.features.api import Feature, FeatureContext
 from tarkka.features.speech.dialogs import RecogniseDialog, SpeechModelsWindow
 
@@ -29,6 +30,8 @@ KEY_MODEL = "model"
 KEY_GPU = "use_gpu"
 KEY_GPU_DEVICE = "gpu_device"
 TITLE = "Speech recognition"
+#: How long "Speech recognised in …" stays on the video: long enough to note the time.
+FINISHED_MESSAGE_MS = 6000
 UNAVAILABLE = (
     "Speech recognition needs FFmpeg with its whisper filter (FFmpeg 8 or newer, built "
     "with whisper.cpp). The FFmpeg found here does not have it.\n\n"
@@ -79,7 +82,11 @@ class SpeechFeature(Feature):
         )
         service.changed.connect(self._update_actions)
         service.failed.connect(self._show_failure)
-        service.finished.connect(lambda: context.show_message("Speech recognised"))
+        service.finished.connect(
+            lambda elapsed: context.show_message(
+                f"Speech recognised in {format_elapsed(elapsed)}", timeout_ms=FINISHED_MESSAGE_MS
+            )
+        )
         service.fell_back.connect(
             lambda _reason: context.show_message(
                 "The graphics card failed: recognising speech on the processor instead"

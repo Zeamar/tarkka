@@ -6,6 +6,23 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Help → System information has an Open log folder button, which shows the
+  log files in the file manager.
+- When speech recognition is done, the message on the video says how long it
+  took. The log records each recognition's model, the processor or card it
+  ran on and its time, and now also a graphics card failure found before
+  the recognition started (a missing Vulkan backend).
+
+### Fixed
+
+- Starting speech recognition again switched the Transcript panel to the
+  file's own subtitles and took the transcript off the video, so it had to
+  be chosen again each time. The panel now shows the new transcript as soon
+  as recognition starts, also the first time, and a transcript that was on
+  the video is shown there again as its first lines come.
+
 ## [0.7.0] - 2026-12-13
 
 Speech recognition on the graphics card, many times faster than on the

@@ -35,6 +35,18 @@ def format_time(
     return f"{minutes:02d}:{secs:02d}{fraction}"
 
 
+def format_elapsed(seconds: float) -> str:
+    """How long something took, for a message: "8.4 s", "1 min 3 s" or "2 h 5 min"."""
+    if seconds < 59.95:
+        return f"{max(0.0, seconds):.1f} s"
+    total = round(seconds)
+    if total < 3600:
+        minutes, secs = divmod(total, 60)
+        return f"{minutes} min {secs} s" if secs else f"{minutes} min"
+    hours, rest = divmod(total, 3600)
+    return f"{hours} h {rest // 60} min" if rest // 60 else f"{hours} h"
+
+
 def needs_hours(duration: float | None) -> bool:
     """True when times within a media of this duration should include hours."""
     return duration is not None and not math.isnan(duration) and duration >= 3600

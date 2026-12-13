@@ -148,12 +148,15 @@ class MainWindow(QMainWindow):
         subtitles: SubtitleStore | None = None,
         features: Iterable[Feature] = (),
         system_report: Callable[[], str] | None = None,
+        log_folder: Path | None = None,
     ) -> None:
         super().__init__()
         self._player = player
         #: Returns the ``--system-info`` report for Help → System information
         #: (no such menu item without it). Called in a worker thread.
         self._system_report = system_report
+        #: Opened by Open log folder in Help → System information.
+        self._log_folder = log_folder
         self._settings = settings if settings is not None else QSettings()
         self._subtitles = subtitles if subtitles is not None else SubtitleStore(player, parent=self)
         self._pending_subtitles: list[Path] = []
@@ -307,8 +310,10 @@ class MainWindow(QMainWindow):
     def show_system_info(self) -> SystemInfoWindow:
         """Help → System information: the ``--system-info`` report, collected when first shown."""
         assert self._system_report is not None
-        report = self._system_report
-        window = self._single_window(SystemInfoWindow, lambda: SystemInfoWindow(report, self))
+        report, folder = self._system_report, self._log_folder
+        window = self._single_window(
+            SystemInfoWindow, lambda: SystemInfoWindow(report, self, log_folder=folder)
+        )
         window.collect()
         window.show()
         window.raise_()

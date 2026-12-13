@@ -67,12 +67,17 @@ like subtitles. It runs on your own computer with OpenAI's Whisper models
   track's language tag when it has one; otherwise detected from the first
   speech) and the model, and press Start. The transcript appears in the
   Transcript panel as **Speech (language)** and grows while the video plays;
-  the panel shows the progress and a Stop button (also Subtitles → Stop
-  recognising speech). Stopping keeps the lines found so far.
+  the panel switches to it and shows the progress and a Stop button (also
+  Subtitles → Stop recognising speech). Stopping keeps the lines found so
+  far. When the transcript is done, a message on the video says how long it
+  took; the log file has the time too, with the model and the processor or
+  card it ran on. Recognising the same file again replaces its transcript.
 - **On the video.** The transcript is also a subtitle track: choose
   **Speech (language)** in the Subtitles menu (or the control bar's
   subtitles button) to show it on the video. While recognition runs, it
-  takes in the new lines every few seconds.
+  takes in the new lines every few seconds. If it was on the video when you
+  start recognising again, the new transcript is shown there as its first
+  lines come.
 - **Speed.** By default, recognition uses the processor, leaving two of
   its threads free. With the Accurate model it takes roughly as long as
   the recording on a typical laptop, and a fraction of that on a fast
@@ -304,7 +309,8 @@ is `tarkka.exe` on Windows (`.\tarkka.exe` in PowerShell) and
 The paths below are for Linux; on Windows, Help → System information shows
 where the same files are (as does `--system-info`, see
 [Command-line options](#command-line-options)). For a bug report, its Copy
-button puts the whole report on the clipboard.
+button puts the whole report on the clipboard, and Open log folder shows the
+log files.
 
 - **Subtitle cache.** Text extracted from videos, and finished speech
   transcripts, are kept in `~/.cache/tarkka/subtitles/` (at most 100 MB).

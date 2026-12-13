@@ -442,7 +442,6 @@ def recognise(
                 else f"FFmpeg failed with exit code {process.returncode}"
             )
         if problem is not None:
-            log.warning("Speech recognition on %s failed: %s", gpu.name, problem)
             raise GpuFailed(problem)
     if process.returncode != 0:
         detail = errors.first_line()

@@ -245,6 +245,50 @@ def test_generated_subtitles_are_listed_shown_and_replaced(
     assert not generated()
 
 
+def test_a_cleared_transcript_returns_to_the_screen(
+    qtbot, player: MpvPlayer, offset_clip: Path
+) -> None:
+    """Recognition started again keeps its transcript on screen (the store with real mpv)."""
+    from tarkka.core.subtitles.model import Cue, SubtitleTrack, TrackKind, TrackStatus
+    from tarkka.core.subtitles.store import SubtitleStore
+
+    def speech(text: str) -> SubtitleTrack:
+        track = SubtitleTrack(
+            key="speech", kind=TrackKind.GENERATED, title="Speech", status=TrackStatus.READY
+        )
+        track.set_cues([Cue(0.5, 2.5, text, text)] if text else [])
+        return track
+
+    def generated() -> list:
+        return [t for t in player.subtitle_tracks if t.generated_key == "speech"]
+
+    store = SubtitleStore(player, tools=None)
+    try:
+        load(qtbot, player, offset_clip)
+        player.pause()
+        qtbot.waitUntil(lambda: len(player.subtitle_tracks) == 2, timeout=TIMEOUT_MS)
+        store.add_track(speech("Hello"))
+        qtbot.waitUntil(lambda: len(generated()) == 1, timeout=TIMEOUT_MS)
+        player.select_subtitle_track(generated()[0].id)
+        qtbot.waitUntil(lambda: player.subtitle_track_id == generated()[0].id, timeout=TIMEOUT_MS)
+
+        store.add_track(speech(""))  # recognition starts again
+        qtbot.waitUntil(lambda: not generated(), timeout=TIMEOUT_MS)
+        qtbot.waitUntil(lambda: player.subtitle_track_id is None, timeout=TIMEOUT_MS)
+        qtbot.wait(100)
+        assert player.subtitle_track_id is None  # mpv shows no other track meanwhile
+
+        store.add_track(speech("Again"))
+        qtbot.waitUntil(
+            lambda: bool(generated()) and player.subtitle_track_id == generated()[0].id,
+            timeout=TIMEOUT_MS,
+        )
+        player.seek(1.5)
+        qtbot.waitUntil(lambda: str(player._mpv.sub_text or "") == "Again", timeout=TIMEOUT_MS)
+    finally:
+        store.shutdown()
+
+
 def test_external_image_subtitles_are_image_based(
     qtbot, player: MpvPlayer, video_clip: Path, tmp_path: Path
 ) -> None:

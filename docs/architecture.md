@@ -536,7 +536,9 @@ does not follow `-copyts` (ADR 0034, follow-ups). `SpeechService` puts the lines
 generated track of the `SubtitleStore` (key `speech`) as they come,
 shifted by `Player.start_time`; the track is `READY` with an `activity`,
 `progress` and `stop`, so the transcript panel lists and searches it while
-it grows and offers Stop. A finished transcript goes to `TranscriptCache`
+it grows and offers Stop. Starting again replaces the track in its place
+and asks for it with `SubtitleStore.request_track()`, which the transcript
+panel follows. A finished transcript goes to `TranscriptCache`
 (`<key>.speech.json` in the subtitle cache folder) and is added again when
 the file is opened. The bundled FFmpeg's whisper filter has a patch that
 skips audio without speech and one that adds beam search
@@ -603,7 +605,10 @@ features: SubtitleStore.add_track()   ┘                          │          
   gets it as a `memory://` subtitle file, replaced as a whole on each
   update; `MpvPlayer` makes one change at a time, waits for the track list
   to report it, and adds a shown track's new text before removing the old,
-  so the selection stays.
+  so the selection stays. A track without cues is taken off the player; if
+  it was shown and is still in the store (a recognition started again), the
+  store selects it again when the player lists it with cues, unless another
+  track was chosen meanwhile.
 - The cache (`core/subtitles/cache.py`) keeps one JSON file per media file in
   `~/.cache/tarkka/subtitles/`, keyed by the file's size, modification time
   and a hash of its first and last megabyte, limited to 100 MB with least
