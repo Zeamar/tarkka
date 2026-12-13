@@ -161,6 +161,7 @@ patches = [
     "whisper-persistent-threadpool.patch",
     "whisper-vad-incremental.patch",
     "whisper-windows-utf8-model-path.patch",
+    "whisper-amx-aligned-free.patch",
 ]
 upstream.github = "ggml-org/whisper.cpp"
 upstream.tag = "v{version}"

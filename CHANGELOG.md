@@ -22,6 +22,10 @@ All notable changes are documented here. The format follows
   be chosen again each time. The panel now shows the new transcript as soon
   as recognition starts, also the first time, and a transcript that was on
   the video is shown there again as its first lines come.
+- Windows: speech recognition on the processor crashed every time on
+  processors with Intel AMX (Xeon from Sapphire Rapids on), with "FFmpeg
+  failed with exit code 3221226356". The fault was in ggml, the library
+  that runs the speech models, which now frees that memory correctly.
 
 ## [0.7.0] - 2026-12-13
 

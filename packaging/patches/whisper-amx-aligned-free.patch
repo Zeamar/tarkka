@@ -1,0 +1,27 @@
+Free the AMX buffer with ggml_aligned_free(), which matches its allocation.
+
+ggml-cpu's AMX buffer type allocates its memory with ggml_aligned_malloc()
+but releases it with free(). On Windows ggml_aligned_malloc() is
+_aligned_malloc(), whose memory only _aligned_free() may release: free()
+corrupts the heap, and Windows ends the process with 0xC0000374
+(STATUS_HEAP_CORRUPTION) when a model whose weights went into the AMX
+buffer is freed. That buffer exists only in the sapphirerapids variant of
+ggml-cpu, which ggml picks on processors with AMX (Intel Xeon from
+Sapphire Rapids on), and whisper models put their F16 weights in it. On
+Linux ggml_aligned_malloc() is posix_memalign(), so free() happens to be
+right there.
+
+Reported upstream as https://github.com/ggml-org/llama.cpp/issues/33655,
+with the same fix; drop this patch once whisper.cpp carries it.
+
+--- a/ggml/src/ggml-cpu/amx/amx.cpp
++++ b/ggml/src/ggml-cpu/amx/amx.cpp
+@@ -43,7 +43,7 @@
+ 
+ // AMX buffer interface
+ static void ggml_backend_amx_buffer_free_buffer(ggml_backend_buffer_t buffer) {
+-    free(buffer->context);
++    ggml_aligned_free(buffer->context, buffer->size);
+ }
+ 
+ static void * ggml_backend_amx_buffer_get_base(ggml_backend_buffer_t buffer) {
