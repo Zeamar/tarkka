@@ -18,6 +18,7 @@ from PySide6.QtCore import (
     Qt,
     QTimer,
     QUrl,
+    Signal,
 )
 from PySide6.QtGui import (
     QAction,
@@ -130,6 +131,25 @@ def sidebar_urls(extra_dir: str) -> list[QUrl]:
             seen.add(candidate)
             urls.append(QUrl.fromLocalFile(candidate))
     return urls
+
+
+class _PanelDock(QDockWidget):
+    """A panel's dock widget that says when the panel is opened or closed.
+
+    ``open_changed`` follows ``not isHidden()``: it is sent for every
+    ``show()``, ``hide()``, ``close()`` and ``restoreState()``, also before
+    the window is first shown. The dock's ``toggleViewAction()`` cannot
+    stand in for it: it follows whether the dock is on screen, so it starts
+    unchecked and never changes for a panel that the saved layout closes
+    before the window first appears.
+    """
+
+    open_changed = Signal(bool)
+
+    def event(self, event: QEvent) -> bool:
+        if event.type() in (QEvent.Type.ShowToParent, QEvent.Type.HideToParent):
+            self.open_changed.emit(not self.isHidden())
+        return super().event(event)
 
 
 class MainWindow(QMainWindow):
@@ -415,7 +435,7 @@ class MainWindow(QMainWindow):
 
         With ``tabbed`` it becomes a tab behind the first dock in the same area.
         """
-        dock = QDockWidget(title, self)
+        dock = _PanelDock(title, self)
         dock.setObjectName(f"panel:{name}")
         dock.setWidget(widget)
         dock_area = {
@@ -437,8 +457,9 @@ class MainWindow(QMainWindow):
         if shortcut:
             toggle.setShortcut(QKeySequence(shortcut))
         toggle.triggered.connect(lambda _checked=False, dock=dock: self.toggle_panel(dock))
-        # Also closed with the dock's own button, or shown by a feature.
-        dock.toggleViewAction().toggled.connect(toggle.setChecked)
+        # Also closed with the dock's own button, shown by a feature, or
+        # closed by the saved layout before the window is shown.
+        dock.open_changed.connect(toggle.setChecked)
         self._panel_actions[dock] = toggle
         view = self.menu("View")
         if self._menu_sections.get("view") != "panels":
