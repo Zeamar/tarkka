@@ -10,6 +10,9 @@ All notable changes are documented here. The format follows
 
 - Help → System information has an Open log folder button, which shows the
   log files in the file manager.
+- Transcript panel: "Scrub line by line" in the panel's options menu moves
+  the list a whole line at a time in scrub mode, one line per wheel notch,
+  so the line the video goes to is always exactly in the middle.
 - When speech recognition is done, the message on the video says how long it
   took. The log records each recognition's model, the processor or card it
   ran on and its time, and now also a graphics card failure found before
@@ -21,9 +24,20 @@ All notable changes are documented here. The format follows
   lighter peak outline was only a few pixels wide there and made the
   waveform look blurred. The outline fades in as the strip is made higher,
   and is fully shown from about 220 pixels.
+- Transcript panel: between lines, the line just shown keeps a thin bar at
+  its left edge, so the list still shows where the video is during a long
+  stretch without subtitles.
+- The Transcript panel keeps the first and last lines in the middle too,
+  with empty room above the first line and below the last.
 
 ### Fixed
 
+- Scrub mode in the Transcript panel: while scrolling, the mark flickered
+  and jumped back and forth between two lines. It followed the fast seeks,
+  which land at the keyframe before a line, often in the line before. The
+  line in the middle of the list now stays marked, drawn in the same frame
+  as the scroll, and the video moves only when that line changes.
+- Scrub mode could not reach the first and last few lines of a transcript.
 - Starting speech recognition again switched the Transcript panel to the
   file's own subtitles and took the transcript off the video, so it had to
   be chosen again each time. The panel now shows the new transcript as soon

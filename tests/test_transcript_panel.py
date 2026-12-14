@@ -7,8 +7,9 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QPoint, QSettings, Qt
-from PySide6.QtWidgets import QAbstractSlider
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QSettings, Qt
+from PySide6.QtGui import QColor, QPalette, QRegion, QWheelEvent
+from PySide6.QtWidgets import QAbstractSlider, QApplication
 
 from tarkka.core.player import SubtitleTrackInfo
 from tarkka.core.subtitles.model import Cue, SubtitleTrack, TrackKind, TrackStatus
@@ -18,6 +19,7 @@ from tarkka.features.transcript import panel as panel_module
 from tarkka.features.transcript.panel import (
     KEY_LANGUAGE,
     KEY_PRE_ROLL,
+    KEY_SCRUB_BY_LINE,
     SCRUB_SETTLE_MS,
     TranscriptPanel,
 )
@@ -83,10 +85,56 @@ def test_follows_and_centres_the_current_line(qtbot, make_panel, player) -> None
     player.report_position(60 * STEP + 2)
     assert panel._cue_model.current_row == 60
     qtbot.waitUntil(lambda: centre_row(panel) == 60)
-    # Between lines the next line is centred, but not marked as playing.
+    # Between lines the next line is centred, but not marked as playing;
+    # the line before keeps a mark, so the list still shows where playback is.
     player.report_position(70 * STEP + 4.5)
     assert panel._cue_model.current_row is None
+    assert panel._cue_model.previous_row == 70
     qtbot.waitUntil(lambda: centre_row(panel) == 71)
+    player.report_position(71 * STEP + 2)
+    assert (panel._cue_model.current_row, panel._cue_model.previous_row) == (71, None)
+
+
+def test_between_lines_the_line_before_keeps_its_accent_bar(qtbot, make_panel, player) -> None:
+    panel = make_panel(make_track("en", "eng"))
+    player.report_position(0.5)  # before the first line: nothing to mark
+    assert (panel._cue_model.current_row, panel._cue_model.previous_row) == (None, None)
+    player.report_position(LINE_COUNT * STEP + 10)  # after the last line
+    assert panel._cue_model.previous_row == LINE_COUNT - 1
+
+    player.report_position(30 * STEP + 2)
+    qtbot.waitUntil(lambda: centre_row(panel) == 30)
+    player.report_position(30 * STEP + 4.5)
+    view = panel._cue_view
+    image = view.viewport().grab().toImage()
+    palette = view.palette()
+    accent = palette.color(QPalette.ColorRole.Highlight)
+    base = palette.color(QPalette.ColorRole.Base)
+    rect = view.visualRect(panel._cue_model.index(30))
+    y = rect.center().y()
+    assert QColor(image.pixel(1, y)) == accent  # the accent bar
+    assert QColor(image.pixel(rect.width() - 2, y)) == base  # but no tinted background
+
+
+def test_the_first_and_last_lines_reach_the_middle(qtbot, make_panel, player) -> None:
+    panel = make_panel(make_track("en", "eng"))
+    view = panel._cue_view
+    middle = view.viewport().height() // 2
+    player.report_position(0.0)
+    qtbot.waitUntil(lambda: centre_row(panel) == 0)
+    assert abs(view.visualRect(panel._cue_model.index(0)).center().y() - middle) <= 1
+    player.report_position(LINE_COUNT * STEP)
+    qtbot.waitUntil(lambda: centre_row(panel) == LINE_COUNT - 1)
+    last = view.visualRect(panel._cue_model.index(LINE_COUNT - 1))
+    assert abs(last.center().y() - middle) <= 1
+
+    # Scrub mode goes to the line in the middle, so it reaches both ends too.
+    panel.set_scrub_mode(True)
+    bar = view.verticalScrollBar()
+    bar.triggerAction(QAbstractSlider.SliderAction.SliderToMinimum)
+    assert player.seeks[-1] == (panel._cue_model.cue(0).start, False)
+    bar.triggerAction(QAbstractSlider.SliderAction.SliderToMaximum)
+    assert player.seeks[-1] == (panel._cue_model.cue(LINE_COUNT - 1).start, False)
 
 
 def test_scrolling_by_hand_pauses_following(qtbot, make_panel, player) -> None:
@@ -150,6 +198,167 @@ def test_scrub_mode_seeks_while_scrolling(qtbot, make_panel, player) -> None:
     qtbot.wait(SCRUB_SETTLE_MS + 150)
     assert player.seeks[-1] == (panel._cue_model.cue(row).start, True)  # then exact, no pre-roll
     assert centre_row(panel) == row  # the list does not jump after the exact seek
+
+
+def land_keyframe_seeks_early(player: FakePlayer, seconds: float = 4.5) -> None:
+    """Make keyframe seeks land this much before their target, as with a real file.
+
+    A line starting at ``n * STEP + 1`` then lands inside line ``n - 1``.
+    """
+
+    def seek(target: float, *, precise: bool = True) -> None:
+        player.seeks.append((target, precise))
+        player.report_position(max(0.0, target if precise else target - seconds))
+
+    player.seek = seek  # type: ignore[method-assign]
+
+
+def test_scrubbing_marks_the_line_in_the_middle(qtbot, make_panel, player) -> None:
+    panel = make_panel(make_track("en", "eng"))
+    panel.set_scrub_mode(True)
+    land_keyframe_seeks_early(player)
+    player.report_position(40 * STEP + 2)
+    qtbot.waitUntil(lambda: centre_row(panel) == 40)
+    player.seeks.clear()
+    bar = panel._cue_view.verticalScrollBar()
+
+    bar.triggerAction(QAbstractSlider.SliderAction.SliderPageStepAdd)
+    row = centre_row(panel)
+    assert player.seeks == [(panel._cue_model.cue(row).start, False)]
+    # The keyframe seek landed in the line before; the aimed line stays marked.
+    assert player.position < panel._cue_model.cue(row).start
+    assert panel._cue_model.current_row == row
+    assert panel._cue_model.previous_row is None
+
+    # Scrolling a few pixels within the same line sends no new seek.
+    bar.setValue(bar.value() + 2)
+    assert centre_row(panel) == row
+    assert player.seeks == [(panel._cue_model.cue(row).start, False)]
+    assert panel._cue_model.current_row == row
+
+    qtbot.wait(SCRUB_SETTLE_MS + 150)
+    assert player.seeks[-1] == (panel._cue_model.cue(row).start, True)
+    assert panel._cue_model.current_row == row
+
+    # A pause and another small scroll in the same line: the video stays.
+    bar.setValue(bar.value() + 2)
+    qtbot.wait(SCRUB_SETTLE_MS + 150)
+    assert len(player.seeks) == 2
+    assert panel._cue_model.current_row == row
+
+
+def is_centred(panel: TranscriptPanel, row: int) -> bool:
+    view = panel._cue_view
+    middle = view.viewport().height() // 2
+    return abs(view.visualRect(panel._cue_model.index(row)).center().y() - middle) <= 1
+
+
+def turn_wheel(panel: TranscriptPanel, delta: int) -> None:
+    viewport = panel._cue_view.viewport()
+    position = QPointF(viewport.width() / 2, viewport.height() / 2)
+    event = QWheelEvent(
+        position, viewport.mapToGlobal(position), QPoint(), QPoint(0, delta),
+        Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+        Qt.ScrollPhase.NoScrollPhase, False,
+    )  # fmt: skip
+    QApplication.sendEvent(viewport, event)
+
+
+def test_scrubbing_line_by_line(qtbot, make_panel, player, settings) -> None:
+    panel = make_panel(make_track("en", "eng"))
+    assert not panel._scrub_by_line_action.isEnabled()  # only in scrub mode
+    panel.set_scrub_mode(True)
+    assert panel._scrub_by_line_action.isEnabled()
+    panel.set_scrub_by_line(True)
+    assert settings.value(KEY_SCRUB_BY_LINE, value_type=bool)
+    player.report_position(40 * STEP + 2)
+    qtbot.waitUntil(lambda: centre_row(panel) == 40)
+    player.seeks.clear()
+
+    def start(row: int) -> float:
+        return panel._cue_model.cue(row).start
+
+    turn_wheel(panel, -120)  # a notch down: the next line, exactly in the middle
+    assert centre_row(panel) == 41 and is_centred(panel, 41)
+    assert player.seeks == [(start(41), False)]
+    assert panel._cue_model.current_row == 41
+    turn_wheel(panel, 240)  # two notches up
+    assert centre_row(panel) == 39 and is_centred(panel, 39)
+    assert player.seeks[-1] == (start(39), False)
+
+    # A fine-grained wheel moves a line once its steps add up to a notch.
+    turn_wheel(panel, -60)
+    assert centre_row(panel) == 39
+    turn_wheel(panel, -60)
+    assert centre_row(panel) == 40 and is_centred(panel, 40)
+
+    # The scroll bar's arrows move a line too.
+    bar = panel._cue_view.verticalScrollBar()
+    bar.triggerAction(QAbstractSlider.SliderAction.SliderSingleStepAdd)
+    assert centre_row(panel) == 41 and is_centred(panel, 41)
+
+    # Dragging the scroll bar or paging rests on whole lines.
+    bar.setSliderDown(True)
+    bar.setValue(bar.value() + 160)
+    row = centre_row(panel)
+    assert row > 41 and is_centred(panel, row)
+    bar.setSliderDown(False)
+    bar.triggerAction(QAbstractSlider.SliderAction.SliderPageStepAdd)
+    paged = centre_row(panel)
+    assert paged > row and is_centred(panel, paged)
+    assert player.seeks[-1] == (start(paged), False)
+    assert panel.following
+
+    qtbot.wait(SCRUB_SETTLE_MS + 150)
+    assert player.seeks[-1] == (start(paged), True)
+
+    # Without scrub mode the wheel scrolls the list as before.
+    panel.set_scrub_mode(False)
+    value = bar.value()
+    turn_wheel(panel, -120)
+    assert bar.value() > value
+    assert not panel.following
+
+
+class PaintRecorder(QObject):
+    """Records the regions that a list view's paints cover."""
+
+    def __init__(self, view) -> None:
+        super().__init__(view)
+        self.regions: list[QRegion] = []
+        view.viewport().installEventFilter(self)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.Paint:
+            self.regions.append(QRegion(event.region()))
+        return False
+
+
+def test_the_paint_after_a_scroll_marks_the_line_it_reached(qtbot, make_panel, player) -> None:
+    # A scroll is drawn by moving the drawn picture and painting only the strip
+    # it uncovers. The newly marked line must be in that same paint, or the
+    # list shows the old line marked for a frame (it did while scrubbing).
+    panel = make_panel(make_track("en", "eng"))
+    panel.set_scrub_mode(True)
+    panel.set_scrub_by_line(True)
+    player.report_position(40 * STEP + 2)
+    qtbot.waitUntil(lambda: centre_row(panel) == 40)
+    view, model = panel._cue_view, panel._cue_model
+    recorder = PaintRecorder(view)
+    qtbot.wait(50)
+    bar = view.verticalScrollBar()
+    step = view.visualRect(model.index(40)).height() * 3 // 2
+    bar.setSliderDown(True)
+    pressed_at = bar.value()
+    for drag in range(1, 6):
+        row = model.current_row
+        recorder.regions.clear()
+        bar.setValue(pressed_at + step * drag)  # a drag sets the value from where it began
+        assert model.current_row != row
+        qtbot.waitUntil(lambda: bool(recorder.regions))
+        marked = QRegion(view.visualRect(model.index(model.current_row)))
+        assert marked.subtracted(recorder.regions[0]).isEmpty()
+    bar.setSliderDown(False)
 
 
 def test_search_lists_hits_and_navigates(qtbot, make_panel, player) -> None:

@@ -38,6 +38,53 @@ Supporting details:
   clicking the video or a list takes focus away from it, so single-key
   shortcuts such as `Space` keep working.
 
+## Follow-up 2026-12-13: scrubbing, the ends of the list, between lines
+
+Scrub mode felt unfinished: while scrolling slowly, the mark flickered on
+and off and jumped back and forth between two lines.
+
+- **While scrubbing, the line in the middle is marked, not the line at the
+  video's position.** The fast seeks go to the keyframe before the line's
+  start; with a keyframe every 10 s, the sample file's lines landed 4 s
+  early, inside the line before or in the gap. The mark followed those
+  positions and came back to the right line with the exact seek 0.2 s
+  after scrolling stopped, so slow scrolling with short pauses alternated
+  between the two. A keyframe seek is now sent only when the line in the
+  middle changes: scrolling a few pixels within the same line, after a
+  pause, no longer sends the video back to the keyframe.
+- **Room above the first line and below the last,** each half the list's
+  height less half that line's height, so every line can reach the middle.
+  Without it the first and last lines stayed at the edges while following,
+  and scrub mode, which goes to the line in the middle, could not reach
+  them at all. The view makes the room (a longer scroll range and a shifted
+  drawing offset), not empty rows in the model, so clicks, search hits and
+  row numbers are untouched. The room follows the list's current height,
+  since Qt may lay the list out in the middle of a call such as `indexAt`,
+  and the view puts the scroll value back after QListView's own layout,
+  which sets a range without the room. The cost is a half-empty list at
+  the start of a file.
+- **Between lines, the line before keeps only the accent bar,** without
+  the tinted background. A full mark would say that the line is on screen;
+  no mark at all left nothing to go by in a long stretch without subtitles.
+  The line centred between lines is still the next one, as above.
+- **Line-by-line scrubbing is an option, off by default.** Whether a list
+  that moves in whole lines feels better than smooth scrolling is a matter
+  of taste and cannot be judged without trying both. With it a wheel notch
+  moves exactly one line (finer wheels add up to a notch), the scroll bar's
+  arrows move a line, and dragging and paging rest on whole lines. The
+  video behaves the same in both modes: it goes to line starts, with one
+  keyframe seek per change of line and an exact seek when scrolling stops;
+  only the list moves differently.
+- **A change of mark is repainted at once, without a layout.** QListView
+  answers every `dataChanged` by laying out all its rows again and repaints
+  them only after that layout, a paint later than a scroll made at the same
+  moment. A scroll is drawn by moving the drawn picture, so for one frame
+  the old line's mark moved up with the text before the new line was
+  marked (visible frame by frame in a 60 fps screen recording). The model
+  sends changes of mark with `MarksRole` as the only role, and the list
+  then repaints those rows at once, without the layout. That also saves
+  laying out every row at each change of line, about 10 ms for 2000 lines.
+
 ## Consequences
 
 - A user who wants the frame exactly at a line can set the pre-roll to

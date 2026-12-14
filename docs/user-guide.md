@@ -31,9 +31,16 @@ download instructions.
 ## Subtitles and the transcript
 
 - **Transcript panel**: the whole subtitle track as a list that follows the
-  video with the current line centred; click a line to jump there. Scrolling
-  by hand pauses following ("Resume following" brings it back); optional
-  scrub mode moves the video while you scroll.
+  video with the current line centred, the first and last lines too; click a
+  line to jump there. Between lines, the line just shown keeps a thin bar at
+  its left edge, so a long stretch without subtitles does not lose your
+  place. Scrolling by hand pauses following ("Resume following" brings it
+  back).
+- **Scrub mode** (the panel's options menu): scrolling moves the video to
+  the line in the middle of the list instead, showing the picture at its
+  start once you stop. With **Scrub line by line** the list moves a whole
+  line at a time, one line per wheel notch, and the line in the middle is
+  always the one the video goes to.
 - **Subtitle search**: case-insensitive, matches inside words ("talo" finds
   "talossa"), hits listed with the lines around them and marked on the seek
   bar; `F3`/`Shift+F3` jump between hits, starting 1.5 s early (adjustable)
