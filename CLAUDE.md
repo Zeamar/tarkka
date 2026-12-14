@@ -103,6 +103,11 @@ as if it were public already; Git history is permanent.
   through a queued signal and never touch tracks or widgets.
 - Panel widgets must not take keyboard focus (`NoFocus`; the search field is
   `ClickFocus`), or single-key shortcuts such as Space stop reaching the player.
+- `QListView` answers every `dataChanged` by laying out all rows again and
+  repaints them only after that layout, a paint later than a scroll made at
+  the same time. Changes that keep a row's size (the transcript's marks)
+  go with `MarksRole` as the only role; `_ListView` repaints those at once
+  (ADR 0009).
 - Features use only their `FeatureContext`; built-ins are the test of the
   plugin interface (ADR 0007).
 - `tarkka.core.subtitles` does not re-export `search`; import from

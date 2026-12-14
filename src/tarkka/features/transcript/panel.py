@@ -2,13 +2,19 @@
 """The transcript panel: a subtitle track as a list that follows the video, plus search.
 
 Following: the line being shown (or, between lines, the next one) is kept in
-the middle of the list. Scrolling the list by hand pauses following, and a
-"Resume following" button brings it back. Any jump made from the panel
-(clicking a line, a search hit, next/previous hit) resumes following too.
+the middle of the list; between lines the line before is marked, so the list
+still shows where playback is. Room above the first line and below the last
+lets every line reach the middle. Scrolling the list by hand pauses
+following, and a "Resume following" button brings it back. Any jump made from
+the panel (clicking a line, a search hit, next/previous hit) resumes
+following too.
 
 Scrub mode: scrolling the list moves the video instead. While the list is
 moving, fast keyframe seeks go to the line in the middle; when scrolling has
-stopped for a moment, an exact seek lands on that line's start.
+stopped for a moment, an exact seek lands on that line's start. The line in
+the middle is marked while scrolling, not the line the keyframe seek lands
+in, which is usually an earlier one. Optionally the list moves by whole
+lines, the line being scrubbed always exactly in the middle.
 
 Search: case-insensitive substring search over the panel's track or all
 tracks. Hits are listed with the lines around them above the transcript, and
@@ -18,9 +24,10 @@ reported through :attr:`TranscriptPanel.hits_changed` for the seek bar.
 from __future__ import annotations
 
 import time
+from collections.abc import Sequence
 
 from PySide6.QtCore import QEvent, QModelIndex, QObject, QPoint, QSignalBlocker, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QActionGroup, QIcon, QKeyEvent, QResizeEvent
+from PySide6.QtGui import QAction, QActionGroup, QIcon, QKeyEvent, QResizeEvent, QWheelEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QAbstractSlider,
@@ -45,12 +52,14 @@ from tarkka.core.subtitles.search import SearchHit, jump_target, next_hit, previ
 from tarkka.core.subtitles.store import SubtitleStore
 from tarkka.features.api import FeatureSettings
 from tarkka.features.transcript.delegates import CueDelegate, HitDelegate
-from tarkka.features.transcript.models import CueListModel, HitListModel
+from tarkka.features.transcript.models import CueListModel, HitListModel, MarksRole
 
 DEFAULT_PRE_ROLL = 1.5
 PRE_ROLL_CHOICES = (0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 5.0)
 #: Scrub mode: how long scrolling must pause before the exact seek.
 SCRUB_SETTLE_MS = 200
+#: The wheel's angle delta for one notch; line-by-line scrubbing moves a line per notch.
+WHEEL_NOTCH = 120
 SEARCH_DELAY_MS = 150
 #: At most this many hits are listed (all are marked on the seek bar).
 MAX_LISTED_HITS = 500
@@ -63,6 +72,7 @@ JUMP_MEMORY_S = 1.0
 
 KEY_PRE_ROLL = "pre_roll"
 KEY_SCRUB = "scrub"
+KEY_SCRUB_BY_LINE = "scrub_by_line"
 KEY_SEARCH_ALL = "search_all_tracks"
 KEY_LANGUAGE = "panel_language"
 KEY_SPLITTER = "splitter"
@@ -133,6 +143,76 @@ class _ListView(QListView):
         super().resizeEvent(event)
         self.resized.emit()
 
+    def dataChanged(
+        self, top_left: QModelIndex, bottom_right: QModelIndex, roles: Sequence[int] = ()
+    ) -> None:
+        if list(roles) == [MarksRole]:
+            # Only marks changed, never a row's size. QListView would lay out
+            # every row again and repaint them only after that layout, a paint
+            # later than a scroll made at the same time: while scrubbing, the
+            # list showed the old line marked for a frame. Repaint them now.
+            QAbstractItemView.dataChanged(self, top_left, bottom_right, roles)
+            return
+        super().dataChanged(top_left, bottom_right, roles)
+
+
+class _CueListView(_ListView):
+    """The transcript list, with room above the first line and below the last.
+
+    The current line is kept in the middle of the list, and the room lets the
+    first and last lines get there too: following centres them like any other
+    line, and scrub mode, which goes to the line in the middle, reaches them.
+    The room belongs to the view; the model has only the lines. It is made by
+    lengthening the scroll range and moving the offset at which rows are
+    drawn, which painting, ``indexAt``, ``visualRect`` and ``scrollTo`` all
+    read.
+    """
+
+    # Class attributes, since Qt calls the overrides below during construction.
+    #: Heights of the first and last rows at the last layout (0 without rows).
+    _first_height = 0
+    _last_height = 0
+    #: True while a layout moves the scroll bar and puts it back (see updateGeometries).
+    adjusting = False
+
+    def room(self) -> tuple[int, int]:
+        """Room above and below: enough to centre the first and the last line.
+
+        Worked out from the viewport's current height, not stored: a resize
+        (such as the "Resume following" button appearing) leaves the layout
+        pending, and Qt may run it in the middle of a call such as
+        ``indexAt``, which must see the same offset throughout.
+        """
+        if not self._first_height:
+            return 0, 0
+        height = self.viewport().height()
+        return max(0, (height - self._first_height) // 2), max(0, (height - self._last_height) // 2)
+
+    def verticalOffset(self) -> int:
+        return super().verticalOffset() - self.room()[0]
+
+    def updateGeometries(self) -> None:
+        # QListView sets a scroll range without the room, which can pull the
+        # value back; it is lengthened and the value put back right after.
+        bar = self.verticalScrollBar()
+        value = bar.value()
+        adjusting, self.adjusting = self.adjusting, True  # layouts can nest
+        try:
+            super().updateGeometries()
+            model = self.model()
+            rows = model.rowCount() if model is not None else 0
+            if rows == 0:
+                self._first_height = self._last_height = 0
+                return
+            self._first_height = self.rectForIndex(model.index(0, 0)).height()
+            self._last_height = self.rectForIndex(model.index(rows - 1, 0)).height()
+            above, below = self.room()
+            content = self.contentsSize().height()
+            bar.setRange(0, max(0, above + content + below - self.viewport().height()))
+            bar.setValue(value)
+        finally:
+            self.adjusting = adjusting
+
 
 class TranscriptPanel(QWidget):
     #: Start times of all current search hits (for seek bar markers).
@@ -157,6 +237,9 @@ class TranscriptPanel(QWidget):
         self._programmatic_scroll = False
         self._user_scroll_pending = False
         self._scrub_moving = False
+        #: The line scrubbing last sent the video to, until playback leaves it.
+        self._scrub_row: int | None = None
+        self._wheel_rest = 0
         self._arrival_target: float | None = None
         self._arrival_deadline = 0.0
         self._last_jump: tuple[float, float] | None = None  # (target, monotonic time)
@@ -165,6 +248,7 @@ class TranscriptPanel(QWidget):
 
         self._pre_roll = float(settings.value(KEY_PRE_ROLL, DEFAULT_PRE_ROLL, float))
         self._scrub = bool(settings.value(KEY_SCRUB, False, bool))
+        self._scrub_by_line = bool(settings.value(KEY_SCRUB_BY_LINE, False, bool))
         self._search_all = bool(settings.value(KEY_SEARCH_ALL, False, bool))
 
         self._build_ui()
@@ -216,6 +300,14 @@ class TranscriptPanel(QWidget):
         self._settings.set_value(KEY_SCRUB, self._scrub)
         with QSignalBlocker(self._scrub_action):
             self._scrub_action.setChecked(self._scrub)
+        self._scrub_by_line_action.setEnabled(self._scrub)
+
+    def set_scrub_by_line(self, enabled: bool) -> None:
+        """In scrub mode, move the list by whole lines instead of smoothly."""
+        self._scrub_by_line = bool(enabled)
+        self._settings.set_value(KEY_SCRUB_BY_LINE, self._scrub_by_line)
+        with QSignalBlocker(self._scrub_by_line_action):
+            self._scrub_by_line_action.setChecked(self._scrub_by_line)
 
     def set_search_all_tracks(self, enabled: bool) -> None:
         self._search_all = bool(enabled)
@@ -283,7 +375,7 @@ class TranscriptPanel(QWidget):
         self._hit_view.setItemDelegate(HitDelegate(self._hit_view))
 
         self._cue_model = CueListModel(self)
-        self._cue_view = _ListView()
+        self._cue_view = _CueListView()
         self._cue_view.setModel(self._cue_model)
         self._cue_view.setItemDelegate(CueDelegate(self._cue_view))
         self._cue_view.viewport().installEventFilter(self)
@@ -356,6 +448,14 @@ class TranscriptPanel(QWidget):
         self._scrub_action.setCheckable(True)
         self._scrub_action.setChecked(self._scrub)
         self._scrub_action.toggled.connect(self.set_scrub_mode)
+        self._scrub_by_line_action = menu.addAction("Scrub line by line")
+        self._scrub_by_line_action.setCheckable(True)
+        self._scrub_by_line_action.setChecked(self._scrub_by_line)
+        self._scrub_by_line_action.setEnabled(self._scrub)
+        self._scrub_by_line_action.setToolTip(
+            "Scrolling moves the list a whole line at a time, the line in the middle"
+        )
+        self._scrub_by_line_action.toggled.connect(self.set_scrub_by_line)
         self._search_all_action = menu.addAction("Search all tracks")
         self._search_all_action.setCheckable(True)
         self._search_all_action.setChecked(self._search_all)
@@ -503,6 +603,9 @@ class TranscriptPanel(QWidget):
         ):
             self._cue_model.set_track(shown)
             self._last_focus_row = None
+            self._scrub_timer.stop()
+            self._scrub_moving = False
+            self._scrub_row = None
             self._update_hit_rows()
             self._follow(self._player.position, force=True)
 
@@ -533,10 +636,17 @@ class TranscriptPanel(QWidget):
         if track is None or not track.cues:
             self._cue_model.set_current_row(None)
             return
-        self._cue_model.set_current_row(track.active_index(seconds))
-        if not self._following or self._scrub_moving:
-            return
+        if self._scrub_moving:
+            return  # the line being scrubbed stays marked; keyframe seeks land before it
+        before = track.index_started_before(seconds)
+        self._cue_model.set_current_row(
+            track.active_index(seconds), previous=before if before >= 0 else None
+        )
         row = track.focus_index(seconds)
+        if row != self._scrub_row:
+            self._scrub_row = None  # playback or a seek has left the scrubbed line
+        if not self._following:
+            return
         if row is not None and (force or row != self._last_focus_row):
             self._last_focus_row = row
             self._centre_row(row)
@@ -567,12 +677,27 @@ class TranscriptPanel(QWidget):
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if watched is self._cue_view.viewport() and event.type() == QEvent.Type.Wheel:
+            if self._scrubbing_by_line():
+                assert isinstance(event, QWheelEvent)
+                self._scrub_wheel(event.angleDelta().y())
+                return True  # the list moves by whole lines, not by the wheel's pixels
             self._mark_user_scroll()
         return super().eventFilter(watched, event)
 
     def _on_scroll_action(self, action: int) -> None:
-        if action != QAbstractSlider.SliderAction.SliderNoAction.value:
-            self._mark_user_scroll()
+        if action == QAbstractSlider.SliderAction.SliderNoAction.value:
+            return
+        steps = {
+            QAbstractSlider.SliderAction.SliderSingleStepAdd.value: 1,
+            QAbstractSlider.SliderAction.SliderSingleStepSub.value: -1,
+        }
+        if self._scrubbing_by_line() and action in steps:
+            # The scroll bar's arrows move a whole line rather than a few pixels.
+            bar = self._cue_view.verticalScrollBar()
+            bar.setSliderPosition(bar.value())
+            self._scrub_lines(steps[action])
+            return
+        self._mark_user_scroll()
 
     def _mark_user_scroll(self) -> None:
         """The next scroll value change comes from the user (wheel, scroll bar)."""
@@ -585,42 +710,84 @@ class TranscriptPanel(QWidget):
         self._user_scroll_pending = False
 
     def _on_scroll_value_changed(self, _value: int) -> None:
+        if self._cue_view.adjusting:
+            return  # a layout moving the list and putting it back
         user = self._user_scroll_pending or self._cue_view.verticalScrollBar().isSliderDown()
         self._user_scroll_pending = False
         if self._programmatic_scroll or not user or self._cue_model.rowCount() == 0:
             return
-        if self._scrub:
-            self._scrub_to_centre(precise=False)
-        else:
+        if not self._scrub:
             self._set_following(False)
-
-    def _row_at_centre(self) -> int | None:
-        viewport = self._cue_view.viewport()
-        index = self._cue_view.indexAt(QPoint(viewport.width() // 2, viewport.height() // 2))
-        if index.isValid():
-            return index.row()
-        rows = self._cue_model.rowCount()
-        return rows - 1 if rows else None
-
-    def _scrub_to_centre(self, *, precise: bool) -> None:
+            return
         row = self._row_at_centre()
         if row is None:
             return
-        target = self._cue_model.cue(row).start
-        if precise:
-            self._scrub_moving = False
-            self._last_focus_row = row
-            self._await_arrival(target)
-            self._cue_model.set_current_row(row)
-            self._player.seek(target, precise=True)
-        else:
-            self._scrub_moving = True
-            self._set_following(True)
-            self._player.seek(target, precise=False)
-            self._scrub_timer.start()
+        if self._scrub_by_line:
+            self._centre_row(row)  # the list rests on whole lines, also while dragged
+        self._scrub_to(row)
+
+    def _row_at_centre(self) -> int | None:
+        rows = self._cue_model.rowCount()
+        if not rows:
+            return None
+        self._cue_view.executeDelayedItemsLayout()  # rows where they are drawn next
+        viewport = self._cue_view.viewport()
+        centre = QPoint(viewport.width() // 2, viewport.height() // 2)
+        index = self._cue_view.indexAt(centre)
+        if index.isValid():
+            return index.row()
+        first = self._cue_view.visualRect(self._cue_model.index(0))
+        return 0 if centre.y() < first.top() else rows - 1
+
+    def _scrubbing_by_line(self) -> bool:
+        return self._scrub and self._scrub_by_line and self._cue_model.rowCount() > 0
+
+    def _scrub_wheel(self, delta: int) -> None:
+        """Line-by-line scrubbing: a line per wheel notch, also from fine-grained wheels."""
+        if (delta > 0) != (self._wheel_rest > 0):
+            self._wheel_rest = 0  # the direction changed
+        self._wheel_rest += delta
+        notches = int(self._wheel_rest / WHEEL_NOTCH)  # rounds towards zero
+        if notches:
+            self._wheel_rest -= notches * WHEEL_NOTCH
+            self._scrub_lines(-notches)  # turning the wheel up goes back
+
+    def _scrub_lines(self, steps: int) -> None:
+        start = self._row_at_centre()
+        if start is None:
+            return
+        row = min(self._cue_model.rowCount() - 1, max(0, start + steps))
+        self._centre_row(row)
+        self._scrub_to(row)
+
+    def _scrub_to(self, row: int) -> None:
+        """Scrolling in scrub mode reached this line: go there, exactly once scrolling stops.
+
+        The line is marked at once. A fast keyframe seek goes there while the
+        list moves, and only when the line changes; the exact seek follows
+        when scrolling has stopped for a moment.
+        """
+        self._set_following(True)
+        if row == self._scrub_row:
+            if self._scrub_moving:
+                self._scrub_timer.start()  # still on the way: wait for scrolling to stop
+            return  # the video is at this line already
+        self._scrub_row = row
+        self._scrub_moving = True
+        self._cue_model.set_current_row(row)
+        self._player.seek(self._cue_model.cue(row).start, precise=False)
+        self._scrub_timer.start()
 
     def _on_scrub_settled(self) -> None:
-        self._scrub_to_centre(precise=True)
+        row = self._scrub_row
+        if not self._scrub_moving or row is None or row >= self._cue_model.rowCount():
+            self._scrub_moving = False
+            return
+        target = self._cue_model.cue(row).start
+        self._scrub_moving = False
+        self._last_focus_row = row
+        self._await_arrival(target)
+        self._player.seek(target, precise=True)
 
     # -- jumps -----------------------------------------------------------------------
 
@@ -630,6 +797,7 @@ class TranscriptPanel(QWidget):
         self._last_jump = (target, time.monotonic())
         self._scrub_timer.stop()
         self._scrub_moving = False
+        self._scrub_row = None
         self._set_following(True)
         self._await_arrival(target)
         self._player.seek(target, precise=True)

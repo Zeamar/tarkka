@@ -40,9 +40,10 @@ def _blend(base: QColor, tint: QColor, amount: float) -> QColor:
 class CueDelegate(QStyledItemDelegate):
     """A transcript line: start time in a fixed column, then the wrapped text.
 
-    The playing line has an accent bar and a tinted background; lines with
-    search hits are tinted in the match colour; the clicked line uses the
-    normal selection colours.
+    The playing line has an accent bar and a tinted background; between lines
+    the line before keeps only the accent bar, so the list still shows where
+    playback is. Lines with search hits are tinted in the match colour; the
+    clicked line uses the normal selection colours.
     """
 
     def __init__(self, view: QAbstractItemView) -> None:
@@ -76,6 +77,7 @@ class CueDelegate(QStyledItemDelegate):
         palette = option.palette
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         current = isinstance(model, CueListModel) and model.current_row == row
+        previous = isinstance(model, CueListModel) and model.previous_row == row
         hit = isinstance(model, CueListModel) and model.is_hit_row(row)
 
         painter.save()
@@ -88,7 +90,7 @@ class CueDelegate(QStyledItemDelegate):
             painter.fillRect(rect, _blend(base, accent, 0.22))
         elif hit:
             painter.fillRect(rect, _blend(base, MATCH_COLOUR, 0.18))
-        if current:
+        if current or previous:
             accent_colour = (
                 palette.color(QPalette.ColorRole.HighlightedText) if selected else accent
             )

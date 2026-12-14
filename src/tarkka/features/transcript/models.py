@@ -12,18 +12,27 @@ from tarkka.core.timefmt import format_time, needs_hours
 CueRole = Qt.ItemDataRole.UserRole + 1
 HitRole = Qt.ItemDataRole.UserRole + 2
 TimeTextRole = Qt.ItemDataRole.UserRole + 3
+#: The only role in ``dataChanged`` when only a row's marks changed (playing,
+#: previous, hit): it looks different but keeps its text and size. The data
+#: itself is read from the model (``current_row`` etc.), not by this role.
+MarksRole = Qt.ItemDataRole.UserRole + 4
 
 _Index = QModelIndex | QPersistentModelIndex
 
 
 class CueListModel(QAbstractListModel):
-    """The cues of one track. Knows which row is playing and which rows contain hits."""
+    """The cues of one track. Knows which row is playing and which rows contain hits.
+
+    Between lines no row is playing; the line before the position is then the
+    previous row, so the list still shows where playback is.
+    """
 
     def __init__(self, parent: object = None) -> None:
         super().__init__(parent)
         self._track: SubtitleTrack | None = None
         self._cues: list[Cue] = []
         self._current: int | None = None
+        self._previous: int | None = None
         self._hit_rows: frozenset[int] = frozenset()
         self._show_hours = False
 
@@ -35,12 +44,18 @@ class CueListModel(QAbstractListModel):
     def current_row(self) -> int | None:
         return self._current
 
+    @property
+    def previous_row(self) -> int | None:
+        """The line before the position, marked while no line is shown."""
+        return self._previous
+
     def set_track(self, track: SubtitleTrack | None) -> None:
         """Show this track's cues (call again after its cues changed)."""
         self.beginResetModel()
         self._track = track
         self._cues = list(track.cues) if track is not None else []
         self._current = None
+        self._previous = None
         self._hit_rows = frozenset()
         self._show_hours = bool(self._cues) and needs_hours(self._cues[-1].end)
         self.endResetModel()
@@ -62,14 +77,18 @@ class CueListModel(QAbstractListModel):
                 self.dataChanged.emit(self.index(0), self.index(last))
         return True
 
-    def set_current_row(self, row: int | None) -> None:
-        if row == self._current:
+    def set_current_row(self, row: int | None, *, previous: int | None = None) -> None:
+        """Mark the playing row, or between lines (``row`` None) the ``previous`` one."""
+        if row is not None:
+            previous = None
+        if (row, previous) == (self._current, self._previous):
             return
-        previous, self._current = self._current, row
-        for changed in (previous, row):
-            if changed is not None and 0 <= changed < len(self._cues):
-                index = self.index(changed)
-                self.dataChanged.emit(index, index)
+        changed = {self._current, self._previous, row, previous}
+        self._current, self._previous = row, previous
+        for changed_row in changed:
+            if changed_row is not None and 0 <= changed_row < len(self._cues):
+                index = self.index(changed_row)
+                self.dataChanged.emit(index, index, [MarksRole])
 
     def is_hit_row(self, row: int) -> bool:
         return row in self._hit_rows
@@ -79,7 +98,7 @@ class CueListModel(QAbstractListModel):
             return
         self._hit_rows = frozenset(rows)
         if self._cues:
-            self.dataChanged.emit(self.index(0), self.index(len(self._cues) - 1))
+            self.dataChanged.emit(self.index(0), self.index(len(self._cues) - 1), [MarksRole])
 
     def cue(self, row: int) -> Cue:
         return self._cues[row]
