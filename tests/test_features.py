@@ -224,6 +224,35 @@ def test_the_panel_action_follows_the_dock(qtbot, settings) -> None:
     window.close()
 
 
+def test_the_panel_actions_match_the_panels_after_a_restart(qtbot, settings) -> None:
+    """Panels closed at quit stay closed and unchecked; the others stay open and checked."""
+    from tarkka.features.audio_meter import AudioMeterFeature
+    from tarkka.features.waveform import WaveformFeature
+
+    window, _player = make_window(qtbot, settings, builtin_features())
+    transcript, picture, bookmarks, audio = window.panels
+    picture.close()  # the dock's own close button
+    window.panel_action(bookmarks).trigger()  # behind the transcript: comes forward
+    window.panel_action(bookmarks).trigger()  # and closes
+    assert picture.isHidden() and bookmarks.isHidden()
+    (meter,) = (f for f in window.features if isinstance(f, AudioMeterFeature))
+    (waveform,) = (f for f in window.features if isinstance(f, WaveformFeature))
+    meter.action.trigger()  # off
+    waveform.action.trigger()  # on
+    window.close()
+
+    again, _player = make_window(qtbot, settings, builtin_features())
+    open_panels = {dock.windowTitle() for dock in again.panels if dock.isVisible()}
+    assert open_panels == {transcript.windowTitle(), audio.windowTitle()}
+    for dock in again.panels:
+        assert again.panel_action(dock).isChecked() == dock.isVisible(), dock.windowTitle()
+    (meter,) = (f for f in again.features if isinstance(f, AudioMeterFeature))
+    (waveform,) = (f for f in again.features if isinstance(f, WaveformFeature))
+    assert not meter.action.isChecked() and meter.meter is not None and meter.meter.isHidden()
+    assert waveform.action.isChecked()
+    again.close()
+
+
 def test_search_marks_the_seek_bar(qtbot, settings) -> None:
     feature = TranscriptFeature()
     window, player = make_window(qtbot, settings, [feature])

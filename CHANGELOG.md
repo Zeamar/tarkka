@@ -33,6 +33,9 @@ All notable changes are documented here. The format follows
   processors with Intel AMX (Xeon from Sapphire Rapids on), with "FFmpeg
   failed with exit code 3221226356". The fault was in ggml, the library
   that runs the speech models, which now frees that memory correctly.
+- After a restart, the View menu showed panels that had been closed, such
+  as Picture or Bookmarks, as checked, although they stayed closed. Their
+  entries now match the panels from the start.
 
 ## [0.7.0] - 2026-12-13
 
