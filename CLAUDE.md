@@ -215,6 +215,14 @@ as if it were public already; Git history is permanent.
   reports `track-list` before `sid`, so read `sid` from mpv when
   the selection matters right after a change, and make the next change
   only once the track list shows the last one.
+- FFmpeg draws bitmap subtitles as frames (sub2video) on a canvas sized
+  from the subtitle stream, or from the largest video stream when the
+  stream has no size, as DVB tracks in Matroska and MPEG-TS have not. SD
+  DVB subtitles over HD video then crash FFmpeg 6.1 and are stretched by
+  9.1; give `-canvas_size` (720x576 without a display definition segment).
+  `format=gray` ignores transparency, so apply it first
+  (`premultiply=inplace=1`). FFmpeg's `ocr` filter has an ASCII-only
+  default whitelist; pass `whitelist=` (ADR 0038).
 - ggml's Vulkan backend lies in `ggml-vulkan/` next to FFmpeg, where ggml
   does not look; only a run on the graphics card names it in
   `GGML_BACKEND_PATH`, and every other FFmpeg run removes that variable, so
