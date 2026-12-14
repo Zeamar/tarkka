@@ -102,7 +102,7 @@ Requirement IDs are stable; status is updated as work progresses.
 | ID | Requirement | Status |
 |----|-------------|--------|
 | P5.1 | Speech recognition (Whisper) to create a searchable transcript for videos without subtitles; can also be saved as SRT and shown on the video, also while it grows. | done ([ADR 0034](decisions/0034-speech-recognition.md), [ADR 0035](decisions/0035-generated-subtitles-on-screen.md), [ADR 0036](decisions/0036-thorough-speech-model.md)) |
-| P5.2 | OCR for image-based subtitle tracks so they become searchable. | idea |
+| P5.2 | OCR for image-based subtitle tracks so they become searchable. | in progress ([ADR 0038](decisions/0038-text-recognition-of-image-subtitles.md): the approach and the test media; recognition follows) |
 | P5.3 | Own enhancement filters as GPU shaders (levels, local contrast / CLAHE, denoise), with a split view comparing original and processed. | idea |
 | P5.4 | Separate magnifier window: whole frame in the main view, a magnified detail in another. | idea |
 | P5.5 | Subtitle style: size, colour, font. | idea |

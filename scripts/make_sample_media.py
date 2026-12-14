@@ -17,11 +17,13 @@ Files created:
   plays a steady tone at its own level, 6 dB quieter than the one before
   (see ``SURROUND_CHANNELS``), so the audio level meter shows a staircase in
   channel order and the media information shows a 5.1 track.
-- ``dvd-subtitles.mkv``: 3 minutes of DVD-sized video with three image-based
-  DVD subtitle tracks (Danish, Dutch, English), as in DVD rips. The
-  subtitles are white bars at the times of the lines in ``subtitled.mkv``;
-  they are built by ``tests/vobsub.py``, since FFmpeg cannot turn text into
-  bitmap subtitles.
+- ``dvd-subtitles.mkv``: 3 minutes of DVD-sized video with image-based DVD
+  subtitle tracks in English and Finnish, as in DVD rips: the lines of
+  ``subtitled.mkv`` drawn as pictures by ``tests/vobsub.py``, since FFmpeg
+  cannot turn text into bitmap subtitles.
+- ``dvb-subtitles.ts``: the same Finnish pictures as DVB subtitles of SD size
+  over 1280x720 video, with a timeline that starts at 10 minutes, as in TV
+  recordings.
 
 Usage: python scripts/make_sample_media.py [output-directory]
 """
@@ -29,6 +31,7 @@ Usage: python scripts/make_sample_media.py [output-directory]
 from __future__ import annotations
 
 import importlib.util
+import os
 import shutil
 import subprocess
 import sys
@@ -192,22 +195,43 @@ def main() -> int:
     )  # fmt: skip
 
     print("Creating dvd-subtitles.mkv …")
+    # The subtitle pictures are drawn with Qt.
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtGui import QGuiApplication
+
+    _app = QGuiApplication.instance() or QGuiApplication([])  # kept alive while drawing
     cues = [(2.0 + number * CUE_INTERVAL, CUE_LENGTH) for number in range(len(LINES))]
-    index = vobsub_writer()(out / "_dvd", cues, size=(720, 480))
-    languages = ("dan", "dut", "eng")
-    tracks: list[str] = []
-    for number, language in enumerate(languages):
-        tracks += ["-map", f"{number + 2}:s", f"-metadata:s:s:{number}", f"language={language}"]
+    write_vobsub = vobsub_writer()
+    indexes = [
+        write_vobsub(
+            out / f"_dvd-{code}", cues, size=(720, 576), language=code,
+            texts=[texts[number] for texts in LINES],
+        )
+        for number, code in enumerate(("en", "fi"))
+    ]  # fmt: skip
     ffmpeg(
-        "-f", "lavfi", "-i", f"testsrc2=size=720x480:rate=25:duration={DURATION}",
+        "-f", "lavfi", "-i", f"testsrc2=size=720x576:rate=25:duration={DURATION}",
         "-f", "lavfi", "-i", beep,
-        *(["-i", str(index)] * len(languages)),
-        "-map", "0:v", "-map", "1:a", *tracks,
+        "-i", str(indexes[0]), "-i", str(indexes[1]),
+        "-map", "0:v", "-map", "1:a", "-map", "2:s", "-map", "3:s",
         *codec, "-c:a", "aac", "-b:a", "64k", "-af", "volume=0.15", "-c:s", "copy",
+        "-metadata:s:s:0", "language=eng", "-metadata:s:s:1", "language=fin",
         str(out / "dvd-subtitles.mkv"),
     )  # fmt: skip
-    index.unlink()
-    index.with_suffix(".sub").unlink()
+
+    print("Creating dvb-subtitles.ts …")
+    ffmpeg(
+        "-f", "lavfi", "-i", f"testsrc2=size=1280x720:rate=25:duration={DURATION}",
+        "-f", "lavfi", "-i", beep,
+        "-i", str(indexes[1]),
+        "-map", "0:v", "-map", "1:a", "-map", "2:s",
+        *codec, "-c:a", "aac", "-b:a", "64k", "-af", "volume=0.15", "-c:s", "dvbsub",
+        "-metadata:s:s:0", "language=fin", "-output_ts_offset", "600",
+        str(out / "dvb-subtitles.ts"),
+    )  # fmt: skip
+    for index in indexes:
+        index.unlink()
+        index.with_suffix(".sub").unlink()
 
     en.unlink()
     fi.unlink()

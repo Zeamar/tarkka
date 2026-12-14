@@ -694,8 +694,10 @@ folders; `tarkka --system-info` lists them.
   clips that FFmpeg generates on the fly, including clips with embedded
   subtitle tracks and shifted timestamps; no media files are stored in the
   repository. FFmpeg cannot make bitmap subtitles from text, so
-  `tests/vobsub.py` writes DVD subtitles (VobSub `.idx`/`.sub`) that FFmpeg
-  then muxes into a clip as `dvd_subtitle` tracks.
+  `tests/vobsub.py` writes DVD subtitles (VobSub `.idx`/`.sub`), bars or
+  text drawn with Qt, that FFmpeg then muxes into a clip as `dvd_subtitle`
+  tracks or turns into `dvb_subtitle` ones
+  ([ADR 0038](decisions/0038-text-recognition-of-image-subtitles.md)).
 - The `offscreen` platform cannot composite a `QOpenGLWidget` into its window,
   so tests check rendering with `QOpenGLWidget.grabFramebuffer()`. Checking the
   composited window needs a real display (`QT_QPA_PLATFORM=xcb`).
@@ -706,5 +708,5 @@ folders; `tarkka --system-info` lists them.
 - `scripts/make_sample_media.py` generates longer sample videos for manual
   testing: subtitle tracks, a dark frame for zoom and adjustments, and a 5.1
   file whose channels play at levels 6 dB apart, so the level meter shows a
-  staircase in channel order, and a file with image-based DVD subtitle
-  tracks.
+  staircase in channel order, and files with image-based DVD and DVB
+  subtitle tracks.
