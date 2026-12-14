@@ -1,0 +1,19 @@
+Link Winsock as ws2_32, the name of mingw-w64's import library.
+
+Tesseract links Ws2_32 on Windows. The linker finds it whatever its case
+on Windows, but a mingw-w64 cross build on Linux looks for libWs2_32.a
+on a case-sensitive file system, where mingw-w64 has libws2_32.a.
+
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -380,7 +380,9 @@
+     set(LIB_pthread pthread)
+   endif()
+ elseif(WIN32)
+-  set(LIB_Ws2_32 Ws2_32)
++  # Changed for Tarkka: the name of mingw-w64's import library, which a cross
++  # build on a case-sensitive file system must spell as it is.
++  set(LIB_Ws2_32 ws2_32)
+ endif()
+ 
+ add_definitions("-DCMAKE_BUILD")

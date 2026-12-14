@@ -116,3 +116,21 @@ def test_the_ggml_vulkan_backend_must_be_built(
         build_media.ggml_vulkan_backend(build)
     backend = make_library(build.prefix, relative, b"")
     assert build_media.ggml_vulkan_backend(build) == backend
+
+
+def test_ffmpeg_with_tesseract_is_built_and_licensed_as_lgpl_3(tmp_path: Path, monkeypatch) -> None:
+    # Tesseract's Apache licence is compatible with version 3 of the LGPL
+    # only, and FFmpeg's configure does not enforce that (ADR 0038).
+    monkeypatch.setattr(build_media, "MEDIA", tmp_path)
+    commands: list[list[str]] = []
+    monkeypatch.setattr(build_media, "run", lambda command, env, cwd=None: commands.append(command))
+    build_media.build_ffmpeg(build_media.Build("linux"))
+    configure = commands[0]
+    assert configure[0].endswith("configure")
+    assert {"--enable-libtesseract", "--enable-version3"} <= set(configure)
+    entries = build_media.media_entries()
+    assert entries["tesseract"]["licence"] == "Apache-2.0"
+    assert entries["ffmpeg"]["licence"] == "LGPL-3.0-or-later"
+    assert "COPYING.LGPLv3" in entries["ffmpeg"]["licences"]
+    order = list(entries)
+    assert order.index("leptonica") < order.index("tesseract") < order.index("ffmpeg")

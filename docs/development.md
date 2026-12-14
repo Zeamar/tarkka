@@ -59,7 +59,12 @@ them natively for Linux against the libraries every Linux desktop has
 ([ADR 0031](decisions/0031-linux-media-libraries-from-source.md)), both on
 Ubuntu 24.04. FFmpeg includes whisper.cpp for speech recognition; both
 have small patches of Tarkka's own in `packaging/patches/`
-([ADR 0034](decisions/0034-speech-recognition.md)). Every release attaches
+([ADR 0034](decisions/0034-speech-recognition.md)). It also includes
+Tesseract with its image library Leptonica, for the `ocr` filter that
+recognises the text of image subtitles
+([ADR 0038](decisions/0038-text-recognition-of-image-subtitles.md));
+Tesseract's Apache licence makes the bundled FFmpeg LGPL version 3
+(`--enable-version3`). Every release attaches
 those archives, the patches and the script as
 `tarkka-<version>-media-sources.tar`. To update a library, change its
 version, URL and checksum there; the jobs' caches are keyed on those files
@@ -91,9 +96,10 @@ build/venv/bin/python packaging/build.py      # → dist/Tarkka-<version>-x86_64
 there.
 
 Running from source uses the system's libmpv and FFmpeg. Speech
-recognition needs FFmpeg 8 or newer built with whisper.cpp, which Ubuntu
-24.04's FFmpeg 6.1 is not; to run the program with the FFmpeg built for the
-AppImage (it finds its libraries next to itself):
+recognition needs FFmpeg 8 or newer built with whisper.cpp, and text
+recognition of image subtitles an FFmpeg built with Tesseract; Ubuntu
+24.04's FFmpeg 6.1 has neither. To run the program with the FFmpeg built for
+the AppImage (it finds its libraries next to itself):
 
 ```bash
 PATH="$PWD/build/media/linux/out:$PATH" .venv/bin/tarkka
@@ -120,6 +126,20 @@ speech with `TARKKA_TEST_FFMPEG`'s libflite, which Ubuntu's FFmpeg has;
 `TARKKA_TEST_SPEECH_CLIP` names a clip made beforehand instead
 (`python3 -m tests.speech_clip OUTPUT`), as in the Windows job, whose
 bundled FFmpeg has no libflite.
+
+The text recognition test (`tests/test_ocr_filter.py`) needs an FFmpeg
+with the `ocr` filter, which Ubuntu's does not have, and
+`TARKKA_TEST_TESSDATA`, a folder with Tesseract's `fin.traineddata` and
+`eng.traineddata` from tessdata_fast. Ubuntu's `tesseract-ocr-fin` and
+`tesseract-ocr-eng` packages install the same files as the release workflow
+downloads, so locally:
+
+```bash
+TARKKA_TEST_TESSDATA=/usr/share/tesseract-ocr/5/tessdata \
+PATH="$PWD/build/media/linux/out:$PATH" .venv/bin/python -m pytest tests/test_ocr_filter.py
+```
+
+It copies the models into a folder named `Tärkeä`, as the speech test does.
 
 A release: set the version in `src/tarkka/__init__.py`, date its section in
 `CHANGELOG.md`, commit, and push a tag `v<version>`; the workflow then creates

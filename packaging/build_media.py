@@ -19,7 +19,8 @@ Tarkka needs is built: no Lua, JavaScript, network protocols, Vulkan
 rendering or encoders from outside FFmpeg. FFmpeg includes whisper.cpp for
 its speech recognition filter (ADR 0034), with ggml's Vulkan backend for
 recognition on a graphics card (ADR 0037), whose shaders the build
-machine's glslc compiles.
+machine's glslc compiles, and Tesseract with Leptonica for its text
+recognition filter (ADR 0038), which makes it LGPL version 3.
 
 Results in build/media/:
 
@@ -260,10 +261,33 @@ def build_autotools(build: Build, key: str, *options: str) -> None:
     run(["make", "install"], build.env(), cwd=directory)
 
 
+def build_cmake(build: Build, key: str, *options: str) -> None:
+    """A CMake project as shared libraries, with ninja; cross-compiled for Windows."""
+    print(f"== {key}", flush=True)
+    directory = fresh_build_dir(build, key)
+    env = build.env()
+    # Some projects record the commit of the Git checkout around their
+    # source, which would be Tarkka's: the build folder is inside it.
+    env["GIT_CEILING_DIRECTORIES"] = str(build.sources)
+    toolchain = build.work / "toolchain.cmake"
+    cross = [f"-DCMAKE_TOOLCHAIN_FILE={toolchain}"] if build.platform == "windows" else []
+    run(
+        ["cmake", "-S", str(build.sources / key), "-B", str(directory), "-G", "Ninja",
+         "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_INSTALL_PREFIX={build.prefix}",
+         "-DCMAKE_INSTALL_LIBDIR=lib", "-DBUILD_SHARED_LIBS=ON", *cross, *options],
+        env,
+    )  # fmt: skip
+    run(["cmake", "--build", str(directory), f"-j{JOBS}"], env)
+    run(["cmake", "--install", str(directory)], env)
+
+
 def build_ffmpeg(build: Build, *options: str) -> None:
     """FFmpeg's own decoders, demuxers and filters; only the named external parts.
 
-    whisper.cpp must be built before it, for the whisper filter (ADR 0034).
+    whisper.cpp must be built before it, for the whisper filter (ADR 0034),
+    and Tesseract for the ocr filter (ADR 0038). Tesseract's Apache licence
+    is compatible with version 3 of the LGPL only, which ``--enable-version3``
+    chooses; FFmpeg's configure does not ask for it.
     """
     print("== ffmpeg", flush=True)
     directory = fresh_build_dir(build, "ffmpeg")
@@ -274,12 +298,58 @@ def build_ffmpeg(build: Build, *options: str) -> None:
          # The only device is lavfi: the tests make their media with -f lavfi.
          "--disable-indevs", "--disable-outdevs", "--enable-indev=lavfi",
          "--enable-zlib", "--enable-iconv", "--enable-libdav1d", "--enable-whisper",
+         "--enable-libtesseract", "--enable-version3",
          f"--extra-cflags=-I{build.prefix}/include", f"--extra-ldflags=-L{build.prefix}/lib",
          *options],
         build.env(), cwd=directory,
     )  # fmt: skip
     run(["make", f"-j{JOBS}"], build.env(), cwd=directory)
     run(["make", "install"], build.env(), cwd=directory)
+
+
+def build_tesseract(build: Build, flags: str = "") -> None:
+    """Leptonica and Tesseract, for FFmpeg's ocr filter (ADR 0038).
+
+    The filter hands Tesseract the frames as pixels, so Leptonica reads and
+    writes no image files: it is built without any image format library,
+    and without the sw tool, which Leptonica's CMake would use on Windows
+    to download them. Tesseract is built without its training tools, the
+    ScrollView debugging window, OpenMP, the network (curl), archive
+    (libarchive) and TIFF input of its command-line program, and its legacy
+    engine, which only models with the legacy data use; tessdata_fast
+    models have none. Its SIMD code is built for every x86-64 processor
+    and chosen at run time. ``flags`` go to both compilers.
+
+    Leptonica prints no messages. Without those libraries it cannot make
+    the bitmap fonts Tesseract asks for at every start (they are stored as
+    TIFF), and it keeps each text line that Tesseract passes through it as
+    BMP instead of PNG, both losslessly; it would say so on standard error,
+    eight lines at every start and one for every line of text.
+    """
+    leptonica_flags = f"{flags} -DMINIMUM_SEVERITY=6".strip()  # L_SEVERITY_NONE
+    build_cmake(
+        build, "leptonica", "-DBUILD_PROG=OFF", "-DSW_BUILD=OFF", "-DSTRICT_CONF=OFF",
+        *(f"-DENABLE_{name}=OFF" for name in (
+            "ZLIB", "PNG", "GIF", "JPEG", "TIFF", "WEBP", "OPENJPEG",
+        )),
+        f"-DCMAKE_C_FLAGS={leptonica_flags}",
+    )  # fmt: skip
+    # On Windows Leptonica names its pkg-config file after the build type;
+    # Tesseract's requires it as lept, and FFmpeg finds Tesseract by its file.
+    pkgconfig = build.prefix / "lib" / "pkgconfig"
+    if (pkgconfig / "lept_Release.pc").is_file():
+        (pkgconfig / "lept_Release.pc").replace(pkgconfig / "lept.pc")
+    build_cmake(
+        build, "tesseract", f"-DLeptonica_DIR={build.prefix / 'lib' / 'cmake' / 'leptonica'}",
+        "-DBUILD_TRAINING_TOOLS=OFF", "-DBUILD_TESTS=OFF", "-DGRAPHICS_DISABLED=ON",
+        "-DDISABLED_LEGACY_ENGINE=ON", "-DOPENMP_BUILD=OFF", "-DDISABLE_CURL=ON",
+        "-DDISABLE_ARCHIVE=ON", "-DDISABLE_TIFF=ON", "-DENABLE_NATIVE=OFF",
+        "-DENABLE_CCACHE=OFF", "-DINSTALL_CONFIGS=OFF",
+        # The answer to Tesseract's check for TIFF in Leptonica (none), which
+        # runs a test program and so cannot run when cross-compiling.
+        "-DLEPT_TIFF_RESULT=1",
+        *((f"-DCMAKE_C_FLAGS={flags}", f"-DCMAKE_CXX_FLAGS={flags}") if flags else ()),
+    )  # fmt: skip
 
 
 def build_whisper(build: Build, vulkan_library: Path, *options: str, cxx_flags: str = "") -> None:
@@ -300,30 +370,19 @@ def build_whisper(build: Build, vulkan_library: Path, *options: str, cxx_flags: 
     with the build machine's compilers when cross-compiling.
     """
     install_spirv_headers(build)
-    print("== whisper.cpp", flush=True)
-    directory = fresh_build_dir(build, "whisper")
-    env = build.env()
-    # ggml records the commit of the Git checkout around its source, which
-    # would be Tarkka's: the build folder is inside it.
-    env["GIT_CEILING_DIRECTORIES"] = str(build.sources)
     # ggml includes spirv.hpp without asking CMake where it is, and the build
     # machine may have an older one in /usr/include.
     cxx_flags = f"{cxx_flags} -isystem {build.prefix / 'include'}".strip()
-    run(
-        ["cmake", "-S", str(build.sources / "whisper"), "-B", str(directory), "-G", "Ninja",
-         "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_INSTALL_PREFIX={build.prefix}",
-         "-DCMAKE_INSTALL_LIBDIR=lib", "-DBUILD_SHARED_LIBS=ON", "-DWHISPER_BUILD_IS_DEV=OFF",
-         "-DWHISPER_BUILD_TESTS=OFF", "-DWHISPER_BUILD_EXAMPLES=OFF",
-         "-DWHISPER_BUILD_SERVER=OFF", "-DGGML_NATIVE=OFF", "-DGGML_BACKEND_DL=ON",
-         "-DGGML_CPU_ALL_VARIANTS=ON", "-DGGML_OPENMP=OFF", "-DGGML_CCACHE=OFF",
-         "-DGGML_VULKAN=ON", f"-DVulkan_INCLUDE_DIR={vulkan_headers(build)}",
-         f"-DVulkan_LIBRARY={vulkan_library}", f"-DVulkan_GLSLC_EXECUTABLE={glslc()}",
-         f"-DSPIRV-Headers_DIR={build.prefix / 'share' / 'cmake' / 'SPIRV-Headers'}",
-         f"-DCMAKE_CXX_FLAGS={cxx_flags}", *options],
-        env,
+    build_cmake(
+        build, "whisper", "-DWHISPER_BUILD_IS_DEV=OFF",
+        "-DWHISPER_BUILD_TESTS=OFF", "-DWHISPER_BUILD_EXAMPLES=OFF",
+        "-DWHISPER_BUILD_SERVER=OFF", "-DGGML_NATIVE=OFF", "-DGGML_BACKEND_DL=ON",
+        "-DGGML_CPU_ALL_VARIANTS=ON", "-DGGML_OPENMP=OFF", "-DGGML_CCACHE=OFF",
+        "-DGGML_VULKAN=ON", f"-DVulkan_INCLUDE_DIR={vulkan_headers(build)}",
+        f"-DVulkan_LIBRARY={vulkan_library}", f"-DVulkan_GLSLC_EXECUTABLE={glslc()}",
+        f"-DSPIRV-Headers_DIR={build.prefix / 'share' / 'cmake' / 'SPIRV-Headers'}",
+        f"-DCMAKE_CXX_FLAGS={cxx_flags}", *options,
     )  # fmt: skip
-    run(["cmake", "--build", str(directory), f"-j{JOBS}"], env)
-    run(["cmake", "--install", str(directory)], env)
 
 
 def install_spirv_headers(build: Build) -> None:
@@ -479,6 +538,11 @@ VULKAN_LOADER_IMPORTS = (
     "vkGetInstanceProcAddr",
     "vkGetPhysicalDeviceFeatures2",
 )
+#: For the libraries with AVX code (ggml, Tesseract): GCC cannot align the
+#: stack to 32 bytes on 64-bit Windows (GCC bug 54412) yet uses aligned moves
+#: for AVX values spilled to it; the assembler turns them into unaligned
+#: ones, which are as fast.
+UNALIGNED_VECTOR_MOVES = "-Wa,-muse-unaligned-vector-move"
 
 
 def meson_cross_file(prefix: Path) -> str:
@@ -529,8 +593,9 @@ set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
 
 def build_windows(build: Build) -> None:
     (build.work / "cross.ini").write_text(meson_cross_file(build.prefix), encoding="utf-8")
-    toolchain = build.work / "toolchain.cmake"
-    toolchain.write_text(cmake_toolchain_file(build.prefix), encoding="utf-8")
+    (build.work / "toolchain.cmake").write_text(
+        cmake_toolchain_file(build.prefix), encoding="utf-8"
+    )
     build_zlib_windows(build)
     build_autotools(build, "libiconv", f"--host={HOST}", f"CC={CC}", "--disable-nls")
     build_meson(
@@ -554,13 +619,10 @@ def build_windows(build: Build) -> None:
     )  # fmt: skip
     build_meson(build, "libass", "-Ddirectwrite=enabled", "-Dfontconfig=disabled", *LIBASS_OPTIONS)
     build_whisper(
-        build, vulkan_import_library(build), f"-DCMAKE_TOOLCHAIN_FILE={toolchain}",
-        # GCC cannot align the stack to 32 bytes on 64-bit Windows (GCC bug
-        # 54412) yet uses aligned moves for AVX values spilled to it; the
-        # assembler turns them into unaligned ones, which are as fast.
-        "-DCMAKE_C_FLAGS=-Wa,-muse-unaligned-vector-move",
-        cxx_flags="-Wa,-muse-unaligned-vector-move",
+        build, vulkan_import_library(build), f"-DCMAKE_C_FLAGS={UNALIGNED_VECTOR_MOVES}",
+        cxx_flags=UNALIGNED_VECTOR_MOVES,
     )  # fmt: skip
+    build_tesseract(build, UNALIGNED_VECTOR_MOVES)
     build_ffmpeg(
         build,
         "--target-os=mingw32", "--arch=x86_64", "--enable-cross-compile",
@@ -755,11 +817,16 @@ def build_linux(build: Build) -> None:
     # bundled; packaging/tarkka.spec).
     build_meson(build, "libass", "-Dfontconfig=enabled", "-Ddirectwrite=disabled", *LIBASS_OPTIONS)
     build_whisper(build, system_vulkan_loader())
+    build_tesseract(build)
     build_ffmpeg(
         build,
         "--enable-pthreads", "--enable-libdrm", "--enable-vaapi",
         # NVDEC loads NVIDIA's driver at run time; only headers are built in.
         "--enable-ffnvcodec", "--enable-nvdec",
+        # Tesseract's pkg-config file names Leptonica only as a private
+        # requirement, and the installed libraries have no RUNPATH, so the
+        # linker needs to be told where libtesseract finds libleptonica.
+        f"--extra-ldflags=-Wl,-rpath-link,{build.prefix / 'lib'}",
     )  # fmt: skip
     build_meson(build, "libplacebo", *LIBPLACEBO_OPTIONS)
     build_libarchive(build)
