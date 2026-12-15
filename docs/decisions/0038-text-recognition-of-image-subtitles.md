@@ -231,9 +231,11 @@ workflow runs it on Windows.
 **Characters.** The test subtitles come back exactly, ä and ö included,
 except the en dash: neither tessdata_fast's Finnish model (whose
 characters beyond ASCII are £ « » Ä Ö ä ö — ” €; no å, no “) nor the
-English one has it, so a dialogue dash is read as a hyphen, as 5.3 reads
-it. An empty `whitelist=` lets the model's every character through, and
-the filter's default would drop ä and ö; the tests check both.
+English one has it, so a dialogue dash is read as another dash: a hyphen
+when the tests draw it in DejaVu Sans (5.3 reads it so too), an em dash in
+Arial, which they use on Windows. An empty `whitelist=` lets the model's
+every character through, and the filter's default would drop ä and ö; the
+tests check both.
 
 **5.5 against 5.3.** Every picture of the three tracks above was recognised
 by the built filter and, from the filter's own frames, by Ubuntu's 5.3.4

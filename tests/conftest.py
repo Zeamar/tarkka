@@ -20,11 +20,17 @@ import locale
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# On Windows the offscreen platform looks for fonts only in Qt's own folder,
+# which PySide6 does not ship, and draws no text without them: give it the
+# system's. The subtitles the tests draw need text.
+if sys.platform == "win32":
+    os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ["WINDIR"], "Fonts"))
 
 CLIP_SECONDS = 3
 

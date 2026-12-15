@@ -60,8 +60,20 @@ def text_bitmap(text: str, width: int) -> Bitmap:
     subpicture has only four colours. Needs a ``QGuiApplication``.
     """
     from PySide6.QtCore import QPointF, Qt
-    from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPainterPath, QPen
+    from PySide6.QtGui import (
+        QColor,
+        QFont,
+        QFontDatabase,
+        QFontMetrics,
+        QImage,
+        QPainter,
+        QPainterPath,
+        QPen,
+    )
 
+    if not QFontDatabase.families():
+        # Qt would draw nothing, and the pictures would be empty.
+        raise RuntimeError("Qt found no fonts to draw the text with (see QT_QPA_FONTDIR)")
     font = QFont()
     font.setFamilies(["DejaVu Sans", "Arial", "Helvetica"])
     font.setPixelSize(TEXT_PIXEL_SIZE)
@@ -157,10 +169,14 @@ def subpicture(x: int, y: int, bitmap: Bitmap, duration: float) -> bytes:
     x2, y2 = x + len(bitmap[0]) - 1, y + len(bitmap) - 1
     area = bytes(
         (
-            x >> 4, ((x & 0x0F) << 4) | (x2 >> 8), x2 & 0xFF,
-            y >> 4, ((y & 0x0F) << 4) | (y2 >> 8), y2 & 0xFF,
+            x >> 4,
+            ((x & 0x0F) << 4) | (x2 >> 8),
+            x2 & 0xFF,
+            y >> 4,
+            ((y & 0x0F) << 4) | (y2 >> 8),
+            y2 & 0xFF,
         )
-    )  # fmt: skip
+    )
     start_commands = (
         # Palette entries of the four pixel values (emphasis 2, emphasis 1,
         # pattern, background): 3, 0 (black), 1 (white), 0.

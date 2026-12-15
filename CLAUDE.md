@@ -244,4 +244,8 @@ as if it were public already; Git history is permanent.
   folder named `Tärkeä` and fails without it. FFmpeg's configure does not
   ask for `--enable-version3` with Tesseract (Apache-2.0); `build_media.py`
   gives it (ADR 0038, follow-up).
+- Qt's `offscreen` platform on Windows looks for fonts only in PySide6's
+  `lib/fonts`, which does not exist, and draws no text;
+  `tests/conftest.py` points `QT_QPA_FONTDIR` to the system's fonts, so
+  drawn test subtitles use Arial there instead of DejaVu Sans.
 - Logs: `~/.local/state/tarkka/tarkka.log` and `crash.log`.

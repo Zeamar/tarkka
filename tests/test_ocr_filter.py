@@ -38,10 +38,12 @@ LANGUAGES = ("fin", "eng")
 #: hands the path to Tesseract in UTF-8.
 NON_ASCII_FOLDER = "Tärkeä"
 
-#: The texts as the models read them. Neither model has the en dash among
-#: its characters (fin's beyond ASCII are £ « » Ä Ö ä ö — ” €), so it comes
-#: out as a hyphen.
-READ = [text.replace("–", "-") for text in TEXTS]
+#: The readings of each text the tests accept. Neither model has the en
+#: dash among its characters (fin's beyond ASCII are £ « » Ä Ö ä ö — ” €),
+#: and which dash comes out instead depends on the font the subtitles are
+#: drawn with: a hyphen with DejaVu Sans (Linux), an em dash with Arial
+#: (Windows).
+READ = [{text.replace("–", dash) for dash in "-—"} for text in TEXTS]
 
 _FRAME = re.compile(r"^frame:\s*\d+\s+pts:\s*\S+\s+pts_time:(\S+)$")
 _TEXT_KEY = "lavfi.ocr.text="
@@ -151,14 +153,14 @@ def shown_at(frames: list[tuple[float, str]], time: float) -> str:
     return shown[-1] if shown else ""
 
 
-def check_texts(frames: list[tuple[float, str]], texts: list[str | None]) -> None:
+def check_texts(frames: list[tuple[float, str]], readings: list[set[str] | None]) -> None:
     """Each cue's text read exactly from its start to its end; None skips a cue."""
-    for (start, duration), text in zip(CUES, texts, strict=True):
-        if text is None:
+    for (start, duration), accepted in zip(CUES, readings, strict=True):
+        if accepted is None:
             continue
         assert shown_at(frames, start - 0.1) == ""
-        assert shown_at(frames, start + duration / 2) == text
-        assert any(abs(time - start) < 0.002 for time, read in frames if read == text)
+        assert shown_at(frames, start + duration / 2) in accepted
+        assert any(abs(time - start) < 0.002 for time, read in frames if read in accepted)
         assert shown_at(frames, start + duration + 0.02) == ""
 
 
