@@ -326,8 +326,8 @@ def test_the_dialog_chooses_the_tracks_language(qtbot, tmp_path, player, subtitl
     assert dialog.image_key == "stream:3" and dialog.language == "swe"
     assert start.text() == "Download and recognise"
     assert "does not say its language" in dialog._hint.text()
-    assert "Swedish model (0 MB) is downloaded first from GitHub" in dialog._hint.text()
-    assert dialog._language_combo.currentText() == "Swedish (0 MB download)"
+    assert "Swedish model (0.2 MB) is downloaded first from GitHub" in dialog._hint.text()
+    assert dialog._language_combo.currentText() == "Swedish (0.2 MB download)"
     manager.shutdown()
 
 
@@ -336,7 +336,8 @@ def test_the_models_window_downloads_and_deletes(qtbot, store, monkeypatch):
     in_use = ""
     window = TextModelsWindow(manager, lambda: in_use)
     qtbot.addWidget(window)
-    assert [window._list.item(i).text() for i in range(window._list.count())] == ["Finnish — 0 MB"]
+    listed = [window._list.item(i).text() for i in range(window._list.count())]
+    assert listed == ["Finnish — 0.1 MB"]
     assert window._language_combo.currentData() == "swe"
     with qtbot.waitSignal(manager.finished, timeout=5000):
         window._download_button.click()
