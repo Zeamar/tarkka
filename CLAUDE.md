@@ -237,4 +237,15 @@ as if it were public already; Git history is permanent.
   FFmpeg run without a model: the whisper filter loads the backends before
   it checks the model path. Check both against the real FFmpeg when
   updating whisper.cpp.
+- Tesseract on Windows opens its models with `fopen()` in the ANSI code
+  page, while FFmpeg passes `datapath` in UTF-8; a patch in
+  `packaging/patches/` opens them by their UTF-8 name. Keep it when
+  updating Tesseract: `tests/test_ocr_filter.py` reads the models from a
+  folder named `Tärkeä` and fails without it. FFmpeg's configure does not
+  ask for `--enable-version3` with Tesseract (Apache-2.0); `build_media.py`
+  gives it (ADR 0038, follow-up).
+- Qt's `offscreen` platform on Windows looks for fonts only in PySide6's
+  `lib/fonts`, which does not exist, and draws no text;
+  `tests/conftest.py` points `QT_QPA_FONTDIR` to the system's fonts, so
+  drawn test subtitles use Arial there instead of DejaVu Sans.
 - Logs: `~/.local/state/tarkka/tarkka.log` and `crash.log`.

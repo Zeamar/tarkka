@@ -160,8 +160,100 @@ Three ways were considered:
   affected.
 - Not tested: PGS (FFmpeg cannot make it, and no sample was at hand), HD
   DVB subtitles with a display definition segment, italic or coloured
-  subtitles, scripts other than Latin, and Tesseract 5.5, which the
-  packages will bundle.
+  subtitles, and scripts other than Latin. Tesseract 5.5, which the
+  packages bundle, is compared in the follow-up below.
 - Subtitles burned into the picture are another problem: they need the
   region of the picture, and the moving picture behind them makes it hard.
   That is a later idea, not part of P5.2.
+
+## Follow-up 2026-12-14: Tesseract in the packages
+
+`build_media.py` builds Leptonica 1.87.0 and Tesseract 5.5.5 as shared
+libraries into both packages' FFmpeg, which is configured with
+`--enable-libtesseract --enable-version3`.
+
+**What is left out.** Leptonica has no image format library (zlib, PNG,
+GIF, JPEG, TIFF, WebP, OpenJPEG): the filter hands it pixels in memory.
+Tesseract has no training tools, curl, libarchive, OpenMP, TIFF support,
+debug viewer or legacy engine; tessdata_fast models are LSTM networks only, which
+Tesseract then uses alone. Its AVX, AVX2, AVX-512, FMA and SSE4.1 code is
+chosen at run time, as whisper.cpp's is. Leptonica's messages are compiled
+out (`MINIMUM_SEVERITY=6`): without image libraries it wrote eight lines
+to standard error at every start (no TIFF for its bitmap fonts) and one for
+every line of text (a debug picture in BMP for want of PNG), among FFmpeg's
+own errors. Tesseract's messages, such as a missing model, still come.
+
+**Licence.** FFmpeg's configure lists libtesseract neither with the
+libraries that need version 3 nor with the GPL ones, so it builds without
+`--enable-version3` and would call the result LGPL 2.1. `build_media.py`
+gives the option itself, `dependencies.toml` names FFmpeg's licence
+LGPL-3.0-or-later with its `COPYING.LGPLv3`, and `tests/test_build_media.py`
+checks both.
+
+**Building.** The sources needed four things from the build:
+
+- Tesseract links Winsock as `Ws2_32`; mingw-w64's import library is
+  `libws2_32.a`, which a case-sensitive file system does not find by that
+  name. A patch spells it in lower case.
+- On Windows, Leptonica names its pkg-config file after the build type
+  (`lept_Release.pc`), and Tesseract's requires `lept`; the build renames it.
+- Tesseract's CMake asks whether Leptonica reads TIFF by running a test
+  program, which a cross build cannot; the build gives the answer (no).
+- On Linux, Tesseract's pkg-config file names Leptonica only as a private
+  requirement and the built libraries have no RUNPATH, so FFmpeg's
+  configure gets `-Wl,-rpath-link` to link its test program.
+
+On Windows Tesseract is compiled with the flag whisper.cpp has against GCC
+bug 54412 (aligned AVX moves to a stack GCC cannot align), since its AVX
+code has the same exposure.
+
+**A model folder named with letters outside ASCII.** Tesseract opens the
+model with `fopen()`, which on Windows takes the name in the ANSI code page,
+while FFmpeg passes `datapath` on in UTF-8. Under Wine, a model in a folder
+named `Tärkeä` failed with "Error opening data file", and Windows keeps the
+models in the user's profile, whose name can be anything. Three fixes were
+considered:
+
+1. **A patch** (chosen): Tesseract's `LoadDataFromFile`, through which the
+   model is read, turns a UTF-8 name into UTF-16 and opens it with
+   `_wfopen()`; a name that is not UTF-8 is opened as before. The fix sits
+   where the fault is and asks nothing of the caller.
+2. **A relative `datapath`**, FFmpeg running in the models' folder: works
+   without a patch, as ggml's backend folder does (ADR 0037), but ties the
+   run's folder to the models and leaves the trap for every caller.
+3. **The folder's 8.3 short name**: Windows can turn short names off for a
+   volume, so there may be none.
+
+`tests/test_ocr_filter.py` copies the models into a folder named `Tärkeä`;
+under Wine it fails without the patch and passes with it, and the release
+workflow runs it on Windows.
+
+**Characters.** The test subtitles come back exactly, ä and ö included,
+except the en dash: neither tessdata_fast's Finnish model (whose
+characters beyond ASCII are £ « » Ä Ö ä ö — ” €; no å, no “) nor the
+English one has it, so a dialogue dash is read as another dash: a hyphen
+when the tests draw it in DejaVu Sans (5.3 reads it so too), an em dash in
+Arial, which they use on Windows. An empty `whitelist=` lets the model's
+every character through, and the filter's default would drop ä and ö; the
+tests check both.
+
+**5.5 against 5.3.** Every picture of the three tracks above was recognised
+by the built filter and, from the filter's own frames, by Ubuntu's 5.3.4
+through its C API. 5 of 2891 distinct pictures differed. In the Finnish
+DVD track, 5.5 read "oo" as "00", "terve!" as "tervel" and "Siitä" as
+"siitä", and 5.3 read "Är" as "Ar"; in the Swedish one, 5.3 read "Är" as
+"År", and both put a mark before a line that has none ("-" and "|"). The
+DVB track's texts were all the same. These are the slips above, neither
+version better. A whole track took 13.0 s in the filter on one core,
+reading the file included, for the Finnish DVD track, and 14.4 s for the
+DVB track, whose pictures come twice and are recognised twice.
+
+**Size.** Linux: libleptonica 2.18 MB and libtesseract 3.37 MB, libavfilter
+4 kB more, about 2.1 MB compressed (zstd). Windows: 1.86 and 2.96 MB, about
+2.3 MB in the zip. The models are not bundled.
+
+**For the program (part 3).** FFmpeg 9.1's null muxer reports
+"non monotonically increasing dts" at error level for sub2video frames
+that share a time (an empty frame and the picture after it); the run
+succeeds, so error-level lines alone are not a failure. Of frames with one
+time, the last counts.

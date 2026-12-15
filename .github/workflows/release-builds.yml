@@ -151,6 +151,26 @@ jobs:
             2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987 ggml-silero-v6.2.0.bin \
             | sha256sum -c -
 
+      # Tesseract's Finnish and English models from tessdata_fast, at the
+      # commit ADR 0038 measured, for the text recognition test.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: build/tessdata
+          key: tessdata-fast-87416418
+
+      - name: Download the text recognition models for the tests
+        working-directory: build
+        run: |
+          mkdir -p tessdata && cd tessdata
+          for language in eng fin; do
+            [ -f $language.traineddata ] || curl -sSfL --retry 3 -o $language.traineddata \
+              https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/$language.traineddata
+          done
+          printf '%s  %s\n' \
+            7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2 eng.traineddata \
+            61a04cd62b507c3d9ae0e1cda399e6715ebf49dea9df47897c8acdcd3bd3e13c fin.traineddata \
+            | sha256sum -c -
+
       # The whole suite against the libmpv and FFmpeg that go into the
       # AppImage (tests.yml runs it against Ubuntu's). Xvfb renders with
       # Mesa's llvmpipe (no GPU), as a machine without a graphics driver
@@ -160,6 +180,7 @@ jobs:
           TARKKA_TEST_FFMPEG: /usr/bin/ffmpeg
           TARKKA_TEST_WHISPER_MODEL: ${{ github.workspace }}/build/whisper-models/ggml-tiny.bin
           TARKKA_TEST_WHISPER_VAD: ${{ github.workspace }}/build/whisper-models/ggml-silero-v6.2.0.bin
+          TARKKA_TEST_TESSDATA: ${{ github.workspace }}/build/tessdata
         run: |
           export TARKKA_TEST_LIBMPV="$PWD/build/native/libmpv.so.2"
           export PATH="$PWD/build/native:$PATH"
@@ -326,6 +347,32 @@ jobs:
             "$path OK"
           }
 
+      # The same text recognition models as in the Linux job: change both together.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: build/tessdata
+          key: tessdata-fast-87416418
+
+      - name: Download the text recognition models for the tests
+        working-directory: build
+        run: |
+          $commit = '87416418657359cb625c412a48b6e1d6d41c29bd'
+          $models = @{
+            'eng.traineddata' = '7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2'
+            'fin.traineddata' = '61a04cd62b507c3d9ae0e1cda399e6715ebf49dea9df47897c8acdcd3bd3e13c'
+          }
+          New-Item -ItemType Directory -Force tessdata | Out-Null
+          foreach ($name in $models.Keys) {
+            $path = "tessdata\$name"
+            if (-not (Test-Path $path)) {
+              curl.exe -sSfL --retry 3 -o $path "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/$commit/$name"
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
+            $hash = (Get-FileHash -Algorithm SHA256 $path).Hash
+            if ($hash -ne $models[$name]) { throw "$path has the SHA-256 $hash" }
+            "$path OK"
+          }
+
       # Two steps: PowerShell reports only the last command's exit status.
       - name: Unit tests
         env:
@@ -368,6 +415,22 @@ jobs:
           $output
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if ($output -match 'skipped') { throw 'A speech recognition test was skipped' }
+
+      # The bundled FFmpeg's ocr filter with Tesseract, with the models
+      # copied into a folder named with ä, as for speech recognition
+      # (ADR 0038). A skipped test fails the step here too.
+      - name: Text recognition test
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTHONIOENCODING: utf-8
+          TARKKA_TEST_TESSDATA: ${{ github.workspace }}\build\tessdata
+        run: |
+          [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+          $env:PATH = "$PWD\build\native;$env:PATH"
+          $output = python -m pytest -q -rs -m integration tests/test_ocr_filter.py
+          $output
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($output -match 'skipped') { throw 'A text recognition test was skipped' }
 
       - name: Build and check the zip
         run: python packaging/build.py ${{ env.EXPECT_TAG }}

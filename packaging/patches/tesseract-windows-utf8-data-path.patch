@@ -1,0 +1,49 @@
+Open model files by their UTF-8 name on Windows.
+
+FFmpeg's ocr filter hands Tesseract the datapath option in UTF-8, as
+FFmpeg reads its command line, and Tesseract opens the model file in it
+with fopen(), which on Windows takes the name in the ANSI code page. A
+model in a folder with letters outside that code page, such as a user
+profile C:\Users\Käyttäjä, was not found. Convert the name from UTF-8
+to UTF-16 and open it with _wfopen(); a name that is not valid UTF-8 is
+opened as before.
+
+--- a/src/ccutil/serialis.cpp
++++ b/src/ccutil/serialis.cpp
+@@ -24,14 +24,35 @@
+ 
+ #include <climits> // for INT_MAX
+ #include <cstdio>
++#ifdef _WIN32
++#  include <exception>
++#  include <filesystem>
++#  include <string_view>
++#endif
+ 
+ namespace tesseract {
+ 
++// Opens a file for reading by its name in UTF-8, as FFmpeg passes it.
++// Changed for Tarkka: on Windows, fopen() takes the name in the ANSI code
++// page, so a name with letters outside it was not found.
++static FILE *OpenForReading(const char *filename) {
++#ifdef _WIN32
++  try {
++    const std::filesystem::path path(
++        std::u8string_view(reinterpret_cast<const char8_t *>(filename)));
++    return _wfopen(path.c_str(), L"rb");
++  } catch (const std::exception &) {
++    // Not UTF-8: take it as it is.
++  }
++#endif
++  return fopen(filename, "rb");
++}
++
+ // The default FileReader loads the whole file into the vector of char,
+ // returning false on error.
+ bool LoadDataFromFile(const char *filename, std::vector<char> *data) {
+   bool result = false;
+-  FILE *fp = fopen(filename, "rb");
++  FILE *fp = OpenForReading(filename);
+   if (fp != nullptr) {
+     fseek(fp, 0, SEEK_END);
+     auto size = std::ftell(fp);

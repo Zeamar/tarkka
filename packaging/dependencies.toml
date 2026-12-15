@@ -166,14 +166,37 @@ patches = [
 upstream.github = "ggml-org/whisper.cpp"
 upstream.tag = "v{version}"
 
+[media.leptonica]
+platforms = ["windows", "linux"]
+name = "Leptonica (image library used by Tesseract)"
+version = "1.87.0"
+url = "https://github.com/DanBloomberg/leptonica/releases/download/1.87.0/leptonica-1.87.0.tar.gz"
+sha256 = "c73363397f96eb1295602bf44d708a994ad42046c791bf03ea0505d829bdb6a7"
+licence = "BSD-2-Clause"
+licences = { "leptonica-license.txt" = "Leptonica-LICENSE.txt" }
+upstream.github = "DanBloomberg/leptonica"
+
+[media.tesseract]
+platforms = ["windows", "linux"]
+name = "Tesseract, for FFmpeg's ocr filter"
+version = "5.5.5"
+url = "https://github.com/tesseract-ocr/tesseract/archive/refs/tags/5.5.5.tar.gz"
+sha256 = "b02cf6f37cfc95be5bf7e4b2d39e51997b1ac41f7beb4e2bd16777bb67561c79"
+licence = "Apache-2.0"
+licences = { "LICENSE" = "Tesseract-LICENSE.txt" }
+patches = ["tesseract-mingw-ws2_32.patch", "tesseract-windows-utf8-data-path.patch"]
+upstream.github = "tesseract-ocr/tesseract"
+
+# With Tesseract (Apache-2.0) linked in, FFmpeg is configured with
+# --enable-version3 and distributed under version 3 of the LGPL (ADR 0038).
 [media.ffmpeg]
 platforms = ["windows", "linux"]
 name = "FFmpeg"
 version = "9.1"
 url = "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz"
 sha256 = "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
-licence = "LGPL-2.1-or-later"
-licences = { "COPYING.LGPLv2.1" = "FFmpeg-COPYING.LGPLv2.1.txt", "LICENSE.md" = "FFmpeg-LICENSE.md" }
+licence = "LGPL-3.0-or-later"
+licences = { "COPYING.LGPLv3" = "FFmpeg-COPYING.LGPLv3.txt", "LICENSE.md" = "FFmpeg-LICENSE.md" }
 patches = ["ffmpeg-whisper-skip-non-speech.patch", "ffmpeg-whisper-beam-search.patch"]
 upstream.github = "FFmpeg/FFmpeg"
 upstream.tag = "n{version}"
