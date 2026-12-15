@@ -4,9 +4,8 @@
 The models are not bundled. They are downloaded on request from Hugging Face
 at a pinned revision, checked against the SHA-256 recorded here, and kept in
 Tarkka's data folder (``~/.local/share/tarkka/models`` on Linux,
-``%LOCALAPPDATA%\\tarkka\\models`` on Windows). A download is written to a
-``.part`` file first and takes the model's name only once its size and
-checksum are right. This is the only network access in Tarkka.
+``%LOCALAPPDATA%\\tarkka\\models`` on Windows), by
+:func:`tarkka.core.downloads.download_file`.
 
 Downloading and listing block and are meant to run in a worker thread.
 """
@@ -14,23 +13,35 @@ Downloading and listing block and are meant to run in a worker thread.
 from __future__ import annotations
 
 import contextlib
-import hashlib
-import logging
-import os
-import ssl
-import sys
-import urllib.error
-import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QStandardPaths
-
-from tarkka import __version__
+from tarkka.core.downloads import (
+    PART_SUFFIX,
+    DownloadError,
+    ModelFile,
+    default_models_dir,
+    download_file,
+    is_downloaded,
+    part_path,
+    ssl_context,
+)
 from tarkka.core.subtitles.ffmpeg import CancelToken
 
-log = logging.getLogger(__name__)
+__all__ = [
+    "MODELS",
+    "PART_SUFFIX",
+    "VAD_MODEL",
+    "DownloadError",
+    "ModelFile",
+    "ModelStore",
+    "SpeechModel",
+    "default_models_dir",
+    "model_by_id",
+    "ssl_context",
+    "suggested_model",
+]
 
 _WHISPER = (
     "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/"
@@ -38,30 +49,6 @@ _WHISPER = (
 _VAD = (
     "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/"
 )
-_CHUNK = 256 * 1024
-_TIMEOUT_S = 30
-PART_SUFFIX = ".part"
-
-#: Certificate bundles of Linux distributions, for an OpenSSL bundled from
-#: another distribution that looks for them elsewhere: Debian, Ubuntu, Arch
-#: and Gentoo; Fedora and RHEL; openSUSE; RHEL's extracted bundle; Alpine.
-_LINUX_CA_FILES = (
-    "/etc/ssl/certs/ca-certificates.crt",
-    "/etc/pki/tls/certs/ca-bundle.crt",
-    "/etc/ssl/ca-bundle.pem",
-    "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
-    "/etc/ssl/cert.pem",
-)
-
-
-@dataclass(frozen=True)
-class ModelFile:
-    """A file to download: its name in the models folder, size, checksum and URL."""
-
-    name: str
-    size: int
-    sha256: str
-    url: str
 
 
 @dataclass(frozen=True)
@@ -136,33 +123,6 @@ def suggested_model(language: str) -> SpeechModel:
     return model_by_id("balanced" if language == "en" else "accurate") or MODELS[-1]
 
 
-class DownloadError(Exception):
-    """A model could not be downloaded or deleted. The message is meant for the user."""
-
-
-def default_models_dir() -> Path:
-    """``~/.local/share/tarkka/models`` on Linux, ``%LOCALAPPDATA%\\tarkka\\models`` on Windows."""
-    base = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.GenericDataLocation)
-    return Path(base or Path.home() / ".local" / "share") / "tarkka" / "models"
-
-
-def ssl_context() -> ssl.SSLContext:
-    """Certificate checking with the system's certificates.
-
-    On Linux the release package's OpenSSL comes from the build system and
-    looks for certificates where that distribution keeps them, so the
-    running system's bundle is loaded as well.
-    """
-    context = ssl.create_default_context()
-    if sys.platform.startswith("linux") and not os.environ.get("SSL_CERT_FILE"):
-        for path in _LINUX_CA_FILES:
-            if os.path.isfile(path):
-                with contextlib.suppress(ssl.SSLError, OSError):
-                    context.load_verify_locations(cafile=path)
-                    break
-    return context
-
-
 #: Called with the bytes downloaded so far and the total of the download.
 Progress = Callable[[int, int], None]
 
@@ -228,55 +188,12 @@ class ModelStore:
     # -- internals ---------------------------------------------------------------
 
     def _has(self, file: ModelFile) -> bool:
-        try:
-            return self.path(file).stat().st_size == file.size
-        except OSError:
-            return False
+        return is_downloaded(file, self.path(file))
 
     def _part(self, file: ModelFile) -> Path:
-        return self.directory / (file.name + PART_SUFFIX)
+        return part_path(self.path(file))
 
     def _download(
         self, file: ModelFile, token: CancelToken, progress: Callable[[int], None] | None
     ) -> None:
-        token.check()
-        part = self._part(file)
-        digest = hashlib.sha256()
-        received = 0
-        request = urllib.request.Request(file.url, headers={"User-Agent": f"Tarkka/{__version__}"})
-        log.info("Downloading %s", file.url)
-        try:
-            self.directory.mkdir(parents=True, exist_ok=True)
-            with (
-                urllib.request.urlopen(
-                    request, timeout=_TIMEOUT_S, context=ssl_context()
-                ) as response,
-                part.open("wb") as out,
-            ):
-                while chunk := response.read(_CHUNK):
-                    token.check()
-                    received += len(chunk)
-                    if received > file.size:
-                        raise DownloadError(f"{file.name} is larger than expected.")
-                    out.write(chunk)
-                    digest.update(chunk)
-                    if progress is not None:
-                        progress(received)
-            if received != file.size or digest.hexdigest() != file.sha256:
-                raise DownloadError(
-                    f"{file.name} arrived damaged (its checksum is wrong). Try again."
-                )
-            os.replace(part, self.path(file))
-        except urllib.error.HTTPError as exc:
-            raise DownloadError(
-                f"The server refused {file.name} ({exc.code} {exc.reason})."
-            ) from exc
-        except urllib.error.URLError as exc:
-            raise DownloadError(f"Could not reach the download server ({exc.reason}).") from exc
-        except TimeoutError as exc:
-            raise DownloadError("The download server stopped answering. Try again.") from exc
-        except OSError as exc:
-            raise DownloadError(f"Could not save {file.name}: {exc.strerror or exc}") from exc
-        finally:
-            with contextlib.suppress(OSError):
-                part.unlink(missing_ok=True)
+        download_file(file, self.path(file), token, progress)

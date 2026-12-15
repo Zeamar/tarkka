@@ -477,7 +477,7 @@ def test_tracks_without_text_show_a_message(make_panel, store) -> None:
     loading = SubtitleTrack(key="mkv", kind=TrackKind.EMBEDDED, progress=0.42)
     panel = make_panel(image, loading)
     panel.select_track("pgs")
-    assert panel._pages.currentWidget() is panel._message
+    assert panel._pages.currentWidget() is panel._message_page
     assert "not searchable" in panel._tracks_combo.currentText()
     assert panel._message.text() == IMAGE_MESSAGE
 

@@ -203,15 +203,16 @@ class FakePlayer(Player):
         self.set_tracks([*self._tracks, info])
         self.select_subtitle_track(track_id)
 
-    def set_generated_subtitles(self, key: str, title: str, srt: str) -> None:
+    def set_generated_subtitles(self, key: str, title: str, srt: str, language: str = "") -> None:
         if not self._has_media:
             return
         self.generated_srt[key] = srt
         old = next((info for info in self._tracks if info.generated_key == key), None)
         track_id = old.id if old else max((info.id for info in self._tracks), default=0) + 1
         info = SubtitleTrackInfo(
-            id=track_id, title=title, codec="subrip", external=True, generated_key=key
-        )
+            id=track_id, title=title, language=language, codec="subrip", external=True,
+            generated_key=key,
+        )  # fmt: skip
         self.set_tracks([*(t for t in self._tracks if t is not old), info])
 
     def remove_generated_subtitles(self, key: str) -> None:
@@ -473,6 +474,57 @@ def fake_whisper_ffmpeg(
         f"if gpu and {gpu_fails!r} == 'crash':\n"
         "    sys.stderr.write('[Parsed_whisper_0 @ 0x1] vk::DeviceLostError\\n')\n"
         "    sys.exit(134)\n"
+        f"sys.exit({code})\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    return FfmpegTools(str(script), str(script))
+
+
+def fake_ocr_ffmpeg(
+    tmp_path: Path,
+    frames: Sequence[tuple[float, str]] = (),
+    *,
+    stderr: str = "",
+    code: int = 0,
+    delay: float = 0,
+    display: bytes = b"",
+    has_filter: bool = True,
+) -> FfmpegTools:
+    """An "ffmpeg" with an ``ocr`` filter that prints the given frames, recording its runs.
+
+    ``frames`` are (time in seconds, text), printed as the ``metadata``
+    filter prints them (ADR 0038). A run that copies a stream to the data
+    muxer (reading a DVB track's size) gets ``display`` as the packets.
+    Each run is recorded in ``record.json`` (the last) and ``runs.jsonl``
+    (all).
+    """
+    lines = []
+    for number, (seconds, text) in enumerate(frames):
+        lines.append(f"frame:{number:<4} pts:{round(seconds * 1e6):<7} pts_time:{seconds:g}")
+        lines.append(f"lavfi.ocr.text={text}")
+        lines.append("")
+    script = tmp_path / "bin" / "ffmpeg"
+    script.parent.mkdir(parents=True, exist_ok=True)
+    record = tmp_path / "record.json"
+    runs = tmp_path / "runs.jsonl"
+    script.write_text(
+        f"#!{sys.executable}\n"
+        "import json, sys, time\n"
+        "args = sys.argv[1:]\n"
+        "run = {'args': args}\n"
+        f"open({str(runs)!r}, 'a').write(json.dumps(run) + '\\n')\n"
+        "if '-h' in args:\n"
+        f"    print('Filter ocr\\n  Optical Character Recognition.' if {has_filter!r} "
+        "else \"Unknown filter 'ocr'.\")\n"
+        "    sys.exit(0)\n"
+        "if 'data' in args:\n"
+        f"    sys.stdout.buffer.write(bytes.fromhex({display.hex()!r})); sys.exit(0)\n"
+        f"json.dump(run, open({str(record)!r}, 'w'))\n"
+        f"sys.stderr.write({stderr!r}); sys.stderr.flush()\n"
+        f"for line in {lines!r}:\n"
+        "    print(line, flush=True)\n"
+        f"    if line.startswith('lavfi'): time.sleep({delay})\n"
         f"sys.exit({code})\n",
         encoding="utf-8",
     )

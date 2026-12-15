@@ -257,3 +257,63 @@ DVB track, whose pictures come twice and are recognised twice.
 that share a time (an empty frame and the picture after it); the run
 succeeds, so error-level lines alone are not a failure. Of frames with one
 time, the last counts.
+
+## Follow-up 2026-12-15: recognition in the program
+
+Subtitles → Recognise text in image subtitles…, and a Recognise text…
+button that the Transcript panel shows with an image track, open a dialog
+that chooses the track and the language. The text goes into a generated
+track for that image track (key `text:stream:N`), so each image track can
+have its own, and a finished one is kept in the subtitle cache folder
+(`<key>.text.json`, one entry per stream). Any track the panel shows, the
+recognised ones included, is saved as SRT from the panel's options menu.
+
+**Models.** The program offers tessdata_fast's 110 present-day languages,
+each pinned with its size and SHA-256 at commit 8741641. To record the
+checksums, every file was downloaded once and checked against the
+commit's own Git hashes. Left out are the historical languages and
+scripts (Middle English and French, Ancient Greek, Latin, Sanskrit, old
+Italian, Spanish and Georgian, Fraktur), vertical writing and the
+orientation and equation models. They are kept in a `tessdata` folder in
+the speech models' folder, which is the filter's `datapath`. A missing
+model is downloaded when recognition starts, after the dialog has named
+its size and source (its button then reads "Download and recognise"), and
+Subtitles → Text recognition models… lists the downloaded models with
+Delete and downloads any language beforehand, to keep it at hand. One
+queue serves both, so that they never write the same file.
+
+**Languages.** A track's tag is matched as ISO 639-2/T, 639-2/B (`ger`,
+`fre`, `dut`) or 639-1, with script and region subtags choosing a model
+(`zh-TW` → `chi_tra`, `sr-Latn` → `srp_latn`, `nob` → `nor`). The dialog
+always asks, with that language chosen; a track without a known language
+gets the language chosen last, and the dialog says that the track does not
+tell. The recognised track takes the image track's tag as its language, or
+for a track without one the chosen model's (`chi` of `chi_sim`), and the
+player gets that language with the text (`sub-add`'s `lang`), so the
+Subtitles menu tells two recognised tracks apart as the panel does. A run
+that finds no text (a DVD track without pictures) leaves no track.
+
+**The DVB canvas.** The display definition segment is read from the
+track's first eight packets, copied to FFmpeg's data muxer. Both FFmpeg's
+`dvbsub` encoder and the Finnish HD channel of the recording measured above
+send one, giving 720x576; a track without one gets 720x576 as decided.
+
+**Times.** The `metadata` filter prints `pts_time` with six significant
+digits, only tenths of a second from 10 000 s on, where broadcast
+recordings often start. The graph ends in `settb=AVTB`, and `pts` is read
+in microseconds.
+
+**Subtitles from frames.** Decision 3 is `CueBuilder`: a frame with the
+text of the one before goes on with its subtitle, and the next frame with
+other text ends it (an empty frame ends it only). The worker hands
+subtitles to the program in batches every 0.3 s. Only the exit code tells
+a failure, and the message is FFmpeg's or Tesseract's first error line
+other than the harmless "non monotonically increasing dts". The program's
+run read the DVB track above into 851 subtitles in 14.4 s, as many as the
+measurements found.
+
+**Not done.** Only image tracks inside the media file are offered: a
+separate image subtitle file (VobSub `.idx`/`.sub`, PGS `.sup`) would be
+FFmpeg's input itself, with its own timing against the video. Merging
+back-to-back identical cues in text subtitle tracks, which some
+recordings have, is a separate change.

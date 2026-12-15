@@ -135,10 +135,11 @@ class Player(QObject):
         """Add an external subtitle file to the current media and show it."""
         raise NotImplementedError
 
-    def set_generated_subtitles(self, key: str, title: str, srt: str) -> None:
+    def set_generated_subtitles(self, key: str, title: str, srt: str, language: str = "") -> None:
         """Add a subtitle track that Tarkka made, as SRT text, or replace the one with ``key``.
 
         It is listed in :attr:`subtitle_tracks` with ``generated_key`` set and
+        ``language`` as its language (the menu shows it, as for other tracks), and
         is not shown until it is selected; a replaced track that was shown
         stays shown. The tracks go with the media.
         """

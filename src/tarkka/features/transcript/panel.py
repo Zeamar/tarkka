@@ -19,12 +19,17 @@ lines, the line being scrubbed always exactly in the middle.
 Search: case-insensitive substring search over the panel's track or all
 tracks. Hits are listed with the lines around them above the transcript, and
 reported through :attr:`TranscriptPanel.hits_changed` for the seek bar.
+
+A track without lines to list, such as an image track, shows why, with a
+button for each action that features offer for it (recognising the text of
+image subtitles, ADR 0038). The options menu saves the panel's track as SRT.
 """
 
 from __future__ import annotations
 
 import time
 from collections.abc import Sequence
+from pathlib import Path
 
 from PySide6.QtCore import QEvent, QModelIndex, QObject, QPoint, QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QIcon, QKeyEvent, QResizeEvent, QWheelEvent
@@ -32,11 +37,14 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QAbstractSlider,
     QComboBox,
+    QDialog,
+    QFileDialog,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QListView,
     QMenu,
+    QMessageBox,
     QPushButton,
     QSizePolicy,
     QSplitter,
@@ -47,8 +55,9 @@ from PySide6.QtWidgets import (
 )
 
 from tarkka.core.player import Player
-from tarkka.core.subtitles.model import SubtitleTrack, TrackStatus
+from tarkka.core.subtitles.model import SubtitleTrack, TrackAction, TrackStatus
 from tarkka.core.subtitles.search import SearchHit, jump_target, next_hit, previous_hit, search
+from tarkka.core.subtitles.srt import format_srt
 from tarkka.core.subtitles.store import SubtitleStore
 from tarkka.features.api import FeatureSettings
 from tarkka.features.transcript.delegates import CueDelegate, HitDelegate
@@ -217,6 +226,8 @@ class _CueListView(_ListView):
 class TranscriptPanel(QWidget):
     #: Start times of all current search hits (for seek bar markers).
     hits_changed = Signal(list)
+    #: The panel's track was saved; the argument is the file's name.
+    saved = Signal(str)
 
     def __init__(
         self,
@@ -326,6 +337,41 @@ class TranscriptPanel(QWidget):
     def previous_hit(self) -> None:
         self._navigate(forward=False)
 
+    def save_track(self) -> None:
+        """Save the lines of the panel's track as SRT, asking where."""
+        track = self.track
+        media = self._store.media_path
+        if track is None or not _savable(track) or media is None:
+            return
+        language = track.language.strip()
+        suffix = f".{language}.srt" if language and "/" not in language else ".srt"
+        target = self.ask_save_path(media.with_name(media.stem + suffix))
+        if target is None:
+            return
+        try:
+            target.write_text(format_srt(track.cues), encoding="utf-8")
+        except OSError as exc:
+            message = f"Could not save {target.name}: {exc.strerror}"
+            QMessageBox.warning(self, "Save as SRT", message)
+            return
+        self.saved.emit(target.name)
+
+    def ask_save_path(self, suggestion: Path) -> Path | None:
+        """Ask where to save the track (a method, so tests can answer it)."""
+        dialog = QFileDialog(self, "Save as SRT", str(suggestion))
+        dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
+        dialog.setNameFilter("SubRip subtitles (*.srt)")
+        dialog.setDefaultSuffix("srt")
+        # Qt's own dialog, as for opening files (docs/decisions/0006).
+        dialog.setOption(QFileDialog.Option.DontUseNativeDialog, True)
+        if dialog.exec() != QDialog.DialogCode.Accepted or not dialog.selectedFiles():
+            return None
+        return Path(dialog.selectedFiles()[0])
+
+    def _update_save_action(self) -> None:
+        track = self.track
+        self._save_action.setEnabled(track is not None and _savable(track))
+
     def shutdown(self) -> None:
         self._settings.set_value(KEY_SPLITTER, self._splitter.saveState())
         for timer in (self._scrub_timer, self._search_timer):
@@ -385,9 +431,20 @@ class TranscriptPanel(QWidget):
         self._message.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._message.setMargin(12)
         self._message.setEnabled(False)  # greyed-out text
+        # Buttons for what features offer to do with the track (TrackAction).
+        self._action_buttons: list[tuple[TrackAction, QPushButton]] = []
+        self._action_row = QHBoxLayout()
+        self._action_row.setContentsMargins(0, 0, 0, 0)
+        self._message_page = QWidget()
+        message_layout = QVBoxLayout(self._message_page)
+        message_layout.setContentsMargins(0, 0, 0, 0)
+        message_layout.addStretch(1)
+        message_layout.addWidget(self._message)
+        message_layout.addLayout(self._action_row)
+        message_layout.addStretch(1)
         self._pages = QStackedWidget()
         self._pages.addWidget(self._cue_view)
-        self._pages.addWidget(self._message)
+        self._pages.addWidget(self._message_page)
 
         self._resume_button = QPushButton("Resume following")
         self._resume_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -471,6 +528,12 @@ class TranscriptPanel(QWidget):
             action.setChecked(abs(seconds - self._pre_roll) < 1e-6)
             action.triggered.connect(lambda _checked=False, s=seconds: self.set_pre_roll(s))
             pre_roll_menu.addAction(action)
+        menu.addSeparator()
+        self._save_action = menu.addAction("Save this track as SRT…")
+        self._save_action.setToolTip("Save the lines of the track shown here as a SubRip file")
+        self._save_action.triggered.connect(self.save_track)
+        menu.aboutToShow.connect(self._update_save_action)
+        self._update_save_action()
         return menu
 
     def _connect_signals(self) -> None:
@@ -587,10 +650,12 @@ class TranscriptPanel(QWidget):
         message = _status_message(track, self._store.problem)
         if message:
             self._message.setText(message)
-            self._pages.setCurrentWidget(self._message)
+            self._show_actions(track)
+            self._pages.setCurrentWidget(self._message_page)
         else:
             self._pages.setCurrentWidget(self._cue_view)
         self._show_activity(track)
+        self._update_save_action()
         shown = track if not message else None
         if self._cue_model.track is shown and shown is not None:
             if len(shown.cues) == self._cue_model.rowCount():
@@ -615,6 +680,30 @@ class TranscriptPanel(QWidget):
         if busy and track is not None:
             self._activity_label.setText(_activity_text(track))
             self._stop_button.setVisible(track.stop is not None)
+
+    def _show_actions(self, track: SubtitleTrack | None) -> None:
+        """One button for each action offered for the track, under its message."""
+        actions = self._store.track_actions(track) if track is not None else []
+        if [action for action, _button in self._action_buttons] == actions:
+            return
+        for _action, button in self._action_buttons:
+            self._action_row.removeWidget(button)
+            button.deleteLater()
+        self._action_buttons = []
+        if actions:
+            self._action_row.addStretch(1)
+        for action in actions:
+            button = QPushButton(action.label)
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            button.clicked.connect(lambda _checked=False, a=action: self._run_action(a))
+            self._action_row.addWidget(button)
+            self._action_buttons.append((action, button))
+        if actions:
+            self._action_row.addStretch(1)
+
+    def _run_action(self, action: TrackAction) -> None:
+        if self._track_key is not None:
+            action.run(self._track_key)
 
     def _stop_activity(self) -> None:
         track = self.track
@@ -918,6 +1007,11 @@ def _combo_text(track: SubtitleTrack) -> str:
     elif track.status is TrackStatus.FAILED:
         notes.append("failed")
     return f"{track.label} — {', '.join(notes)}" if notes else track.label
+
+
+def _savable(track: SubtitleTrack) -> bool:
+    """Whether a track has lines to save, all of them (nothing is still adding lines)."""
+    return track.status is TrackStatus.READY and bool(track.cues) and not track.activity
 
 
 def _status_message(track: SubtitleTrack | None, problem: str) -> str:

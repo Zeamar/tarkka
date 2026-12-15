@@ -31,6 +31,7 @@ phases plug in.
 │  bookmarks: files next to the video, BookmarkStore            │
 │  loudness: levels, ffmpeg, cache, LoudnessStore               │
 │  speech: models, recognition, cache, SpeechService            │
+│  ocr: models, recognition, cache, TextRecognitionService      │
 └──────────────▲───────────────────────────────────────────────┘
                │ implements
 ┌──────────────┴──────────── backends ────────────────────────┐
@@ -45,9 +46,9 @@ Source layout (`src/tarkka/`):
 
 | Package | Responsibility | May import |
 |---------|----------------|------------|
-| `core/` | UI-independent logic: the `Player` interface, media information and audio level types (`media_info`), time formatting, media file classification, zoom and pan arithmetic (`view`), scaling, adjustment and screenshot types (`picture`), speed steps (`speed`), subtitles (model, FFmpeg extraction, cache, store, search), bookmarks (files, store), the loudness of a whole audio track (`loudness`: measuring, cache, store), speech recognition (`speech`: models, the whisper filter, transcripts), running from a release build (`bundle`). | Python stdlib, `PySide6.QtCore` only |
+| `core/` | UI-independent logic: the `Player` interface, media information and audio level types (`media_info`), time formatting, media file classification, zoom and pan arithmetic (`view`), scaling, adjustment and screenshot types (`picture`), speed steps (`speed`), subtitles (model, FFmpeg extraction, cache, store, search), bookmarks (files, store), the loudness of a whole audio track (`loudness`: measuring, cache, store), speech recognition (`speech`: models, the whisper filter, transcripts), text recognition of image subtitles (`ocr`: models, the ocr filter, recognised text), downloading models (`downloads`), running from a release build (`bundle`). | Python stdlib, `PySide6.QtCore` only |
 | `backends/` | Implementations of `Player`. Currently only mpv. A backend also provides the widget that shows its video. `backends/screenshot.py` writes screenshots for any backend. | `core`, any Qt module, its engine library |
-| `features/` | Feature modules and their interface (`features/api.py`). Built-in: `transcript`, `speech`, `picture`, `loop`, `screenshot`, `bookmarks`, `media_info`, `audio_meter`, `audio`, `waveform`. | `core`, Qt widgets, `features.api`; not `ui` or `backends` |
+| `features/` | Feature modules and their interface (`features/api.py`). Built-in: `transcript`, `speech`, `ocr`, `picture`, `loop`, `screenshot`, `bookmarks`, `media_info`, `audio_meter`, `audio`, `waveform`. | `core`, Qt widgets, `features.api`; not `ui` or `backends` |
 | `ui/` | Windows and controls; hosts the features (`ui/feature_host.py`). Talks to the engine only through `Player`. | `core`, `features`, Qt widgets, `backends` only through `backends.create_player()` |
 | `app.py` | Command line parsing, application setup. `system_info.py`: `--system-info`, and the same report for Help → System information, which `app.py` hands to the main window (`ui` does not import the backend). `garbage_collector.py`: cyclic garbage collection on the GUI thread only. | everything |
 
@@ -466,6 +467,13 @@ Two more show what is in the file
   Speech models window. It remembers the model and the card, and turns the
   card off when it fails. The work is done by `SpeechService` and
   `ModelManager` in `core/speech` (below).
+- **ocr** (`features/ocr/`) adds Recognise text in image subtitles, Stop
+  and Text recognition models to the Subtitles menu, and Recognise text…
+  to the transcript panel for image tracks (a `TrackAction`), with the
+  dialog that chooses the track and language and the models window. It
+  remembers the language last chosen. The work is done by
+  `TextRecognitionService` and `TextModelManager` in `core/ocr` (below).
+- **transcript** also saves the panel's track as SRT (its options menu).
 
 The picture feature shows the resolution when 1:1 is chosen
 (`ZoomController.actual_size_shown`).
@@ -567,6 +575,35 @@ FFmpeg with `GpuFailed` if anything is wrong; a failed exit on the card is
 a `GpuFailed` too. `SpeechService` then drops the lines so far, runs again
 on the processor (`fell_back`) and, if that works, reports `gpu_failed`.
 
+## Text recognition
+
+`tarkka.core.ocr` reads the text of image subtitle tracks with FFmpeg's
+`ocr` filter, which the packages' FFmpeg has with Tesseract built in
+([ADR 0038](decisions/0038-text-recognition-of-image-subtitles.md)).
+`languages.py` lists the languages offered and maps track tags to model
+names; `models.py` pins tessdata_fast's models to a commit with their
+SHA-256, and `TextModelStore` keeps them in the speech models' folder under
+`tessdata`, the filter's `datapath`. Downloads go through
+`tarkka.core.downloads` (shared with the speech models), and
+`TextModelManager` runs them one at a time with a queue, so that the models
+window and a recognition never write the same file. `recognition.py` runs
+one FFmpeg per track with `-copyts`: sub2video frames of the stream,
+`premultiply,format=gray,negate`, `ocr` with an empty `whitelist`, then
+`settb=AVTB` and `metadata=mode=print` to standard output, read by
+`FrameReader` (times in microseconds; `pts_time` is too coarse far into a
+recording). `CueBuilder` makes one cue of the frames with the same text,
+ended by the next frame with other text. DVB tracks get `-canvas_size`
+from the display definition segment in their first packets, or 720x576
+(`canvas_size()`). Only the exit code tells a failure: FFmpeg reports
+harmless errors for frames that share a time.
+`TextRecognitionService` runs one track at a time into a generated track
+keyed `text:<image track key>`, `READY` with an activity, progress and
+Stop like the speech transcript; while a missing model downloads, the
+activity says so. A finished track goes to `RecognisedTextCache`
+(`<key>.text.json` in the subtitle cache folder, one entry per stream) and
+is added again when the file is opened. Only embedded image tracks are
+offered (`can_recognise()`).
+
 ## Subtitle subsystem
 
 ```
@@ -596,9 +633,14 @@ features: SubtitleStore.add_track()   ┘                          │          
   files are taken from the engine's track list. Workers post results through
   a queued signal; a generation number discards results for a file that is
   no longer open, and opening another file kills the running FFmpeg.
-- Generated tracks (`add_track()`, the speech transcript) are given to the
-  player as SRT text with `Player.set_generated_subtitles()`, so they can be
-  shown on the video and chosen in the Subtitles menu
+- Features offer actions for some tracks with `add_track_action()`
+  (`TrackAction`: a label, which tracks it applies to, and what it runs
+  with a track's key); the transcript panel shows them as buttons under a
+  track's message, as text recognition does for image tracks.
+- Generated tracks (`add_track()`, the speech transcript, recognised text)
+  are given to the player as SRT text with `Player.set_generated_subtitles()`,
+  with their title and language, so they can be shown on the video and
+  chosen in the Subtitles menu
   ([ADR 0035](decisions/0035-generated-subtitles-on-screen.md)). While a
   track has an `activity` the store sends it again every 3 s, otherwise at
   once after `track_changed()`. The engine lists it with `generated_key`
