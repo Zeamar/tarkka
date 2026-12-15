@@ -396,3 +396,15 @@ log files.
 
 - **Quitting from the terminal.** Ctrl+C closes the window cleanly and saves
   settings; pressing Ctrl+C a second time quits immediately.
+- **"Tarkka cannot start" (OpenGL).** Tarkka draws the picture with OpenGL
+  from the graphics driver. If the driver does not provide it, which
+  usually happens after another program has crashed the graphics card,
+  Tarkka says so instead of opening a black window. Restarting the
+  computer usually helps. Until then, on Linux, Tarkka can draw with the
+  processor instead of the graphics card (slower, but enough for most
+  videos); start it from a terminal like this, with the AppImage's path in
+  place of `tarkka` if you use the AppImage:
+
+  ```bash
+  __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json tarkka
+  ```
