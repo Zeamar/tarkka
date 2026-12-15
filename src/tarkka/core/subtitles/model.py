@@ -54,6 +54,22 @@ class TrackStatus(enum.Enum):
     UNSUPPORTED = "unsupported"
 
 
+@dataclass(frozen=True)
+class TrackAction:
+    """Something a feature offers to do with some tracks, such as recognising their text.
+
+    The transcript panel shows it as a button with a track it applies to
+    when that track has no lines to list.
+    """
+
+    #: The button's text, e.g. "Recognise text…".
+    label: str
+    #: Whether the action applies to a track.
+    applies: Callable[[SubtitleTrack], bool] = field(repr=False)
+    #: Runs the action for the track with this key.
+    run: Callable[[str], None] = field(repr=False)
+
+
 @dataclass(eq=False)
 class SubtitleTrack:
     """A subtitle track of the current media.

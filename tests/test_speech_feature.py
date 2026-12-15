@@ -26,7 +26,7 @@ from tarkka.core.subtitles.model import Cue, SubtitleTrack, TrackKind, TrackStat
 from tarkka.core.subtitles.store import SubtitleStore
 from tarkka.features.api import FeatureSettings
 from tarkka.features.speech import SpeechFeature
-from tarkka.features.speech.dialogs import RecogniseDialog, SpeechModelsWindow
+from tarkka.features.speech.dialogs import RecogniseDialog, SpeechModelsWindow, format_megabytes
 from tarkka.features.transcript.panel import TranscriptPanel
 from tarkka.ui.main_window import MainWindow
 from tests.fakes import FakePlayer, fake_whisper_ffmpeg, runs_fake_ffmpeg
@@ -708,3 +708,19 @@ def test_the_models_window_opens_on_top_of_the_recognise_dialog(qtbot, tmp_path,
     button.click()  # returns when the models window is closed
     assert isinstance(seen[0], SpeechModelsWindow) and seen[1] is dialog
     window.close()
+
+
+@pytest.mark.parametrize(
+    ("size", "text"),
+    [
+        (0, "0.0 MB"),
+        (20_000, "0.1 MB"),  # something is never shown as nothing
+        (412_345, "0.4 MB"),
+        (7_865_732, "7.9 MB"),
+        (9_960_000, "10 MB"),
+        (147_951_465, "148 MB"),
+        (1_081_140_203, "1.1 GB"),
+    ],
+)
+def test_sizes_keep_a_decimal_below_ten_megabytes(size: int, text: str) -> None:
+    assert format_megabytes(size) == text

@@ -47,7 +47,11 @@ download instructions.
   so you hear the lead-in. Search one track or all of them.
 - Separate subtitle tracks for the screen and the panel (for example Finnish
   on screen, English in the panel). Image-based tracks (DVD, Blu-ray PGS,
-  DVB) are shown on screen and marked as not searchable.
+  DVB) are shown on screen; their text can be recognised to make them
+  searchable ([below](#text-in-image-subtitles)).
+- **Save this track as SRT…** (the panel's options menu) writes the lines of
+  the track shown in the panel as a subtitle file, by default next to the
+  video with the video's name and the track's language (`film.fin.srt`).
 - Subtitles inside the video are read in the background and cached, so
   reopening a file is instant.
 - Tarkka uses the subtitles that are inside the video or next to it. It does
@@ -62,7 +66,8 @@ like subtitles. It runs on your own computer with OpenAI's Whisper models
 (through whisper.cpp in FFmpeg); the audio is not sent anywhere.
 
 - **Models.** Subtitles → Speech models… downloads a model once from
-  Hugging Face; it is the only thing Tarkka ever downloads. Fast (148 MB) is
+  Hugging Face; these and the text recognition models (below) are the only
+  things Tarkka ever downloads. Fast (148 MB) is
   quick and good enough for clear English, Balanced (190 MB) is good for
   English, and Accurate (574 MB) is the one to use for most other
   languages, Finnish among them. Thorough (1.08 GB) is slower still but
@@ -116,6 +121,46 @@ like subtitles. It runs on your own computer with OpenAI's Whisper models
 - Running from source, recognition needs an FFmpeg built with whisper.cpp
   (FFmpeg 8 or newer with `--enable-whisper`); the release packages have
   one. Media inside archives (ZIP, RAR, 7z, ISO) cannot be recognised.
+
+## Text in image subtitles
+
+DVDs, Blu-ray discs and TV broadcasts carry subtitles as pictures, which
+cannot be listed or searched as they are. Tarkka can recognise their text
+(OCR) on your own computer with Tesseract (through FFmpeg), and the text
+then works like any subtitle track: the Transcript panel lists, follows and
+searches it, and it can be shown on the video.
+
+- **Starting.** With an image track in the Transcript panel, press
+  **Recognise text…** under its message, or choose Subtitles → Recognise
+  text in image subtitles…. Choose the track and its language (taken from
+  the track's language tag; a track without one gets the language you chose
+  last) and press Recognise. The text appears in the panel as **Recognised
+  text** (with the track's title and language; the Subtitles menu names it
+  the same way) and grows as it is read; a film's track takes from a few
+  seconds to a minute. The panel shows the progress and a Stop button (also
+  Subtitles → Stop recognising text), and stopping keeps the lines found so
+  far. A track in which no text is found is not kept (some tracks on DVDs
+  have no subtitles at all); a message on the video says so.
+- **Models.** Each language needs its model, 0.4 to 10 MB (Finnish 7.9 MB,
+  Swedish and English 4 MB), downloaded once from GitHub
+  (tesseract-ocr/tessdata_fast). If the model is missing, the dialog says
+  so and its button reads **Download and recognise**; the panel shows the
+  download first. Subtitles → Text recognition models… lists the models on
+  your computer with Delete, and downloads any of about a hundred languages
+  beforehand, to have it at hand later.
+- **Accuracy.** Clear subtitles are read nearly without errors; in the
+  tests, fewer than one line in a hundred had a slip, such as "00" for the
+  colloquial "oo", a small letter for a capital, or "|" for a dash. Some
+  characters are missing from some models (the Finnish one has no "å" and
+  no en dash, so a dialogue dash comes out as a hyphen).
+- **Saving.** The text is kept with the subtitle cache, so the file opens
+  with it next time. Save it as a subtitle file with **Save this track as
+  SRT…** in the Transcript panel's options menu.
+- Only tracks inside the video can be recognised, not separate image
+  subtitle files (`.sub`/`.idx`, `.sup`). Subtitles burned into the picture
+  are not recognised. Running from source, recognition needs an FFmpeg
+  built with Tesseract (`--enable-libtesseract`); the release packages
+  have one.
 
 ## Zoom and picture
 
@@ -321,12 +366,14 @@ where the same files are (as does `--system-info`, see
 button puts the whole report on the clipboard, and Open log folder shows the
 log files.
 
-- **Subtitle cache.** Text extracted from videos, and finished speech
-  transcripts, are kept in `~/.cache/tarkka/subtitles/` (at most 100 MB).
-  It is safe to delete.
+- **Subtitle cache.** Text extracted from videos, finished speech
+  transcripts and text recognised from image subtitles are kept in
+  `~/.cache/tarkka/subtitles/` (at most 100 MB). It is safe to delete.
 - **Speech models** are in `~/.local/share/tarkka/models/`
-  (`%LOCALAPPDATA%\tarkka\models` on Windows). Subtitles → Speech models…
-  deletes them; deleting the folder by hand is fine too.
+  (`%LOCALAPPDATA%\tarkka\models` on Windows), and **text recognition
+  models** in its `tessdata` folder. Subtitles → Speech models… and Text
+  recognition models… delete them; deleting the folders by hand is fine
+  too.
 - **Bookmark files.** A video's bookmarks are in `<video name>.tarkka.json`
   next to the video; keep it with the video when moving or backing it up.
   If the video's folder cannot be written to, they are in

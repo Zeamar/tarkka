@@ -414,7 +414,7 @@ class MpvPlayer(Player):
         #: text) or None to remove.
         self._generated: dict[str, str] = {}
         self._generated_busy: dict[str, int | None] = {}
-        self._generated_next: dict[str, tuple[str, str] | None] = {}
+        self._generated_next: dict[str, tuple[str, str, str] | None] = {}
         self._video_size: tuple[int, int] | None = None
         self._video_view = FIT
         self._scaling_mode = ScalingMode.SMOOTH
@@ -606,15 +606,19 @@ class MpvPlayer(Player):
             return
         self._command("sub-add", str(path), "select")
 
-    def set_generated_subtitles(self, key: str, title: str, srt: str) -> None:
+    def set_generated_subtitles(self, key: str, title: str, srt: str, language: str = "") -> None:
         if not self._has_media:
             return
         if key in self._generated_busy:
-            self._generated_next[key] = (title, srt)
+            self._generated_next[key] = (title, srt, language)
             return
         url = MEMORY_URL + srt
         old = self._generated_track(key)
-        if self._generated.get(key) == url and old is not None and old.title == title:
+        if (
+            self._generated.get(key) == url
+            and old is not None
+            and (old.title, old.language) == (title, language)
+        ):
             return
         self._generated[key] = url
         self._generated_busy[key] = old.id if old is not None else None
@@ -622,12 +626,13 @@ class MpvPlayer(Player):
         if old is not None and self._get_property("sid") == old.id:
             # The new text first: the screen, and the transcript panel that
             # follows it, never see a moment without subtitles.
-            added = self._command("sub-add", url, "select", title)
+            added = self._command("sub-add", url, "select", title, language)
             self._command("sub-remove", old.id)
         else:
             if old is not None:
                 self._command("sub-remove", old.id)
-            added = self._command("sub-add", url, "auto", title)  # "auto": added, not shown
+            # "auto": added, not shown
+            added = self._command("sub-add", url, "auto", title, language)
         if not added:
             log.warning("mpv could not add the subtitle track %r", title)
             self._generated.pop(key, None)

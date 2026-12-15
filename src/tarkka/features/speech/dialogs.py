@@ -51,10 +51,17 @@ def gpu_device_text(device: GpuDevice) -> str:
 
 
 def format_megabytes(size: int) -> str:
-    """``"148 MB"``, ``"1.2 GB"``."""
+    """``"0.4 MB"``, ``"7.9 MB"``, ``"148 MB"``, ``"1.2 GB"``.
+
+    Below 10 MB with a decimal, and never "0" for a file with something in
+    it: the text recognition models are from 0.4 MB up.
+    """
     if size >= 1e9:
         return f"{size / 1e9:.1f} GB"
-    return f"{max(size, 0) / 1e6:.0f} MB"
+    megabytes = max(size, 0) / 1e6
+    if round(megabytes, 1) < 10:
+        return f"{max(megabytes, 0.1) if size > 0 else 0:.1f} MB"
+    return f"{megabytes:.0f} MB"
 
 
 def audio_track_text(track: AudioTrackInfo, number: int) -> str:

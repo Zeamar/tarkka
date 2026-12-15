@@ -400,7 +400,7 @@ def recognise(
         cwd=str(Path(tools.ffmpeg).resolve().parent),
         creationflags=bundle.NO_WINDOW | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0),
     )
-    _lower_priority(process.pid)
+    lower_priority(process.pid)
     report = None
     if on_progress is not None and duration > 0:
         estimate = ProgressEstimate(duration)
@@ -489,7 +489,7 @@ def _gpu_problem(output: _ErrorOutput, gpu: GpuDevice) -> str | None:
     return None
 
 
-def _lower_priority(pid: int) -> None:
+def lower_priority(pid: int) -> None:
     """Give FFmpeg a lower priority (POSIX; Windows gets it when the process is created).
 
     FFmpeg starts its threads later, and they inherit the priority.

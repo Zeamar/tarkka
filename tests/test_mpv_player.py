@@ -198,10 +198,11 @@ def test_generated_subtitles_are_listed_shown_and_replaced(
     player.select_subtitle_track(None)
     qtbot.waitUntil(lambda: player.subtitle_track_id is None, timeout=TIMEOUT_MS)
 
-    player.set_generated_subtitles("speech", "Speech (English)", srt("Hello"))
+    player.set_generated_subtitles("speech", "Speech (English)", srt("Hello"), "en")
     qtbot.waitUntil(lambda: len(generated()) == 1, timeout=TIMEOUT_MS)
     (track,) = generated()
     assert track.title == "Speech (English)" and track.external and track.path is None
+    assert track.language == "en"
     assert player.subtitle_track_id is None  # listed, not shown
 
     player.select_subtitle_track(track.id)

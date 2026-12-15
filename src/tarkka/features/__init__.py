@@ -21,6 +21,7 @@ def builtin_features() -> list[Feature]:
     from tarkka.features.bookmarks import BookmarksFeature
     from tarkka.features.loop import LoopFeature
     from tarkka.features.media_info import MediaInfoFeature
+    from tarkka.features.ocr import TextRecognitionFeature
     from tarkka.features.picture import PictureFeature
     from tarkka.features.screenshot import ScreenshotFeature
     from tarkka.features.speech import SpeechFeature
@@ -30,6 +31,7 @@ def builtin_features() -> list[Feature]:
     return [
         TranscriptFeature(),
         SpeechFeature(),
+        TextRecognitionFeature(),
         PictureFeature(),
         LoopFeature(),
         ScreenshotFeature(),

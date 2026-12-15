@@ -8,6 +8,15 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- Text recognition (OCR) of image subtitles: the picture subtitles of DVDs,
+  Blu-ray discs and TV recordings are read into text that the Transcript
+  panel lists, follows and searches, and that can be shown on the video.
+  Start it with Recognise text… in the Transcript panel or from the
+  Subtitles menu. The language's model is downloaded on first use, or
+  beforehand in Subtitles → Text recognition models…. The release packages'
+  FFmpeg now includes Tesseract and is distributed under LGPL 3.0 or later.
+- Transcript panel: "Save this track as SRT…" in the panel's options menu
+  saves the lines of any track shown in the panel as a subtitle file.
 - Help → System information has an Open log folder button, which shows the
   log files in the file manager.
 - Transcript panel: "Scrub line by line" in the panel's options menu moves

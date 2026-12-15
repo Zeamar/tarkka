@@ -181,8 +181,8 @@ as if it were public already; Git history is permanent.
 - The loudness measuring resamples to 48 kHz before cutting 20 ms blocks:
   FFmpeg reports HE-AAC at half the rate it decodes to, so blocks counted
   in the reported rate would drift (ADR 0029).
-- `ametadata` prints `pts_time` with six significant digits, so from
-  10 000 s on it has only tenths of a second. Read `pts` in a known time
+- `ametadata` and `metadata` print `pts_time` with six significant digits,
+  so from 10 000 s on it has only tenths of a second. Read `pts` in a known time
   base (`asettb`) instead. Even `pts` jitters by about 10 ms at Ogg Vorbis
   block switches with no audio missing, so loudness frames are placed one
   after another and only a jump of a whole block counts (ADR 0029).

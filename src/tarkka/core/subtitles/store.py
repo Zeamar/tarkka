@@ -35,7 +35,13 @@ from tarkka.core.subtitles.ffmpeg import (
     FfmpegTools,
     StreamInfo,
 )
-from tarkka.core.subtitles.model import Cue, SubtitleTrack, TrackKind, TrackStatus
+from tarkka.core.subtitles.model import (
+    Cue,
+    SubtitleTrack,
+    TrackAction,
+    TrackKind,
+    TrackStatus,
+)
 from tarkka.core.subtitles.srt import decode_subtitle_bytes, format_srt, parse_srt
 
 log = logging.getLogger(__name__)
@@ -97,6 +103,7 @@ class SubtitleStore(QObject):
         self._tokens: list[CancelToken] = []
         self._threads: list[threading.Thread] = []
         self._shut_down = False
+        self._actions: list[TrackAction] = []
         #: Generated tracks given to the player: key → (title, SRT text).
         self._on_screen: dict[str, tuple[str, str]] = {}
         #: Generated tracks that were shown on screen when their cues were
@@ -195,6 +202,14 @@ class SubtitleStore(QObject):
         track.status = status
         track.progress = None
         self.track_changed(key)
+
+    def add_track_action(self, action: TrackAction) -> None:
+        """Offer an action for the tracks it applies to (see :class:`TrackAction`)."""
+        self._actions.append(action)
+
+    def track_actions(self, track: SubtitleTrack) -> list[TrackAction]:
+        """The actions offered for a track, in the order they were added."""
+        return [action for action in self._actions if action.applies(track)]
 
     def shutdown(self) -> None:
         """Stop all workers. Called when the application closes."""
@@ -531,7 +546,7 @@ class SubtitleStore(QObject):
         if self._shut_down or not self._player.has_media:
             return
         wanted = {
-            key: (track.title, format_srt(track.cues))
+            key: (track.title, format_srt(track.cues), track.language)
             for key, track in self._tracks.items()
             if track.kind is TrackKind.GENERATED
             and track.status is TrackStatus.READY

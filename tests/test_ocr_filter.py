@@ -22,8 +22,10 @@ from pathlib import Path
 
 import pytest
 
+from tarkka.core.ocr import recognition as ocr
 from tarkka.core.speech.recognition import escape_filter_value
-from tarkka.core.subtitles.ffmpeg import FfmpegTools
+from tarkka.core.subtitles.ffmpeg import CancelToken, FfmpegTools
+from tarkka.core.subtitles.model import Cue
 from tests.conftest import _run_ffmpeg
 from tests.test_bitmap_subtitles import CUES, SECONDS, SIZE, TEXTS
 from tests.vobsub import write_vobsub
@@ -190,3 +192,21 @@ def test_the_filters_default_whitelist_would_lose_letters(
     second = shown_at(frames, CUES[1][0] + CUES[1][1] / 2)
     assert second
     assert not set("äö") & set(second)
+
+
+@pytest.mark.parametrize("kind", ["dvd", "dvb"])
+def test_tarkkas_recognition_makes_one_subtitle_of_each_picture(
+    tools: FfmpegTools, tessdata: Path, dvd_track: Path, dvb_track: Path, kind: str
+) -> None:
+    """The program's own run (ADR 0038): the size of DVB tracks, one cue per picture."""
+    path, codec = (dvd_track, "dvd_subtitle") if kind == "dvd" else (dvb_track, "dvb_subtitle")
+    stream = 0 if kind == "dvd" else 1
+    canvas = ocr.canvas_size(tools, path, stream, codec, CancelToken())
+    assert canvas == (None if kind == "dvd" else (720, 576))
+    cues: list[Cue] = []
+    ocr.recognise(
+        tools, path, stream, cues.append, datapath=tessdata, language="fin", canvas=canvas
+    )
+    for cue, (start, duration), accepted in zip(cues, CUES, READ, strict=True):
+        assert cue.text in accepted
+        assert abs(cue.start - start) < 0.002 and abs(cue.end - (start + duration)) < 0.02

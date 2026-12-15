@@ -31,6 +31,9 @@ every file; hide the panels you do not need.
   your own computer with OpenAI's Whisper models, readable and searchable
   while it grows, and savable as SRT. On a graphics card it is many times
   faster. The models are downloaded only if you want them.
+- **Text from image subtitles.** The picture subtitles of DVDs, Blu-ray
+  discs and TV recordings are read into text (OCR), so they too can be
+  listed, searched and saved.
 - **Zoom into the picture** at any time with the mouse wheel, down to
   single pixels, with an overview of where you are in the frame.
   Brightness, contrast, gamma and saturation adjust live.
@@ -52,8 +55,6 @@ every file; hide the panels you do not need.
 
 Audio files work the same way, and practically every format plays, thanks
 to [mpv](https://mpv.io) and FFmpeg.
-
-Planned: OCR for image-based subtitles.
 
 ## Download
 

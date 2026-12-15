@@ -19,6 +19,7 @@ class TranscriptFeature(Feature):
         self.panel = panel
         dock = context.add_panel("panel", panel, "Transcript", PanelArea.RIGHT, shortcut="T")
         panel.hits_changed.connect(lambda times: context.set_seekbar_markers(times, group="hits"))
+        panel.saved.connect(lambda name: context.show_message(f"Saved {name}"))
 
         def find() -> None:
             dock.show()
