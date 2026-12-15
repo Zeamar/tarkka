@@ -41,6 +41,10 @@ All notable changes are documented here. The format follows
 
 ### Fixed
 
+- When the graphics driver does not provide OpenGL, as after another
+  program has crashed the graphics card, Tarkka says so and what helps,
+  instead of opening a black window without menus. The user guide shows
+  how to run Tarkka on Linux without the graphics card until a restart.
 - Scrub mode in the Transcript panel: while scrolling, the mark flickered
   and jumped back and forth between two lines. It followed the fast seeks,
   which land at the keyframe before a line, often in the line before. The

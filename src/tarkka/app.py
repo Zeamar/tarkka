@@ -25,6 +25,7 @@ from tarkka.diagnostics import setup_diagnostics
 from tarkka.features import builtin_features
 from tarkka.garbage_collector import GarbageCollector
 from tarkka.ui.main_window import MainWindow
+from tarkka.ui.opengl_check import failure_box, opengl_failure
 
 log = logging.getLogger(__name__)
 
@@ -140,6 +141,13 @@ def main(argv: list[str] | None = None) -> int:
 
     diagnostics = setup_diagnostics(debug=args.debug)
     log.info("Tarkka %s starting; log file: %s", __version__, diagnostics.log_path)
+    failure = opengl_failure()
+    if failure:
+        # The window would open black, with only the sound working.
+        log.error("Cannot show video: %s", failure)
+        failure_box().exec()
+        diagnostics.close()
+        return 1
 
     # libmpv requires the C numeric locale; QApplication has just reset it
     # from the environment (e.g. a decimal comma on Finnish systems).
