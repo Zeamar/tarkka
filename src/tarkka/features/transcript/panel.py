@@ -205,11 +205,21 @@ class _CueListView(_ListView):
         # value back; it is lengthened and the value put back right after.
         bar = self.verticalScrollBar()
         value = bar.value()
+        model = self.model()
+        rows = model.rowCount() if model is not None else 0
+        # QListView also shows or hides the scroll bar by that shorter range,
+        # at once, while the longer one shows it again later. With two lines
+        # or more the room always makes the list scroll, so a list shorter
+        # than the view lost its scroll bar and got it back on every layout;
+        # each change of width laid the rows out again and resized the view,
+        # which centred the line and laid them out again: the panel hung.
+        policies = Qt.ScrollBarPolicy
+        policy = policies.ScrollBarAlwaysOn if rows >= 2 else policies.ScrollBarAsNeeded
+        if self.verticalScrollBarPolicy() != policy:
+            self.setVerticalScrollBarPolicy(policy)
         adjusting, self.adjusting = self.adjusting, True  # layouts can nest
         try:
             super().updateGeometries()
-            model = self.model()
-            rows = model.rowCount() if model is not None else 0
             if rows == 0:
                 self._first_height = self._last_height = 0
                 return
