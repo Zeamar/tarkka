@@ -63,6 +63,9 @@ All notable changes are documented here. The format follows
 - After a restart, the View menu showed panels that had been closed, such
   as Picture or Bookmarks, as checked, although they stayed closed. Their
   entries now match the panels from the start.
+- File → Open listed only video files unless All files was chosen. It now
+  starts with Media files, which lists both video and audio files, and has
+  an Audio files choice too.
 
 ## [0.7.0] - 2026-12-13
 
