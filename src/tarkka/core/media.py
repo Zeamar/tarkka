@@ -10,13 +10,19 @@ SUBTITLE_EXTENSIONS: frozenset[str] = frozenset(
     {".srt", ".ass", ".ssa", ".vtt", ".sub", ".sup", ".idx", ".smi", ".sami", ".ttml", ".lrc"}
 )
 
-#: Common video extensions, used for the file dialog filter. Anything that is
-#: not a subtitle file is still handed to the engine, which knows far more
-#: formats than this list.
+#: Common video and audio extensions, used for the file dialog filter.
+#: Anything that is not a subtitle file is still handed to the engine, which
+#: knows far more formats than these lists.
 VIDEO_EXTENSIONS: frozenset[str] = frozenset(
     {
         ".mkv", ".mp4", ".m4v", ".webm", ".avi", ".mov", ".wmv", ".flv", ".mpg", ".mpeg",
         ".ts", ".m2ts", ".mts", ".vob", ".ogv", ".3gp", ".divx", ".asf", ".rm", ".rmvb",
+    }
+)  # fmt: skip
+AUDIO_EXTENSIONS: frozenset[str] = frozenset(
+    {
+        ".mp3", ".mp2", ".m4a", ".m4b", ".aac", ".flac", ".wav", ".ogg", ".oga", ".opus",
+        ".wma", ".mka", ".ac3", ".eac3", ".dts", ".aif", ".aiff", ".ape", ".wv", ".amr",
     }
 )  # fmt: skip
 
@@ -49,7 +55,11 @@ def subtitle_dialog_filter() -> str:
 
 
 def file_dialog_filter() -> str:
-    """Name filter string for a Qt file dialog."""
+    """Name filter string for a Qt file dialog; the first, media files, shows video and audio."""
     video = " ".join(f"*{ext}" for ext in sorted(VIDEO_EXTENSIONS))
+    audio = " ".join(f"*{ext}" for ext in sorted(AUDIO_EXTENSIONS))
     subs = " ".join(f"*{ext}" for ext in sorted(SUBTITLE_EXTENSIONS))
-    return f"Video files ({video});;Subtitle files ({subs});;All files (*)"
+    return (
+        f"Media files ({video} {audio});;Video files ({video});;Audio files ({audio});;"
+        f"Subtitle files ({subs});;All files (*)"
+    )

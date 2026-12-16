@@ -31,6 +31,13 @@ def test_split_only_subtitles() -> None:
 
 def test_file_dialog_filter_lists_common_types() -> None:
     text = file_dialog_filter()
-    assert "*.mkv" in text
-    assert "*.srt" in text
+    filters = text.split(";;")
+    # The first filter, shown when the dialog opens, has both video and audio.
+    assert filters[0].startswith("Media files (")
+    assert "*.mkv" in filters[0] and "*.mp3" in filters[0]
+    assert [name.split(" (")[0] for name in filters] == [
+        "Media files", "Video files", "Audio files", "Subtitle files", "All files",
+    ]  # fmt: skip
+    assert "*.mp3" in filters[2] and "*.mkv" not in filters[2]
+    assert "*.srt" in filters[3]
     assert text.endswith("All files (*)")

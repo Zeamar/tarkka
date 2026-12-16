@@ -740,16 +740,20 @@ class MainWindow(QMainWindow):
         start = self._settings.value(KEY_LAST_DIR, str(Path.home()), type=str)
         if not Path(start).is_dir():
             start = str(Path.home())
-        if subtitles_only:
-            dialog = QFileDialog(self, "Add subtitle file", start, subtitle_dialog_filter())
-        else:
-            dialog = QFileDialog(self, "Open file", start, file_dialog_filter())
+        title = "Add subtitle file" if subtitles_only else "Open file"
+        dialog = QFileDialog(self, title, start)
         dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptOpen)
         dialog.setFileMode(QFileDialog.FileMode.ExistingFile)
         # Qt's own dialog rather than the platform one: on Cinnamon the
         # native GTK dialog could open hidden behind other windows while
         # blocking the program (see docs/decisions/0006).
         dialog.setOption(QFileDialog.Option.DontUseNativeDialog, True)
+        # The file types by name only: with every extension listed, the
+        # type box made the dialog at least as wide as the longest list, the
+        # width of a Full HD screen. Set before the filters, which the box
+        # takes its texts from when they are set.
+        dialog.setOption(QFileDialog.Option.HideNameFilterDetails, True)
+        dialog.setNameFilter(subtitle_dialog_filter() if subtitles_only else file_dialog_filter())
         state = self._settings.value(KEY_DIALOG_STATE)
         if isinstance(state, QByteArray):
             dialog.restoreState(state)

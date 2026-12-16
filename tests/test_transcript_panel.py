@@ -137,6 +137,41 @@ def test_the_first_and_last_lines_reach_the_middle(qtbot, make_panel, player) ->
     assert player.seeks[-1] == (panel._cue_model.cue(LINE_COUNT - 1).start, False)
 
 
+def test_a_short_transcript_does_not_lay_itself_out_again_and_again(
+    qtbot, make_panel, player
+) -> None:
+    # Fewer lines than fill the list, but enough that the room above and
+    # below makes it scroll. QListView hid the scroll bar by its own shorter
+    # range on every layout and the room brought it back; each change of
+    # width laid the rows out again and centred the line again, without end.
+    # The panel hung as soon as such a transcript came up.
+    cues = [
+        Cue.from_markup(n * STEP + 1, n * STEP + 4, f"Line {n}, long enough to wrap in the list")
+        for n in range(3)
+    ]
+    track = SubtitleTrack(
+        key="speech", kind=TrackKind.EMBEDDED, language="fin", status=TrackStatus.READY, cues=cues
+    )
+    panel = make_panel(track)
+    view = panel._cue_view
+    resizes = 0
+
+    def count() -> None:
+        nonlocal resizes
+        resizes += 1
+        if resizes > 100:  # break the loop, so that a failure does not hang the tests
+            view.resized.disconnect(panel._on_cue_view_resized)
+            view.resized.disconnect(count)
+
+    view.resized.connect(count)
+    for n in range(len(cues)):
+        player.report_position(n * STEP + 2)
+        qtbot.wait(50)
+    assert resizes <= 2
+    assert view.verticalScrollBar().isVisible()
+    assert centre_row(panel) == len(cues) - 1
+
+
 def test_scrolling_by_hand_pauses_following(qtbot, make_panel, player) -> None:
     panel = make_panel(make_track("en", "eng"))
     player.report_position(50 * STEP + 2)
