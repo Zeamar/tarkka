@@ -243,7 +243,7 @@ def test_fullscreen_hides_and_restores_chrome(qtbot, c_numeric_locale, tmp_path:
 
 
 def test_open_dialog_is_qt_dialog(qtbot, c_numeric_locale, tmp_path: Path) -> None:
-    from PySide6.QtWidgets import QFileDialog
+    from PySide6.QtWidgets import QComboBox, QFileDialog
 
     from tarkka.ui.main_window import KEY_LAST_DIR
 
@@ -257,8 +257,14 @@ def test_open_dialog_is_qt_dialog(qtbot, c_numeric_locale, tmp_path: Path) -> No
     assert dialog.testOption(QFileDialog.Option.DontUseNativeDialog)
     assert dialog.fileMode() == QFileDialog.FileMode.ExistingFile
     assert Path(dialog.directory().absolutePath()) == tmp_path
-    assert any(name.startswith("Video files") for name in dialog.nameFilters())
+    assert dialog.nameFilters()[0].startswith("Media files (")
     assert any(url.toLocalFile() == str(tmp_path) for url in dialog.sidebarUrls())
+    # The type box shows the names only, so the extensions do not set the
+    # dialog's width; the filters still use them.
+    types = dialog.findChild(QComboBox, "fileTypeCombo")
+    assert types.itemText(0) == "Media files"
+    assert "*.mp3" in dialog.selectedNameFilter()
+    assert dialog.minimumSizeHint().width() < 800
     win.close()
 
 
