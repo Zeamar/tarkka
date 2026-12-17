@@ -127,7 +127,10 @@ as if it were public already; Git history is permanent.
   scale. `backends/mpv/layout.py` mirrors mpv 0.37's layout arithmetic
   (`aspect.c`) and `MpvVideoWidget` draws cropped views into an aligned
   offscreen target (ADR 0020). Check exactness on every pixel at several
-  widget sizes; one size can pass by luck.
+  widget sizes; one size can pass by luck. mpv sizes text subtitles by
+  the video fitted into the render target, not by the target's height;
+  check subtitle sizes in views both taller and wider than the video's
+  shape (ADR 0020, follow-up 2026-12-17).
 - The GUI thread is mpv's render thread. Never set renderer options
   (adjustments, `scale`/`dscale`/`cscale`, other GPU renderer options)
   synchronously: since mpv 0.38 the core then waits for the render thread,

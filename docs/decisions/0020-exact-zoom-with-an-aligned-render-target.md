@@ -59,7 +59,9 @@ black), and `video-crop` crops the source before the same layout.
   drawn straight into the view as mpv lays them out. Their blocks are
   uneven in any case.
 - **Text subtitles** are laid out by mpv for the whole target. `sub-scale`
-  is set to the view's height over the target's, and `sub-pos` lifts them
+  is set to the view's height over the target's (corrected in the
+  follow-up of 2026-12-17: the height of the video fitted into each), and
+  `sub-pos` lifts them
   by the target's rows below the view (`sub-pos` moves them by a percentage
   of their distance from the top; mpv's default `sub-margin-y` puts them
   22/720 of the height above the bottom). Horizontally the target is
@@ -116,3 +118,30 @@ black), and `video-crop` crops the source before the same layout.
   `render_layout` checked again: `test_mpv_layout.py` documents the
   arithmetic it relies on, and `test_zoom_renders_exact_pixels` checks the
   real drawing.
+
+## Follow-up 2026-12-17: subtitles sized by the fitted video
+
+Dragging a zoomed view up or down made text subtitles grow and shrink a
+little at the exact scales. The cause was `sub-scale`. mpv does not size
+text subtitles by the render target's height, as assumed above, but by the
+height of the video fitted into the target, whatever the zoom. A wide video
+in a view taller than its shape fits the target's width, so a target that
+is only taller leaves the subtitles as they are. Scaling them by the view's
+height over the target's then changed their size each time the target
+gained or lost a block of rows while panning: by about 2 % at 16:1 and 4 %
+at 32:1 for a 1280x720 video in a 1000x708 view. The earlier measurements
+used a 4:3 video in a view wider than that, where the fitted height is the
+target's height and the old scale was right.
+
+`sub-scale` is now the height of the video fitted into the view over its
+height fitted into the target (`render_layout`). With a 1280x720 video, in
+a 1000x708 view and in a 1500x508 one, text subtitles kept their width to
+the pixel at 2:1, 3:1, 4:1, 8:1, 16:1 and 32:1 while panning across and up
+and down, and their height and bottom line to within a pixel, with libmpv
+0.37 and 0.42 (measured). `test_subtitles_keep_their_size_while_a_tall_view_pans`
+checks the drawing in a view taller than the video's shape; without the
+change it found the subtitles 4 % narrower.
+
+The horizontal offset of up to a quarter block remains (Consequences
+above): the target can be centred on the view only to within a quarter
+block, and panning across moves the subtitles by that much.

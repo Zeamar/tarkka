@@ -136,3 +136,23 @@ def test_scales_without_a_small_block_are_drawn_into_the_view() -> None:
     displayed, _src0, _src1, dst_start, _dst1 = mpv_axis(1920, 1280, layout.zoom, layout.pan_x)
     assert displayed == 2283
     assert abs(dst_start - (640 - view.center_x * displayed)) <= 1 or dst_start == 0
+
+
+def test_subtitles_are_scaled_by_the_video_fitted_into_the_target() -> None:
+    """mpv sizes text subtitles by the video fitted into the target (ADR 0020, follow-up)."""
+    # A view taller than the video's shape: the fitted video is as wide as the
+    # target, so a target that is only taller leaves the subtitles alone.
+    video, output = (1280, 720), (1000, 708)
+    targets, scales = set(), set()
+    for rows in range(40):
+        layout = render_layout(VideoView(16.0, 0.5, 0.4 + rows / (16 * 720)), video, output)
+        assert layout.target is not None
+        targets.add((layout.target.width, layout.target.height))
+        scales.add(layout.subtitle_scale)
+    assert len(targets) > 1
+    assert scales == {562.5 / 576}  # fitted heights in the view and in the 1024 wide target
+    # A view wider than the video's shape: the fitted video is as high as the target.
+    video, output = (320, 240), (640, 424)
+    layout = render_layout(VideoView(16.0, 0.31, 0.62), video, output)
+    assert layout.target is not None
+    assert layout.subtitle_scale == pytest.approx(424 / layout.target.height)

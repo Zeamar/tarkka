@@ -497,13 +497,14 @@ def _changed_box(first: QImage, second: QImage) -> tuple[int, int, int, int]:
     return min(xs), min(ys), max(xs), max(ys)
 
 
-def test_subtitles_keep_size_and_place_while_zoomed(
-    qtbot, window: MainWindow, subtitled_clip: Path
-) -> None:
-    """Text subtitles drawn into a larger render target look as in the view (ADR 0020)."""
-    from tarkka.backends.mpv.layout import render_layout
+def _zoomed_subtitles(qtbot, window: MainWindow, subtitled_clip: Path, size: tuple[int, int]):
+    """Open the clip paused on an English line in a view of ``size``.
+
+    Returns a function that shows a view and gives the bounding box of its
+    subtitle: the pixels that change when the subtitle is hidden.
+    """
     from tarkka.core.picture import ScalingMode
-    from tarkka.core.view import VideoView, ViewGeometry
+    from tarkka.core.view import VideoView
     from tests.conftest import CUE_START
 
     player = window._player
@@ -515,14 +516,10 @@ def test_subtitles_keep_size_and_place_while_zoomed(
     player.select_subtitle_track(english.id)
     qtbot.waitUntil(lambda: player.subtitle_track_id == english.id, timeout=TIMEOUT_MS)
     widget = window.video_area.video_widget
-    # In 640x424, 4:1 of the 320x240 video is cropped at whole video pixels:
-    # mpv draws it straight into the view.
-    size = (640, 424)
     window.resize(
         size[0] + window.width() - widget.width(), size[1] + window.height() - widget.height()
     )
     qtbot.waitUntil(lambda: widget.output_size() == size, timeout=TIMEOUT_MS)
-    geometry = ViewGeometry(320, 240, *size)
 
     def subtitle_box(view: VideoView) -> tuple[int, int, int, int]:
         player.set_video_view(view)
@@ -537,6 +534,21 @@ def test_subtitles_keep_size_and_place_while_zoomed(
         player._set_property("sub_visibility", True)
         return _changed_box(shown, hidden)
 
+    return subtitle_box
+
+
+def test_subtitles_keep_size_and_place_while_zoomed(
+    qtbot, window: MainWindow, subtitled_clip: Path
+) -> None:
+    """Text subtitles drawn into a larger render target look as in the view (ADR 0020)."""
+    from tarkka.backends.mpv.layout import render_layout
+    from tarkka.core.view import VideoView, ViewGeometry
+
+    # In 640x424, 4:1 of the 320x240 video is cropped at whole video pixels:
+    # mpv draws it straight into the view.
+    size = (640, 424)
+    subtitle_box = _zoomed_subtitles(qtbot, window, subtitled_clip, size)
+    geometry = ViewGeometry(320, 240, *size)
     reference = VideoView(4.0)
     assert render_layout(reference, (320, 240), size).target is None
     left, top, right, bottom = subtitle_box(reference)
@@ -549,6 +561,38 @@ def test_subtitles_keep_size_and_place_while_zoomed(
         assert abs((box[2] - box[0]) - (right - left)) <= 2, (view, box)
         # Centred to within a quarter block (four pixels at 16:1).
         assert abs((box[0] + box[2]) / 2 - (left + right) / 2) <= view.scale / 4 + 1, (view, box)
+
+
+def test_subtitles_keep_their_size_while_a_tall_view_pans(
+    qtbot, window: MainWindow, subtitled_clip: Path
+) -> None:
+    """In a view taller than the video, a taller target leaves the subtitles' size alone.
+
+    mpv sizes text subtitles by the video fitted into the target, here by the
+    target's width; a scale that followed the target's height made them grow
+    and shrink while the view was dragged up or down (ADR 0020).
+    """
+    from tarkka.backends.mpv.layout import render_layout
+    from tarkka.core.view import VideoView, ViewGeometry
+
+    size = (640, 520)  # the 4:3 video fitted into it is 640x480
+    subtitle_box = _zoomed_subtitles(qtbot, window, subtitled_clip, size)
+    geometry = ViewGeometry(320, 240, *size)
+    reference = VideoView(4.0)
+    assert render_layout(reference, (320, 240), size).target is None
+    left, top, right, bottom = subtitle_box(reference)
+    heights = set()
+    # 16:1 moves the target's bottom by a block of 16 rows every 16 rows of panning.
+    for rows in (0, 5, 10, 15, 20):
+        view = geometry.clamp(VideoView(16.0, 0.5, 0.45 + rows / (16 * 240)))
+        target = render_layout(view, (320, 240), size).target
+        assert target is not None
+        heights.add(target.height)
+        box = subtitle_box(view)
+        assert abs((box[2] - box[0]) - (right - left)) <= 2, (view, box)
+        assert abs((box[3] - box[1]) - (bottom - top)) <= 2, (view, box)
+        assert abs(box[3] - bottom) <= 2, (view, box)
+    assert len(heights) > 1
 
 
 @pytest.mark.parametrize(
