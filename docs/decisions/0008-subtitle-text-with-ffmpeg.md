@@ -70,3 +70,32 @@ Two findings shaped the details:
   timeline, or embedded cues will be shifted.
 - The cache holds subtitle text of the videos the user opened, in the user's
   own cache directory.
+
+## Follow-up 2026-12-17: repeated cues become one line
+
+Some subtitle tracks split a line that stays on screen into several cues
+with the same text, one starting where the previous ends. The player shows
+them as one line, but the transcript listed each cue: in one recording
+with a text track, a third of the cues repeated the line before, so the
+panel showed many lines twice, and search counted them twice.
+
+Back-to-back cues with the same text are now joined into one cue, from the
+first one's start to the latest end, when embedded tracks and subtitle
+files are loaded (`merge_repeats` in `tarkka.core.subtitles.model`). The
+cache keeps the cues as FFmpeg gave them, so entries made before this
+change are joined too.
+
+- **Back to back** means that the next cue in time order starts at most
+  0.1 s after the previous one ends (or before it ends). That covers rounded
+  times and the gap of two frames that subtitlers often leave between cues.
+  The same line said again after a pause stays a line of its own: in the
+  tracks checked, the repeats were either back to back or more than a
+  second apart.
+- **The same text** is the same text with its formatting, so a line that
+  looks different on the video, such as one in italics, stays separate.
+  A cue with another text in between keeps both.
+- **Tracks that features make** keep their cues as made. Text recognition
+  of image subtitles already makes one cue of the pictures with the same
+  text (ADR 0038). A speech transcript can repeat a line because it was
+  said twice.
+- Saving a track as SRT writes the joined cues.

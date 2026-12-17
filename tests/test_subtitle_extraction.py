@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from tarkka.core.player import SubtitleTrackInfo
-from tarkka.core.subtitles.cache import SubtitleCache
+from tarkka.core.subtitles.cache import CachedStream, SubtitleCache, cache_key
 from tarkka.core.subtitles.ffmpeg import (
     Cancelled,
     CancelToken,
@@ -21,7 +21,7 @@ from tarkka.core.subtitles.ffmpeg import (
     StreamInfo,
     parse_probe_output,
 )
-from tarkka.core.subtitles.model import TrackKind, TrackStatus
+from tarkka.core.subtitles.model import Cue, SubtitleTrack, TrackKind, TrackStatus
 from tarkka.core.subtitles.store import FFMPEG_MISSING, SubtitleStore
 from tests.conftest import CUE_LENGTH, CUE_START, CUE_STEP, ENGLISH_LINES, FINNISH_LINES, srt_text
 from tests.fakes import FakePlayer
@@ -254,6 +254,37 @@ def test_store_without_ffmpeg_reports_the_problem(
     (track,) = store.tracks
     assert track.status is TrackStatus.IMAGE
     assert not track.searchable
+
+
+def test_store_joins_repeated_cues_of_subtitle_files(
+    qtbot, player: FakePlayer, make_store, tmp_path: Path
+) -> None:
+    """Embedded tracks (here from the cache) and subtitle files list a repeated line once."""
+    media = tmp_path / "video.mkv"
+    media.write_bytes(b"not really a video")
+    cache = SubtitleCache(tmp_path / "cache")
+    embedded = [Cue.from_markup(1, 2, "Again"), Cue.from_markup(2, 3, "Again")]
+    cache.save(cache_key(media), [CachedStream(StreamInfo(2, "subrip", "fin"), embedded)])
+    srt = tmp_path / "video.srt"
+    srt.write_text(
+        "1\n00:00:01,000 --> 00:00:02,000\nAgain\n\n"
+        "2\n00:00:02,000 --> 00:00:03,500\nAgain\n\n"
+        "3\n00:00:04,700 --> 00:00:05,000\nAgain\n",
+        encoding="utf-8",
+    )
+    store = make_store(cache=cache, tools=None)
+    player.finish_loading(
+        media, tracks=[SubtitleTrackInfo(id=1, codec="subrip", external=True, path=srt)]
+    )
+    wait_ready(qtbot, store, 2)
+    tracks = {track.kind: track for track in store.tracks}
+    assert [(c.start, c.end) for c in tracks[TrackKind.EMBEDDED].cues] == [(1, 3)]
+    assert [(c.start, c.end) for c in tracks[TrackKind.EXTERNAL].cues] == [(1, 3.5), (4.7, 5)]
+
+    # A track a feature makes keeps its cues: a line can be said twice.
+    store.add_track(SubtitleTrack(key="speech", kind=TrackKind.GENERATED))
+    store.set_track_cues("speech", embedded)
+    assert len(store.track("speech").cues) == 2
 
 
 def test_store_drops_results_of_a_previous_file(

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from tarkka.core.subtitles.model import Cue, SubtitleTrack, TrackKind, TrackStatus
+from tarkka.core.subtitles.model import Cue, SubtitleTrack, TrackKind, TrackStatus, merge_repeats
 from tarkka.core.subtitles.search import jump_target, next_hit, previous_hit, search
 
 
@@ -45,6 +45,33 @@ def test_overlapping_cues_prefer_the_latest_start() -> None:
     track = SubtitleTrack(key="t", kind=TrackKind.GENERATED)
     track.set_cues([Cue.from_markup(0, 10, "long"), Cue.from_markup(2, 3, "short")])
     assert track.active_index(2.5) == 1
+
+
+def test_back_to_back_cues_with_the_same_text_become_one() -> None:
+    cues = merge_repeats(
+        [
+            Cue.from_markup(9.0, 9.5, "Mother!"),  # out of order
+            Cue.from_markup(0.0, 1.0, "<i>Hello</i>"),
+            Cue.from_markup(1.0, 2.0, "<i>Hello</i>"),  # touching
+            Cue.from_markup(2.08, 3.0, "<i>Hello</i>"),  # two frames later
+            Cue.from_markup(2.5, 2.9, "<i>Hello</i>"),  # within the joined cue
+            Cue.from_markup(3.0, 3.1, ""),  # no text: dropped, not a separator
+            Cue.from_markup(3.1, 4.0, "<i>Hello</i>"),
+            Cue.from_markup(4.0, 5.0, "Hello"),  # looks different on screen
+            Cue.from_markup(5.0, 6.0, "Bye"),
+            Cue.from_markup(6.0, 7.0, "Hello"),  # another line in between
+            Cue.from_markup(10.2, 11.0, "Mother!"),  # said again after a pause
+        ]
+    )
+    assert [(cue.start, cue.end, cue.text) for cue in cues] == [
+        (0.0, 4.0, "<i>Hello</i>"),
+        (4.0, 5.0, "Hello"),
+        (5.0, 6.0, "Bye"),
+        (6.0, 7.0, "Hello"),
+        (9.0, 9.5, "Mother!"),
+        (10.2, 11.0, "Mother!"),
+    ]
+    assert cues[0].plain == "Hello"
 
 
 def test_search_is_case_insensitive_substring() -> None:

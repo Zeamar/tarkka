@@ -16,6 +16,13 @@ from tarkka.core.subtitles.text import NormalisedText, plain_text
 #: timestamp is a few milliseconds before it.
 START_TOLERANCE = 0.05
 
+#: Two cues with the same text are one line when the second starts at most
+#: this long after the first ends. That covers rounded times and the gap of
+#: two frames that subtitlers often leave between cues. A line said again
+#: after a pause (over a second in the recordings checked) stays a line of
+#: its own.
+REPEAT_GAP = 0.1
+
 
 @dataclass(frozen=True, slots=True)
 class Cue:
@@ -34,6 +41,26 @@ class Cue:
 
     def shifted(self, offset: float) -> Cue:
         return Cue(self.start + offset, self.end + offset, self.text, self.plain)
+
+
+def merge_repeats(cues: Iterable[Cue]) -> list[Cue]:
+    """The cues sorted by time, with back-to-back cues of the same text joined.
+
+    Some subtitle files split a line that stays on screen into several cues
+    with the same text, one after another; the player shows them as one
+    line, and so should the transcript. The joined cue keeps the first one's
+    start and the latest end. Cues without visible text are dropped, as
+    :meth:`SubtitleTrack.set_cues` drops them.
+    """
+    merged: list[Cue] = []
+    for cue in sorted((cue for cue in cues if cue.plain), key=lambda cue: (cue.start, cue.end)):
+        last = merged[-1] if merged else None
+        if last is not None and cue.text == last.text and cue.start <= last.end + REPEAT_GAP:
+            if cue.end > last.end:
+                merged[-1] = Cue(last.start, cue.end, last.text, last.plain)
+            continue
+        merged.append(cue)
+    return merged
 
 
 class TrackKind(enum.Enum):

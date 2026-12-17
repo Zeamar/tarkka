@@ -73,6 +73,7 @@ Requirement IDs are stable; status is updated as work progresses.
 | P2.7 | Search hits are marked on the seek bar. `F3`/`Shift+F3` go to the next/previous hit. A jump lands slightly before the line starts (default 1.5 s, configurable) so the lead-in is heard. | done (pre-roll also on transcript clicks, see [ADR 0009](decisions/0009-transcript-panel-defaults.md)) |
 | P2.8 | The on-screen subtitle track and the transcript panel track are selected independently (for example Finnish on screen, English in the panel). Search covers the panel track by default, optionally all tracks, with the language shown in the results. | done |
 | P2.9 | Image-based subtitles (PGS, VobSub, DVB) are displayed but marked as not searchable until OCR exists (phase 5). | done |
+| P2.10 | A line that a subtitle track splits into several back-to-back cues with the same text is listed, searched and marked once, as the video shows it once. | done (embedded tracks and subtitle files; generated tracks are kept as made, [ADR 0008](decisions/0008-subtitle-text-with-ffmpeg.md), follow-up 2026-12-17) |
 
 ### Phase 3 – Picture: zoom and adjustments
 

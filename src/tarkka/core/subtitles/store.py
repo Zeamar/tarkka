@@ -9,6 +9,11 @@ is closed the store is empty, as before the first file. Features can
 add tracks of their own (for example from speech recognition) with
 :meth:`SubtitleStore.add_track`.
 
+Back-to-back cues with the same text in embedded tracks and subtitle files
+become one line (:func:`~tarkka.core.subtitles.model.merge_repeats`). Tracks
+that features make keep their cues as made: a speech transcript can repeat a
+line because it was said twice.
+
 Threading: workers never touch the tracks. They post results through the
 internal ``_job_event`` signal, which is queued to the GUI thread, where the
 tracks are updated and the public signals emitted. Results that belong to a
@@ -41,6 +46,7 @@ from tarkka.core.subtitles.model import (
     TrackAction,
     TrackKind,
     TrackStatus,
+    merge_repeats,
 )
 from tarkka.core.subtitles.srt import decode_subtitle_bytes, format_srt, parse_srt
 
@@ -488,7 +494,7 @@ class SubtitleStore(QObject):
                 track.set_cues([])
             else:
                 offset = self._time_offset
-                track.set_cues(cue.shifted(-offset) for cue in stream.cues)
+                track.set_cues(merge_repeats(cue.shifted(-offset) for cue in stream.cues))
                 track.status = TrackStatus.READY
                 track.message = ""
             track.progress = None
@@ -521,7 +527,7 @@ class SubtitleStore(QObject):
             track.status = TrackStatus.FAILED
             track.message = message
         else:
-            track.set_cues(cues)
+            track.set_cues(merge_repeats(cues))
             track.status = TrackStatus.READY
             track.message = ""
         self.track_updated.emit(key)

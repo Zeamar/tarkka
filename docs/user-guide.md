@@ -35,7 +35,8 @@ download instructions.
   line to jump there. Between lines, the line just shown keeps a thin bar at
   its left edge, so a long stretch without subtitles does not lose your
   place. Scrolling by hand pauses following ("Resume following" brings it
-  back).
+  back). A line that a subtitle file splits into several cues with the same
+  text, one after another, is listed once, as it is shown on the video.
 - **Scrub mode** (the panel's options menu): scrolling moves the video to
   the line in the middle of the list instead, showing the picture at its
   start once you stop. With **Scrub line by line** the list moves a whole
