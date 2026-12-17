@@ -61,6 +61,10 @@ class SpeechModel:
     file: ModelFile
     #: Beam search width; 1 decodes greedily (the bundled FFmpeg's patch, ADR 0036).
     beam_size: int = 1
+    #: Whether Tarkka offers translating the speech into English with it
+    #: (ADR 0039): large-v3-turbo was not trained to translate and writes the
+    #: spoken language instead, and base's translations are not worth reading.
+    translates: bool = True
 
 
 #: Silero voice activity detection, used with every model to skip audio
@@ -81,6 +85,7 @@ MODELS: tuple[SpeechModel, ...] = (
             "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
             _WHISPER + "ggml-base.bin",
         ),
+        translates=False,
     ),
     SpeechModel(
         "balanced", "Balanced",
@@ -93,17 +98,19 @@ MODELS: tuple[SpeechModel, ...] = (
     ),
     SpeechModel(
         "accurate", "Accurate",
-        "Whisper large-v3-turbo. Slower; the one to use for most languages other than English.",
+        "Whisper large-v3-turbo. Slower; the one to use for most languages other than English. "
+        "Cannot translate.",
         ModelFile(
             "ggml-large-v3-turbo-q5_0.bin", 574_041_195,
             "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
             _WHISPER + "ggml-large-v3-turbo-q5_0.bin",
         ),
+        translates=False,
     ),
     SpeechModel(
         "thorough", "Thorough",
         "Whisper large-v3 with beam search. Slowest; the most accurate for hard speech "
-        "in languages other than English.",
+        "in languages other than English, and the best at translating into English.",
         ModelFile(
             "ggml-large-v3-q5_0.bin", 1_081_140_203,
             "d75795ecff3f83b5faa89d1900604ad8c780abd5739fae406de19f23ecd98ad1",
@@ -118,8 +125,13 @@ def model_by_id(model_id: str) -> SpeechModel | None:
     return next((model for model in MODELS if model.id == model_id), None)
 
 
-def suggested_model(language: str) -> SpeechModel:
-    """The model to suggest for a Whisper language code ("" when unknown)."""
+def suggested_model(language: str, translate: bool = False) -> SpeechModel:
+    """The model to suggest for a Whisper language code ("" when unknown).
+
+    For a translation into English, the most accurate model that translates.
+    """
+    if translate:
+        return model_by_id("thorough") or MODELS[-1]
     return model_by_id("balanced" if language == "en" else "accurate") or MODELS[-1]
 
 

@@ -155,6 +155,15 @@ def test_the_suggested_model_is_accurate_except_for_english() -> None:
     assert models.suggested_model("").id == "accurate"
 
 
+def test_balanced_and_thorough_translate_and_thorough_is_suggested_for_it() -> None:
+    # large-v3-turbo was not trained to translate: asked to, it writes the spoken
+    # language. base translates, but its translations are not worth reading.
+    translates = {model.id: model.translates for model in models.MODELS}
+    assert translates == {"fast": False, "balanced": True, "accurate": False, "thorough": True}
+    for language in ("en", "fi", ""):
+        assert models.suggested_model(language, translate=True).id == "thorough"
+
+
 def test_only_the_thorough_model_decodes_with_beam_search() -> None:
     beams = {model.id: model.beam_size for model in models.MODELS}
     assert beams == {"fast": 1, "balanced": 1, "accurate": 1, "thorough": 5}
@@ -195,6 +204,18 @@ def test_beam_search_is_asked_for_only_above_one() -> None:
     assert "beam_size" not in recognition.filter_graph(Path("/m"), Path("/v"), "fi", 1)
     graph = recognition.filter_graph(Path("/m"), Path("/v"), "fi", 5)
     assert ":beam_size=5" in graph and graph.endswith(":format=json:beam_size=5")
+
+
+def test_translation_is_asked_for_only_when_wanted() -> None:
+    assert "translate" not in recognition.filter_graph(Path("/m"), Path("/v"), "fi")
+    graph = recognition.filter_graph(Path("/m"), Path("/v"), "fi", 5, translate=True)
+    assert ":language=fi:translate=1:queue=30:" in graph
+    assert graph.endswith(":format=json:beam_size=5")
+    args = recognition.command(
+        FfmpegTools("ffmpeg", "ffprobe"), Path("film.mkv"), 1, model=Path("/m"),
+        vad_model=Path("/v"), language="", threads=2, translate=True,
+    )  # fmt: skip
+    assert ":language=lock:translate=1:" in args[args.index("-af") + 1]
 
 
 @pytest.mark.parametrize(
@@ -559,6 +580,29 @@ def test_a_transcript_is_kept_in_the_cache(tmp_path: Path) -> None:
     assert cache.load("abc") is None
 
 
+def test_a_translation_is_kept_apart_from_the_transcript(tmp_path: Path) -> None:
+    from tarkka.core.speech.cache import Transcript, TranscriptCache
+    from tarkka.core.subtitles.model import Cue
+
+    cache = TranscriptCache(tmp_path)
+    spoken = Transcript(1, "ru", "thorough", [Cue(1.0, 2.0, "Привет.", "Привет.")])
+    english = Transcript(1, "ru", "thorough", [Cue(1.0, 2.0, "Hello.", "Hello.")], True)
+    cache.save("abc", spoken)
+    assert cache.load("abc", translated=True) is None
+    cache.save("abc", english)
+    assert cache.load("abc") == spoken
+    assert cache.load("abc", translated=True) == english
+    assert sorted(path.name for path in tmp_path.iterdir()) == [
+        "abc.speech-en.json", "abc.speech.json",
+    ]  # fmt: skip
+
+    # A transcript saved before translations were offered has no "translated".
+    data = json.loads((tmp_path / "abc.speech.json").read_text(encoding="utf-8"))
+    del data["translated"]
+    (tmp_path / "abc.speech.json").write_text(json.dumps(data), encoding="utf-8")
+    assert cache.load("abc") == spoken
+
+
 def test_cues_are_written_as_srt() -> None:
     from tarkka.core.subtitles.model import Cue
     from tarkka.core.subtitles.srt import format_srt, parse_srt
@@ -641,3 +685,22 @@ def test_the_real_filter_recognises_speech_where_it_starts(
     # The silence before is skipped, which needs the voice model: without it
     # the first line starts at 0.
     assert SILENCE_BEFORE_S - 0.5 <= lines[0].start <= SILENCE_BEFORE_S + 0.5
+
+
+@pytest.mark.integration
+def test_the_real_filter_takes_the_translation_option(
+    whisper_models: tuple[Path, Path], speech_clip: Path
+) -> None:
+    """The bundled filter takes ``translate``; English speech stays English."""
+    tools = FfmpegTools.find()
+    if tools is None or not recognition.has_whisper(tools):
+        pytest.skip("the FFmpeg found has no whisper filter")
+    model, vad = whisper_models
+    lines: list[Line] = []
+    recognition.recognise(
+        tools, speech_clip, 0, lines.append, model=model, vad_model=vad, language="en",
+        threads=4, translate=True,
+    )  # fmt: skip
+    text = " ".join(line.text for line in lines).lower()
+    assert sum(word in text for word in ("quick", "fox", "lazy", "dog")) >= 3
+    assert lines[0].language == "en"

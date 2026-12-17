@@ -85,6 +85,18 @@ like subtitles. It runs on your own computer with OpenAI's Whisper models
   far. When the transcript is done, a message on the video says how long it
   took; the log file has the time too, with the model and the processor or
   card it ran on. Recognising the same file again replaces its transcript.
+- **Translation into English.** For speech in a language you cannot read,
+  choose **Text in: English (translated)**: Whisper writes the lines in
+  English instead, and the transcript is called **Speech (Russian →
+  English)**, for example. It is a transcript of its own, beside the one in
+  the spoken language, so you can have both, search either and show either
+  on the video; recognising again replaces only the one of the same kind.
+  Thorough translates best and is chosen for you. Balanced is several times
+  quicker but translates loosely, with misheard names and now and then a
+  detail that was never said. Accurate cannot translate (it writes the
+  spoken language instead), and Fast's translations are not worth reading,
+  so neither is offered for it. Whisper translates only into English. The
+  translation is for following what is said, not an exact translation.
 - **On the video.** The transcript is also a subtitle track: choose
   **Speech (language)** in the Subtitles menu (or the control bar's
   subtitles button) to show it on the video. While recognition runs, it
@@ -113,7 +125,9 @@ like subtitles. It runs on your own computer with OpenAI's Whisper models
 - **Saving.** A finished transcript is kept with the subtitle cache, so the
   file opens with it next time. Subtitles → Save transcript as SRT… writes
   it as a subtitle file, by default next to the video with the video's
-  name, where players (Tarkka too) find it.
+  name, where players (Tarkka too) find it. When there is a translation
+  too, it asks which to save, and suggests the video's name with `.en.srt`
+  for the translation.
 - **Accuracy.** Whisper recognises clear speech well, but it mishears some
   words and names, especially in slang or overlapping speech, and now and
   then writes a line that nobody said (a "Thank you." on music, a sentence

@@ -45,6 +45,7 @@ be appended as a dated follow-up section.
 | [0036](0036-thorough-speech-model.md) | A Thorough speech model: large-v3 with beam search | accepted |
 | [0037](0037-speech-recognition-on-the-graphics-card.md) | Speech recognition on the graphics card with Vulkan | accepted |
 | [0038](0038-text-recognition-of-image-subtitles.md) | Text recognition of image subtitles with Tesseract in FFmpeg | accepted |
+| [0039](0039-translating-speech-into-english.md) | Translating speech into English with Whisper | accepted |
 
 Template for a new record:
 

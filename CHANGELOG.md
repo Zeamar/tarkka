@@ -6,6 +6,15 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Speech recognition can translate the speech into English: choose
+  **Text in: English (translated)** in the Recognise speech dialog. The
+  translation comes as a transcript of its own, such as **Speech (Russian
+  → English)**, beside the one in the spoken language, and is kept and
+  saved as SRT apart from it. Thorough translates best and Balanced more
+  quickly but loosely; Fast and Accurate do not translate.
+
 ### Changed
 
 - The waveform fits its scale to the file: the background, its noise or

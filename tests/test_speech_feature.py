@@ -20,7 +20,7 @@ from tarkka.core.speech import models
 from tarkka.core.speech.cache import TranscriptCache
 from tarkka.core.speech.manager import ModelManager
 from tarkka.core.speech.recognition import GpuDevice
-from tarkka.core.speech.service import TRACK_KEY, GpuDevices, SpeechService
+from tarkka.core.speech.service import TRACK_KEY, TRANSLATION_KEY, GpuDevices, SpeechService
 from tarkka.core.subtitles.ffmpeg import CancelToken
 from tarkka.core.subtitles.model import Cue, SubtitleTrack, TrackKind, TrackStatus
 from tarkka.core.subtitles.store import SubtitleStore
@@ -150,6 +150,60 @@ def test_a_model_with_beam_search_has_it_passed_on(qtbot, tmp_path, player, make
         service.start(1, "fi", thorough)
     args = json.loads((tmp_path / "record.json").read_text(encoding="utf-8"))["args"]
     assert ":beam_size=5" in args[args.index("-af") + 1]
+
+
+RUSSIAN = [line.replace('"en"', '"ru"') for line in LINES]
+
+
+@runs_fake_ffmpeg
+def test_a_translation_is_a_track_of_its_own(qtbot, tmp_path, player, make_service):
+    tools = fake_whisper_ffmpeg(tmp_path, RUSSIAN, delay=0.05)
+    service = make_service(tools)
+    qtbot.waitUntil(lambda: service.available is True)
+    film = tmp_path / "film.mkv"
+    _load(player, film)
+    with qtbot.waitSignal(service.finished, timeout=10000):
+        service.start(1, "", models.MODELS[0])
+    with qtbot.waitSignal(service.finished, timeout=10000):
+        service.start(1, "", models.MODELS[0], translate=True)
+        translation = service.track(translated=True)
+        assert translation is not None and translation.key == TRANSLATION_KEY
+        assert translation.title == "Speech (translated into English)"
+        assert translation.activity == "Translating speech"
+    graphs = [_graph(run) for run in _runs(tmp_path) if "-af" in run["args"]]
+    assert ["translate=1" in graph for graph in graphs] == [False, True]
+
+    # The translation does not replace the transcript in the spoken language.
+    spoken, translation = service.tracks()
+    assert (spoken.key, spoken.title, spoken.language) == (TRACK_KEY, "Speech (Russian)", "")
+    assert translation.title == "Speech (Russian → English)" and translation.language == "en"
+    cache = tmp_path / "cache"
+    qtbot.waitUntil(lambda: len(list(cache.glob("*.json"))) == 2)
+    assert {path.name.split(".", 1)[1] for path in cache.glob("*.json")} == {
+        "speech.json", "speech-en.json",
+    }  # fmt: skip
+
+    _load(player, film)  # opened again: both come back
+    qtbot.waitUntil(lambda: len(service.tracks()) == 2)
+    assert [track.title for track in service.tracks()] == [
+        "Speech (Russian)", "Speech (Russian → English)",
+    ]  # fmt: skip
+    assert service.track(translated=True).language == "en"
+
+    # Stopped, a translation says so too.
+    with qtbot.waitSignal(service.changed, timeout=10000):
+        service.start(1, "ru", models.MODELS[0], translate=True)
+    qtbot.waitUntil(lambda: bool(service.track(translated=True).cues))
+    service.stop()
+    assert service.track(translated=True).title == "Speech (Russian → English, stopped)"
+    assert service.track().title == "Speech (Russian)"
+
+
+def test_a_model_that_cannot_translate_is_not_asked_to(qtbot, tmp_path, player, make_service):
+    service = make_service(None)
+    turbo = dataclasses.replace(models.MODELS[0], translates=False)
+    with pytest.raises(ValueError, match="cannot translate"):
+        service.start(1, "ru", turbo, translate=True)
 
 
 @runs_fake_ffmpeg
@@ -506,6 +560,78 @@ def _combo_texts(dialog: RecogniseDialog) -> list[str]:
     return [combo.itemText(index) for index in range(combo.count())]
 
 
+@pytest.fixture
+def translating_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> models.ModelStore:
+    """Fast and Accurate downloaded, Thorough not; Accurate cannot translate."""
+    fast, accurate, thorough = (
+        models.SpeechModel(id, id.title(), "", _served(tmp_path, f"{id}.bin", id.encode() * 100))
+        for id in ("fast", "accurate", "thorough")
+    )
+    accurate = dataclasses.replace(accurate, translates=False)
+    monkeypatch.setattr(models, "VAD_MODEL", _served(tmp_path, "vad.bin", b"v" * 100))
+    monkeypatch.setattr(models, "MODELS", (fast, accurate, thorough))
+    monkeypatch.setattr("tarkka.features.speech.dialogs.MODELS", (fast, accurate, thorough))
+    store = models.ModelStore(tmp_path / "models")
+    store.download(fast, CancelToken())
+    store.download(accurate, CancelToken())
+    return store
+
+
+def _models_offered(dialog: RecogniseDialog) -> list[tuple[str, bool]]:
+    combo = dialog._model_combo
+    items = combo.model()
+    return [(combo.itemText(i), items.item(i).isEnabled()) for i in range(combo.count())]
+
+
+def test_the_dialog_translates_only_with_models_that_can(qtbot, translating_store):
+    manager = ModelManager(translating_store)
+    track = AudioTrackInfo(id=1, codec="aac", language="rus", selected=True, stream_index=1)
+    dialog = RecogniseDialog([track], manager, lambda _over: None, last_model="accurate")
+    qtbot.addWidget(dialog)
+    start = dialog._buttons.button(QDialogButtonBox.StandardButton.Ok)
+    assert dialog.language == "ru" and not dialog.translate
+    assert dialog._text_combo.currentText() == "The spoken language"
+    assert dialog.model is not None and dialog.model.id == "accurate"
+
+    dialog._text_combo.setCurrentIndex(1)  # English (translated)
+    assert dialog.translate
+    assert _models_offered(dialog) == [
+        ("Fast", True), ("Accurate (does not translate)", False),
+        ("Thorough (not downloaded)", False),
+    ]  # fmt: skip
+    assert dialog.model is not None and dialog.model.id == "fast" and start.isEnabled()
+    assert dialog._hint.text() == (
+        "For translating, the Thorough model is suggested: Fast translates loosely."
+    )
+
+    dialog._text_combo.setCurrentIndex(0)  # back: the model chosen stays
+    assert not dialog.translate and dialog.model.id == "fast"
+    assert ("Accurate", True) in _models_offered(dialog)
+
+    # English needs no translation into English.
+    dialog._text_combo.setCurrentIndex(1)
+    dialog._language_combo.setCurrentIndex(dialog._language_combo.findData("en"))
+    assert not dialog._text_combo.isEnabled() and not dialog.translate
+    assert ("Accurate", True) in _models_offered(dialog)
+    dialog._language_combo.setCurrentIndex(dialog._language_combo.findData("ru"))
+    assert dialog._text_combo.isEnabled() and dialog.translate
+
+
+def test_without_a_model_that_translates_the_dialog_says_which_can(qtbot, translating_store):
+    translating_store.delete(models.MODELS[0])  # only Accurate is left
+    manager = ModelManager(translating_store)
+    track = AudioTrackInfo(id=1, codec="aac", selected=True, stream_index=1)
+    dialog = RecogniseDialog([track], manager, lambda _over: None)
+    qtbot.addWidget(dialog)
+    start = dialog._buttons.button(QDialogButtonBox.StandardButton.Ok)
+    assert start.isEnabled()
+    dialog._text_combo.setCurrentIndex(1)
+    assert dialog.model is None and not start.isEnabled()
+    assert dialog._hint.text() == (
+        "Translating needs the Fast or Thorough model: download one in Speech models…."
+    )
+
+
 @runs_fake_ffmpeg
 def test_cards_are_looked_for_only_when_the_card_is_chosen(qtbot, tmp_path, model_store):
     tools = fake_whisper_ffmpeg(tmp_path, [], vulkan=True, devices=CARDS)
@@ -637,6 +763,62 @@ def test_the_feature_saves_the_transcript_as_srt(qtbot, tmp_path, model_store, m
     assert target.read_text(encoding="utf-8").startswith(
         "1\n00:00:12,000 --> 00:00:14,500\nHello there.\n\n2\n"
     )
+    window.close()
+
+
+@runs_fake_ffmpeg
+def test_the_feature_translates_and_asks_which_transcript_to_save(
+    qtbot, tmp_path, model_store, monkeypatch
+):
+    tools = fake_whisper_ffmpeg(tmp_path, RUSSIAN)
+    feature = SpeechFeature(tools=tools, models=model_store, cache=None)
+    player = FakePlayer()
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    window = MainWindow(
+        player, settings=settings, subtitles=SubtitleStore(player, tools=None), features=[feature]
+    )
+    qtbot.addWidget(window)
+    film = tmp_path / "film.mkv"
+    _load(player, film)
+    service = feature.service
+    assert service is not None
+    with qtbot.waitSignal(service.finished, timeout=10000):
+        service.start(1, "ru", models.MODELS[0])
+    saved: list[Path] = []
+    monkeypatch.setattr(feature, "ask_save_path", lambda suggestion: saved.append(suggestion))
+    feature.save_transcript()  # one transcript: nothing to ask
+    assert saved == [tmp_path / "film.srt"]
+
+    def translate(dialog: RecogniseDialog) -> int:
+        assert dialog.language == "en" and not dialog._text_combo.isEnabled()  # the track's tag
+        dialog._language_combo.setCurrentIndex(dialog._language_combo.findData("ru"))
+        dialog._text_combo.setCurrentIndex(1)
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(RecogniseDialog, "exec", translate)
+    shown: list[str] = []
+    monkeypatch.setattr(window.video_area, "show_message", lambda text, *_a: shown.append(text))
+    with qtbot.waitSignal(service.finished, timeout=10000):
+        feature.open_recognise_dialog()
+    assert ":translate=1:" in _graph(_runs(tmp_path)[-1])
+    assert shown[0].startswith("Translating speech into English: the lines appear")
+    assert shown[-1].startswith("Speech translated into English in ")
+
+    asked: list[list[str]] = []
+
+    def answer(tracks: list[SubtitleTrack]) -> SubtitleTrack:
+        asked.append([track.title for track in tracks])
+        return tracks[1]
+
+    monkeypatch.setattr(feature, "ask_which_transcript", answer)
+    target = tmp_path / "chosen.srt"
+    monkeypatch.setattr(
+        feature, "ask_save_path", lambda suggestion: saved.append(suggestion) or target
+    )
+    feature.save_transcript()
+    assert asked == [["Speech (Russian)", "Speech (Russian → English)"]]
+    assert saved[-1] == tmp_path / "film.en.srt"  # beside the transcript's film.srt
+    assert "Hello there." in target.read_text(encoding="utf-8")
     window.close()
 
 
