@@ -101,10 +101,11 @@ mouse controls, and where Tarkka keeps its files.
 
 ## Status
 
-Version 0.7: usable, with the features of phases 1–4 of the
-[roadmap](docs/requirements.md) and the first of phase 5 (the equalizer,
-the clean-up filters, the waveform and speech recognition). Versions stay
-below 1.0 until the planned OCR is in. Changes are listed in the
+Version 0.8: usable, with the features of phases 1–4 of the
+[roadmap](docs/requirements.md) and the main ones of phase 5 (the
+equalizer, the clean-up filters, the waveform, speech recognition and text
+recognition of image subtitles). Version 1.0 follows once the program has
+proved stable in use. Changes are listed in the
 [changelog](CHANGELOG.md).
 
 ## Feedback
