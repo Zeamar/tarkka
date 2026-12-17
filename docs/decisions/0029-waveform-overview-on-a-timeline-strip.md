@@ -88,7 +88,8 @@ playback a zoomed view scrolls to keep the playhead in sight.
 
 **Levels are drawn in dB**, -60 to 0 dB from the centre line outwards, the
 peak lighter and the RMS level darker. On a linear scale a quiet recording
-is a flat line and its pauses cannot be told from its speech.
+is a flat line and its pauses cannot be told from its speech. (The
+follow-up of 2026-12-17 fits the scale to the file.)
 
 **Audio files show the waveform in the picture area.** When the media has no
 moving picture (no video track, or only a still image such as cover art),
@@ -142,3 +143,39 @@ if a faint one, in the default strip.
 The overview of the whole file while zoomed (16 pixels) is always one
 tone; audio files, whose waveform fills the picture area, usually show both
 tones.
+
+## Follow-up 2026-12-17: a scale fitted to the file
+
+On the fixed scale, -60 to 0 dB, the background of a typical recording
+took half the height. In a speech recording with noise at about -30 dB,
+the noise was drawn at 50–57 % of the height and the speech at 70–90 %,
+so the speech hardly stood out from it. An audio editor's linear
+waveform draws the same noise at 3–5 %.
+
+- **The default scale is fitted to the file ("automatic contrast").** It
+  is a decibel scale from the file's background to its loudest moments.
+  The background is the peak level that the quietest fifth of the sounding
+  blocks stay under; the loudest moments are the level that all but a
+  thousandth of them stay under, so a few clicks do not flatten the rest.
+  Silent blocks (-90 dB and below: digital silence, or not measured yet)
+  do not count. The scale covers at least 20 dB, so that sound without
+  pauses, such as music or a film's constant ambience, is not stretched
+  over the whole height. On ten recordings (speech, an audio book, a long
+  recording, three films, an animation and a TV show) the background came
+  out at -20 to -45 dB and matched the noise or the pauses wherever there
+  were any. Being a decibel scale, it still shows the speech of a quiet
+  recording, the reason the waveform was drawn in dB in the first place.
+- **Linear amplitude and the fixed decibel scale stay as choices,** in a
+  menu that a right-click on the waveform opens; the choice is remembered.
+  The linear scale, fitted to the same loudest moments, shows loudness as
+  audio editors do: a soft sound next to speech, such as a murmur of
+  assent, stays small there, while the contrast scale gives it more
+  height. The fixed scale is the only one that shows how loud a recording
+  really is. A right-click menu adds nothing to the menu bar for a choice
+  that matters only while looking at the waveform. Lanes give the strip
+  their actions with `TimelineLane.set_menu_actions()`, so the waveform
+  stays a feature that uses only its `FeatureContext` (ADR 0007).
+- **The scale follows the measuring.** `Levels` keeps the number of blocks
+  at each peak byte up to date, so each repaint reads the span from 256
+  counts instead of every block. While a long file is being measured, the
+  scale can shift a little as the rest of the file comes in.

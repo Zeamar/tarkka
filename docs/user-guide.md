@@ -211,10 +211,15 @@ control bar. In place of the picture, the slider at the right edge makes
 the waveform lower, towards the centre line, if it reads better that way.
 Both heights are remembered.
 
-It is drawn on a decibel scale from the centre line outwards: the centre is
--60 dB, the edges are full scale. The lighter outline is the peak level and
-the darker body the average (RMS) level, so speech stands out from the
-pauses even in a quiet recording. A low waveform, such as the strip under a
+It is drawn from the centre line outwards. The lighter outline is the peak
+level and the darker body the average (RMS) level. By default the scale
+fits the file (automatic contrast): the background, its noise or pauses,
+lies on the centre line and the loudest moments reach the edges, so speech
+stands out even in a noisy or quiet recording. A right-click on the
+waveform offers two other scales: linear amplitude, as audio editors draw
+it, where quiet sounds stay small; and fixed decibels, from -60 dB at the
+centre to full scale at the edges, which shows how loud the recording
+really is. Tarkka remembers the choice. A low waveform, such as the strip under a
 video, is drawn in one tone, since there the outline would be only a few
 pixels wide; it fades in as you make the strip higher. Bookmarks, search hits and the A–B loop
 are marked on it as on the seek bar, and the line across it is the
@@ -338,7 +343,8 @@ cursor, dragging with the left button pans while zoomed, the middle button
 fits the whole frame again, and a double-click toggles fullscreen. Over the
 seek bar, the time under the cursor is shown above it, with the note of a
 bookmark when the cursor is on one. On the waveform, a click jumps, the wheel
-zooms, dragging pans while zoomed and a double-click shows the whole file.
+zooms, dragging pans while zoomed, a double-click shows the whole file and a
+right-click chooses the scale.
 
 ## Command-line options
 

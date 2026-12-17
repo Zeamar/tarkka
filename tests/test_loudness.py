@@ -83,6 +83,21 @@ def test_levels_grow_as_blocks_arrive_and_gaps_are_silent() -> None:
         levels.put(0, b"\x01", b"")
 
 
+def test_the_peak_counts_follow_every_change() -> None:
+    def counted(levels: Levels) -> list[int]:
+        return [levels.peak.count(level) for level in range(MAX_LEVEL + 1)]
+
+    levels = Levels(bytes([10, 10, 20]), bytes(3))
+    assert levels.peak_counts()[10] == 2 and levels.peak_counts() == counted(levels)
+    levels.put(5, bytes([30, 40]), bytes(2))  # grows, with silent blocks in the gap
+    assert levels.peak_counts()[0] == 2 and levels.peak_counts() == counted(levels)
+    levels.put(1, bytes([40, 40]), bytes(2))  # overwrites measured blocks
+    assert levels.peak_counts()[10] == 1 and levels.peak_counts()[40] == 3
+    levels.put(-2, bytes([50, 50, 60]), bytes(3))  # drops blocks before the start
+    assert levels.peak_counts() == counted(levels)
+    assert sum(levels.peak_counts()) == len(levels)
+
+
 def test_the_loudest_block_of_a_range_is_found() -> None:
     levels = Levels(bytes([10, 50, 20, 0, 0, 30]), bytes([5, 40, 10, 0, 0, 20]))
     block = 1 / BLOCKS_PER_SECOND

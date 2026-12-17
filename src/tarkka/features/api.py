@@ -111,6 +111,14 @@ class TimelineLane(ABC):
     def update(self) -> None:
         """Draw the lane again, because its content changed."""
 
+    @abstractmethod
+    def set_menu_actions(self, actions: Sequence[QAction]) -> None:
+        """The actions a right-click on the strip shows while the lane is visible.
+
+        Use it for choices about the lane's own drawing; commands that work
+        without the strip belong in a menu (:meth:`FeatureContext.add_action`).
+        """
+
 
 class FeatureSettings:
     """Persistent settings of one feature, kept under ``features/<id>/``."""

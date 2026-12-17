@@ -369,7 +369,7 @@ class FeatureContext(ABC):
     def set_seekbar_range(self, start, end, *, group="", color=None) -> None
     def show_message(self, text, *, timeout_ms=2000) -> None
     def add_control_bar_widget(self, widget) -> None   # after the volume slider
-    def add_timeline_lane(self, paint) -> TimelineLane  # set_visible(), update()
+    def add_timeline_lane(self, paint) -> TimelineLane  # set_visible(), update(), set_menu_actions()
     video: VideoSurface            # the video area (below)
 
 class VideoSurface(ABC):          # logical pixels; device_pixel_ratio() to output pixels

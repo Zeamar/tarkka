@@ -3,25 +3,36 @@
 
 The levels come from :class:`~tarkka.core.loudness.store.LoudnessStore`,
 which measures them with FFmpeg only while the lane is shown. They are drawn
-in dB from the centre line outwards, the peak lighter and the RMS level
-darker, so that a quiet recording's speech still stands out from its pauses.
-A low lane draws both in one tone: there the lighter band would be a few
+from the centre line outwards, the peak lighter and the RMS level darker. The
+scale (:mod:`tarkka.core.loudness.scale`) is chosen with a right-click on
+the waveform: by default a decibel scale from the file's own background up
+to its loudest moments, so the background is nearly flat and speech stands
+out. A low lane draws both in one tone: there the lighter band would be a few
 pixels wide and look like a blurred edge (see :func:`tone_alphas`).
 """
 
 from __future__ import annotations
 
+import contextlib
+from collections.abc import Sequence
+
 from PySide6.QtCore import QLineF, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPalette, QPen
+from PySide6.QtGui import QAction, QActionGroup, QColor, QPainter, QPalette, QPen
 from PySide6.QtWidgets import QApplication
 
-from tarkka.core.loudness.levels import Levels, decode_db
+from tarkka.core.loudness.levels import Levels
+from tarkka.core.loudness.scale import Span, WaveformScale, file_span, reaches
 from tarkka.core.loudness.store import LoudnessStatus, LoudnessStore
 from tarkka.features.api import Feature, FeatureContext, TimelineLane
 
 KEY_UNDER_VIDEO = "under_video"
-#: The centre line is this many dB below full scale; quieter is not drawn.
-RANGE_DB = 60.0
+KEY_SCALE = "scale"
+#: The scales in the waveform's menu, in order.
+SCALE_TEXTS = {
+    WaveformScale.CONTRAST: "Automatic contrast",
+    WaveformScale.LINEAR: "Linear amplitude",
+    WaveformScale.DECIBELS: "Fixed decibels (-60 to 0 dB)",
+}
 #: Lanes lower than this (the strip's overview) get no status text.
 MIN_TEXT_HEIGHT = 30
 MEASURING = "Measuring the waveform…"
@@ -53,16 +64,13 @@ def tone_alphas(height: float) -> tuple[int, int]:
     return round(peak * 255), round(max(0.0, rms) * 255)
 
 
-def level_height(level: int, half_height: float) -> float:
-    """How far from the centre line a level byte reaches, in pixels."""
-    fraction = (decode_db(level) + RANGE_DB) / RANGE_DB
-    return min(1.0, max(0.0, fraction)) * half_height
-
-
 def waveform_lines(
-    levels: Levels, rect: QRectF, start: float, end: float
+    levels: Levels, rect: QRectF, start: float, end: float, reach: Sequence[float]
 ) -> tuple[list[QLineF], list[QLineF]]:
-    """One vertical line per pixel column for the peaks, and one for the RMS levels."""
+    """One vertical line per pixel column for the peaks, and one for the RMS levels.
+
+    ``reach`` is the reach of each level byte (:func:`~tarkka.core.loudness.scale.reaches`).
+    """
     width = int(rect.width())
     peaks: list[QLineF] = []
     rms_lines: list[QLineF] = []
@@ -75,19 +83,20 @@ def waveform_lines(
         moment = start + column * step
         peak, rms = levels.loudest(moment, moment + step)
         x = rect.left() + column + 0.5
-        if peak:
-            reach = level_height(peak, half)
-            peaks.append(QLineF(x, centre - reach, x, centre + reach))
-        if rms:
-            reach = level_height(rms, half)
-            rms_lines.append(QLineF(x, centre - reach, x, centre + reach))
+        if reach[peak]:
+            pixels = reach[peak] * half
+            peaks.append(QLineF(x, centre - pixels, x, centre + pixels))
+        if reach[rms]:
+            pixels = reach[rms] * half
+            rms_lines.append(QLineF(x, centre - pixels, x, centre + pixels))
     return peaks, rms_lines
 
 
 class WaveformFeature(Feature):
     """The waveform lane, and View → Waveform for showing it under videos.
 
-    Media without a moving picture always shows it, in the picture area.
+    Media without a moving picture always shows it, in the picture area. A
+    right-click on it chooses the scale.
     """
 
     id = "waveform"
@@ -97,6 +106,10 @@ class WaveformFeature(Feature):
         self._context: FeatureContext | None = None
         self.store: LoudnessStore | None = None
         self.lane: TimelineLane | None = None
+        self.scale = WaveformScale.CONTRAST
+        self.scale_actions: dict[WaveformScale, QAction] = {}
+        #: The reaches last worked out, for this scale and span.
+        self._reach: tuple[WaveformScale, Span, list[float]] | None = None
 
     def activate(self, context: FeatureContext) -> None:
         self._context = context
@@ -107,6 +120,15 @@ class WaveformFeature(Feature):
             "&Waveform", self._toggle, menu="View", shortcuts=["W"], checkable=True
         )
         self.action.setChecked(bool(context.settings.value(KEY_UNDER_VIDEO, False, bool)))
+        with contextlib.suppress(ValueError):  # a scale this version does not know
+            self.scale = WaveformScale(context.settings.value(KEY_SCALE, self.scale.value, str))
+        group = QActionGroup(context.parent_widget)
+        for scale, text in SCALE_TEXTS.items():
+            action = QAction(text, group, checkable=True)
+            action.setChecked(scale is self.scale)
+            action.triggered.connect(lambda _checked=False, scale=scale: self.set_scale(scale))
+            self.scale_actions[scale] = action
+        self.lane.set_menu_actions(list(self.scale_actions.values()))
         self.store.changed.connect(self.lane.update)
         player.media_info_changed.connect(self._update_visibility)
         player.file_loaded.connect(self._update_visibility)
@@ -121,6 +143,22 @@ class WaveformFeature(Feature):
     def under_video(self) -> bool:
         """Whether the waveform is shown under videos (View → Waveform)."""
         return self.action.isChecked()
+
+    def set_scale(self, scale: WaveformScale) -> None:
+        """Draw the waveform on ``scale`` from now on, and remember it."""
+        assert self._context is not None and self.lane is not None
+        self.scale = scale
+        self.scale_actions[scale].setChecked(True)
+        self._context.settings.set_value(KEY_SCALE, scale.value)
+        self.lane.update()
+
+    def reach(self) -> list[float]:
+        """The reach of each level byte on the chosen scale, fitted to the levels so far."""
+        assert self.store is not None
+        span = file_span(self.store.levels.peak_counts())
+        if self._reach is None or self._reach[:2] != (self.scale, span):
+            self._reach = (self.scale, span, reaches(self.scale, span))
+        return self._reach[2]
 
     def _toggle(self) -> None:
         assert self._context is not None
@@ -155,7 +193,7 @@ class WaveformFeature(Feature):
             QRectF(rect.left(), rect.center().y(), rect.width(), 1),
             palette.color(QPalette.ColorRole.Mid),
         )
-        peaks, rms_lines = waveform_lines(self.store.levels, rect, start, end)
+        peaks, rms_lines = waveform_lines(self.store.levels, rect, start, end, self.reach())
         peak_alpha, rms_alpha = tone_alphas(rect.height())
         for lines, alpha in ((peaks, peak_alpha), (rms_lines, rms_alpha)):
             if lines and alpha:

@@ -3,5 +3,6 @@
 
 :mod:`.levels` holds the measured levels, :mod:`.ffmpeg` measures them,
 :mod:`.cache` keeps them between sessions and :mod:`.store` follows the
-player and runs the measuring in a worker thread.
+player and runs the measuring in a worker thread. :mod:`.scale` says how far
+the waveform reaches for each level.
 """
