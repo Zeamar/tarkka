@@ -51,6 +51,11 @@ All notable changes are documented here. The format follows
   line in the middle of the list now stays marked, drawn in the same frame
   as the scroll, and the video moves only when that line changes.
 - Scrub mode could not reach the first and last few lines of a transcript.
+- Scrub mode in an audio file: the start of a line was often heard twice,
+  like a stutter, and the position marker stepped back a little, since
+  the exact seek when scrolling stopped went back to the start that
+  playback had just left. Without a moving picture, scrubbing now goes
+  exactly to the line's start at once.
 - Starting speech recognition again switched the Transcript panel to the
   file's own subtitles and took the transcript off the video, so it had to
   be chosen again each time. The panel now shows the new transcript as soon

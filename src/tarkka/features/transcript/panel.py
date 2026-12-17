@@ -13,8 +13,10 @@ Scrub mode: scrolling the list moves the video instead. While the list is
 moving, fast keyframe seeks go to the line in the middle; when scrolling has
 stopped for a moment, an exact seek lands on that line's start. The line in
 the middle is marked while scrolling, not the line the keyframe seek lands
-in, which is usually an earlier one. Optionally the list moves by whole
-lines, the line being scrubbed always exactly in the middle.
+in, which is usually an earlier one. Media without a moving picture (an
+audio file) is cheap to seek exactly, so there each line is reached by one
+exact seek and nothing follows when scrolling stops. Optionally the list
+moves by whole lines, the line being scrubbed always exactly in the middle.
 
 Search: case-insensitive substring search over the panel's track or all
 tracks. Hits are listed with the lines around them above the transcript, and
@@ -258,6 +260,8 @@ class TranscriptPanel(QWidget):
         self._programmatic_scroll = False
         self._user_scroll_pending = False
         self._scrub_moving = False
+        #: The last scrub seek was exact, so none is needed when scrolling stops.
+        self._scrub_exact = False
         #: The line scrubbing last sent the video to, until playback leaves it.
         self._scrub_row: int | None = None
         self._wheel_rest = 0
@@ -864,7 +868,8 @@ class TranscriptPanel(QWidget):
 
         The line is marked at once. A fast keyframe seek goes there while the
         list moves, and only when the line changes; the exact seek follows
-        when scrolling has stopped for a moment.
+        when scrolling has stopped for a moment. Without a moving picture the
+        seek is exact at once, and none follows.
         """
         self._set_following(True)
         if row == self._scrub_row:
@@ -874,8 +879,23 @@ class TranscriptPanel(QWidget):
         self._scrub_row = row
         self._scrub_moving = True
         self._cue_model.set_current_row(row)
-        self._player.seek(self._cue_model.cue(row).start, precise=False)
+        start = self._cue_model.cue(row).start
+        self._scrub_exact = self._scrub_seeks_exactly()
+        if self._scrub_exact:
+            self._await_arrival(start)
+        self._player.seek(start, precise=self._scrub_exact)
         self._scrub_timer.start()
+
+    def _scrub_seeks_exactly(self) -> bool:
+        """Whether scrubbing seeks exactly at once: the media has no moving picture.
+
+        A keyframe seek may land seconds before the line, so video needs the
+        exact seek when scrolling stops. Audio alone is as quick to seek
+        exactly, and a second seek there was heard: playback had gone on from
+        the line's start in the meantime, and the start was played twice.
+        """
+        info = self._player.media_info
+        return info is not None and not info.has_moving_picture
 
     def _on_scrub_settled(self) -> None:
         row = self._scrub_row
@@ -885,6 +905,8 @@ class TranscriptPanel(QWidget):
         target = self._cue_model.cue(row).start
         self._scrub_moving = False
         self._last_focus_row = row
+        if self._scrub_exact:
+            return  # already there exactly; playback has gone on from the line's start
         self._await_arrival(target)
         self._player.seek(target, precise=True)
 
