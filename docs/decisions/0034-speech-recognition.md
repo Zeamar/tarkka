@@ -100,7 +100,8 @@ The models are downloaded on request and never bundled.**
 - The language is the audio track's language tag when it has one, and is
   otherwise detected once at the start; the user can choose it before
   starting. Translation is not offered: Whisper translates only into
-  English, and large-v3-turbo cannot translate at all.
+  English, and large-v3-turbo cannot translate at all. (ADR 0039 offers
+  translation into English with the models that can.)
 - The result is a transcript track like the subtitle tracks, kept in the
   subtitle cache like extracted subtitles (ADR 0008), so reopening the
   file is instant. "Save as SRT…" writes it next to the video or

@@ -71,8 +71,18 @@ def audio_track_text(track: AudioTrackInfo, number: int) -> str:
     return f"{number}: {', '.join(parts)}" if parts else f"Track {number}"
 
 
+def translating_titles() -> str:
+    """The models offered for translating, for a sentence: "Balanced or Thorough"."""
+    titles = [model.title for model in MODELS if model.translates]
+    return ", ".join(titles[:-1]) + " or " + titles[-1] if len(titles) > 1 else "".join(titles)
+
+
 class RecogniseDialog(QDialog):
-    """Chooses the audio track, the language and the model for recognising speech."""
+    """Chooses the audio track, the language, a translation and the model for recognising speech.
+
+    Translating into English (ADR 0039) needs a model that can translate;
+    the others are listed but cannot be chosen while it is asked for.
+    """
 
     def __init__(
         self,
@@ -108,6 +118,10 @@ class RecogniseDialog(QDialog):
         for code, name in sorted(WHISPER_LANGUAGES.items(), key=lambda item: item[1]):
             self._language_combo.addItem(name, code)
 
+        self._text_combo = QComboBox()
+        self._text_combo.addItem("The spoken language", False)
+        self._text_combo.addItem("English (translated)", True)
+
         self._model_combo = QComboBox()
         self._hint = QLabel()
         self._hint.setWordWrap(True)
@@ -133,6 +147,7 @@ class RecogniseDialog(QDialog):
         form = QFormLayout()
         form.addRow("Audio track:", self._track_combo)
         form.addRow("Language:", self._language_combo)
+        form.addRow("Text in:", self._text_combo)
         form.addRow("Model:", model_row)
         form.addRow("", gpu_row)
         form.addRow("", self._gpu_hint)
@@ -159,7 +174,8 @@ class RecogniseDialog(QDialog):
         self.setMinimumWidth(460)
 
         self._track_combo.currentIndexChanged.connect(self._on_track_changed)
-        self._language_combo.currentIndexChanged.connect(self._update_hint)
+        self._language_combo.currentIndexChanged.connect(self._on_language_changed)
+        self._text_combo.currentIndexChanged.connect(self._fill_models)
         self._model_combo.currentIndexChanged.connect(self._update_hint)
         manager.changed.connect(self._fill_models)
         self._gpu_box.toggled.connect(self._on_gpu_toggled)
@@ -179,9 +195,16 @@ class RecogniseDialog(QDialog):
         return str(self._language_combo.currentData() or "")
 
     @property
+    def translate(self) -> bool:
+        """Whether the speech is to be translated into English."""
+        return bool(self._text_combo.currentData()) and self._text_combo.isEnabled()
+
+    @property
     def model(self) -> SpeechModel | None:
         model = model_by_id(str(self._model_combo.currentData() or ""))
-        return model if model is not None and self._manager.is_installed(model) else None
+        if model is None or not self._manager.is_installed(model):
+            return None
+        return model if model.translates or not self.translate else None
 
     @property
     def use_gpu(self) -> bool:
@@ -239,19 +262,40 @@ class RecogniseDialog(QDialog):
         tag = self._tracks[index].language if 0 <= index < len(self._tracks) else ""
         found = self._language_combo.findData(whisper_language(tag))
         self._language_combo.setCurrentIndex(max(found, 0))
+        self._on_language_changed()
+
+    def _on_language_changed(self) -> None:
+        # English speech needs no translation into English.
+        english = self.language == "en"
+        if english != (not self._text_combo.isEnabled()):
+            self._text_combo.setEnabled(not english)
+            self._fill_models()
+        else:
+            self._update_hint()
 
     def _fill_models(self) -> None:
         current = str(self._model_combo.currentData() or "")
         installed = {model.id for model in self._manager.installed()}
+        translate = self.translate
+        usable = {
+            model.id for model in MODELS
+            if model.id in installed and (model.translates or not translate)
+        }  # fmt: skip
         self._model_combo.blockSignals(True)
         self._model_combo.clear()
         for model in MODELS:
-            text = model.title if model.id in installed else f"{model.title} (not downloaded)"
+            if model.id not in installed:
+                text = f"{model.title} (not downloaded)"
+            elif model.id not in usable:
+                text = f"{model.title} (does not translate)"
+            else:
+                text = model.title
             self._model_combo.addItem(text, model.id)
             item = self._model_combo.model().item(self._model_combo.count() - 1)  # type: ignore[attr-defined]
-            item.setEnabled(model.id in installed)
-        choices = [current, self._last_model, suggested_model(self.language).id, *sorted(installed)]
-        chosen = next((choice for choice in choices if choice in installed), "")
+            item.setEnabled(model.id in usable)
+        suggested = suggested_model(self.language, translate).id
+        choices = [current, self._last_model, suggested, *sorted(usable)]
+        chosen = next((choice for choice in choices if choice in usable), "")
         self._model_combo.setCurrentIndex(max(self._model_combo.findData(chosen), 0))
         self._model_combo.blockSignals(False)
         self._update_hint()
@@ -262,11 +306,22 @@ class RecogniseDialog(QDialog):
         waiting = self.use_gpu and self._gpu is not None and self._gpu.devices is None
         start.setEnabled(model is not None and not waiting)
         if model is None:
-            self._hint.setText("Download a model first: Speech models….")
+            if self.translate and self._manager.installed():
+                self._hint.setText(
+                    f"Translating needs the {translating_titles()} model: "
+                    "download one in Speech models…."
+                )
+            else:
+                self._hint.setText("Download a model first: Speech models….")
             return
-        suggested = suggested_model(self.language)
+        suggested = suggested_model(self.language, self.translate)
         if model.id == suggested.id:
             self._hint.setText("")
+        elif self.translate:
+            self._hint.setText(
+                f"For translating, the {suggested.title} model is suggested: "
+                f"{model.title} translates loosely."
+            )
         elif self.language:
             name = language_name(self.language)
             self._hint.setText(f"For {name}, the {suggested.title} model is suggested.")

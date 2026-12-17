@@ -2,7 +2,8 @@
 """Subtitles → Recognise speech, Speech models and Save transcript as SRT (ADR 0034).
 
 The transcript is a track of the subtitle store, so the Transcript panel
-lists, follows and searches it like subtitles while it grows. Recognition
+lists, follows and searches it like subtitles while it grows. A translation
+into English is a track of its own beside it (ADR 0039). Recognition
 runs on the processor, or on a graphics card when the user ticks it; the
 choice is remembered and turned off again when the card fails (ADR 0037).
 """
@@ -20,6 +21,7 @@ from tarkka.core.speech.manager import ModelManager
 from tarkka.core.speech.models import ModelStore
 from tarkka.core.speech.service import SpeechService
 from tarkka.core.subtitles.ffmpeg import FfmpegTools
+from tarkka.core.subtitles.model import SubtitleTrack
 from tarkka.core.subtitles.srt import format_srt
 from tarkka.core.timefmt import format_elapsed
 from tarkka.features.api import Feature, FeatureContext
@@ -82,11 +84,7 @@ class SpeechFeature(Feature):
         )
         service.changed.connect(self._update_actions)
         service.failed.connect(self._show_failure)
-        service.finished.connect(
-            lambda elapsed: context.show_message(
-                f"Speech recognised in {format_elapsed(elapsed)}", timeout_ms=FINISHED_MESSAGE_MS
-            )
-        )
+        service.finished.connect(self._show_finished)
         service.fell_back.connect(
             lambda _reason: context.show_message(
                 "The graphics card failed: recognising speech on the processor instead"
@@ -138,9 +136,12 @@ class SpeechFeature(Feature):
             context.settings.set_value(KEY_GPU, gpu is not None)
         if gpu is not None:
             context.settings.set_value(KEY_GPU_DEVICE, gpu.name)
-        service.start(dialog.stream_index, dialog.language, dialog.model, gpu)
+        service.start(
+            dialog.stream_index, dialog.language, dialog.model, gpu, translate=dialog.translate
+        )
+        what = "Translating speech into English" if dialog.translate else "Recognising speech"
         where = f" on {gpu.name}" if gpu is not None else ""
-        context.show_message(f"Recognising speech{where}: the lines appear in the Transcript panel")
+        context.show_message(f"{what}{where}: the lines appear in the Transcript panel")
 
     def open_models_window(self, over: QWidget | None = None) -> None:
         """Show the Speech models window; over a modal dialog, as a modal window on top of it.
@@ -164,13 +165,19 @@ class SpeechFeature(Feature):
         self.models_window.activateWindow()
 
     def save_transcript(self) -> None:
+        """Save the transcript as SRT; asks which one when there is a translation too."""
         context, service = self._context, self.service
         assert context is not None and service is not None
-        track = service.track()
+        tracks = _savable(service)
         media = context.subtitles.media_path
-        if track is None or not track.cues or media is None:
+        if not tracks or media is None:
             return
-        target = self.ask_save_path(media.with_suffix(".srt"))
+        track = tracks[0] if len(tracks) == 1 else self.ask_which_transcript(tracks)
+        if track is None:
+            return
+        # A translation by default as film.en.srt, beside a transcript as film.srt.
+        suffix = f".{track.language}.srt" if track.language else ".srt"
+        target = self.ask_save_path(media.with_name(media.stem + suffix))
         if target is None:
             return
         try:
@@ -181,6 +188,20 @@ class SpeechFeature(Feature):
             )
             return
         context.show_message(f"Saved {target.name}")
+
+    def ask_which_transcript(self, tracks: list[SubtitleTrack]) -> SubtitleTrack | None:
+        """Ask which transcript to save (a method, so tests can answer it)."""
+        assert self._context is not None
+        box = QMessageBox(self._context.parent_widget)
+        box.setWindowTitle("Save transcript")
+        box.setText("Which transcript do you want to save?")
+        buttons = {
+            box.addButton(track.title, QMessageBox.ButtonRole.AcceptRole): track
+            for track in tracks
+        }  # fmt: skip
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.exec()
+        return buttons.get(box.clickedButton())  # type: ignore[call-overload]
 
     def ask_save_path(self, suggestion: Path) -> Path | None:
         """Ask where to save the transcript (a method, so tests can answer it)."""
@@ -204,8 +225,15 @@ class SpeechFeature(Feature):
         has_media = context.player.has_media
         self.recognise_action.setEnabled(has_media and not service.running)
         self.stop_action.setEnabled(service.running)
-        track = service.track()
-        self.save_action.setEnabled(track is not None and bool(track.cues) and not track.activity)
+        self.save_action.setEnabled(bool(_savable(service)))
+
+    def _show_finished(self, elapsed: float) -> None:
+        if self._context is None or self.service is None:
+            return
+        done = "translated into English" if self.service.translating else "recognised"
+        self._context.show_message(
+            f"Speech {done} in {format_elapsed(elapsed)}", timeout_ms=FINISHED_MESSAGE_MS
+        )
 
     def _on_gpu_failed(self, reason: str) -> None:
         """The card failed where the processor did not: stop using it until chosen again."""
@@ -221,3 +249,8 @@ class SpeechFeature(Feature):
     def _show_failure(self, message: str) -> None:
         if self._context is not None:
             QMessageBox.warning(self._context.parent_widget, TITLE, message)
+
+
+def _savable(service: SpeechService) -> list[SubtitleTrack]:
+    """The finished transcript and translation of the media, those with lines."""
+    return [track for track in service.tracks() if track.cues and not track.activity]

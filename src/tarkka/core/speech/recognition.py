@@ -10,10 +10,11 @@ as it is ready::
 
     {"start":2285,"end":6285,"text":"We have main engines start.","language":"en"}
 
-with the times in milliseconds. It does not escape the text, so a line that
-is not valid JSON is read by its layout instead. Progress comes from
-FFmpeg's ``-progress`` report on standard error, smoothed by
-:class:`ProgressEstimate`.
+with the times in milliseconds. Asked to translate, Whisper writes the
+lines in English, and ``language`` is still the spoken language. The
+filter does not escape the text, so a line that is not valid JSON is read
+by its layout instead. Progress comes from FFmpeg's ``-progress`` report
+on standard error, smoothed by :class:`ProgressEstimate`.
 
 Timestamps are the file's own (``-copyts``) and are shifted by the player's
 start time by the caller, as for subtitles (ADR 0008).
@@ -235,19 +236,32 @@ def escape_filter_value(value: str) -> str:
 
 
 def filter_graph(
-    model: Path, vad_model: Path, language: str, beam_size: int = 1, gpu: GpuDevice | None = None
+    model: Path,
+    vad_model: Path,
+    language: str,
+    beam_size: int = 1,
+    gpu: GpuDevice | None = None,
+    *,
+    translate: bool = False,
 ) -> str:
     """The ``-af`` graph: whisper with voice activity detection, JSON to standard output.
 
     ``language`` is a Whisper language code, or "" to detect it from the
     first lines and keep it. A ``beam_size`` above 1 decodes with beam search
     (the bundled FFmpeg's patch). ``gpu`` is the graphics card to use, or
-    None for the processor. Paths are given with forward slashes, which
-    Windows accepts too, so only their colons need escaping.
+    None for the processor. With ``translate``, Whisper writes the lines in
+    English whatever the spoken language; the model must be one that can
+    translate (:attr:`~tarkka.core.speech.models.SpeechModel.translates`).
+    Paths are given with forward slashes, which Windows accepts too, so only
+    their colons need escaping.
     """
     options = {
         "model": Path(os.path.abspath(model)).as_posix(),
         "language": language or DETECT,
+    }
+    if translate:
+        options["translate"] = "1"
+    options |= {
         "queue": str(QUEUE_S),
         "use_gpu": "false" if gpu is None else "true",
         "vad_model": Path(os.path.abspath(vad_model)).as_posix(),
@@ -272,6 +286,7 @@ def command(
     threads: int,
     beam_size: int = 1,
     gpu: GpuDevice | None = None,
+    translate: bool = False,
 ) -> list[str]:
     """The FFmpeg command line that recognises the speech of one audio stream of ``path``."""
     return [
@@ -280,7 +295,8 @@ def command(
         "-progress", "pipe:2", "-filter_threads", str(threads),
         "-copyts", "-i", os.path.abspath(path),
         "-map", f"0:{stream_index}", "-vn", "-sn", "-dn",
-        "-af", filter_graph(model, vad_model, language, beam_size, gpu), "-f", "null", "-",
+        "-af", filter_graph(model, vad_model, language, beam_size, gpu, translate=translate),
+        "-f", "null", "-",
     ]  # fmt: skip
 
 
@@ -367,15 +383,17 @@ def recognise(
     on_progress: Callable[[float], None] | None = None,
     threads: int | None = None,
     gpu: GpuDevice | None = None,
+    translate: bool = False,
     token: CancelToken | None = None,
 ) -> None:
     """Recognise the speech of one audio stream, handing each line to ``on_line``.
 
     The lines' times are the file's own timestamps (``-copyts``).
     ``beam_size`` above 1 decodes with beam search if the FFmpeg can, and
-    greedily otherwise. ``on_progress`` gets the fraction done (0 to 1) when
-    ``duration`` is known. ``gpu`` is the graphics card to recognise on, or
-    None for the processor. Raises :class:`RecognitionError` if FFmpeg fails,
+    greedily otherwise. With ``translate``, the lines are in English.
+    ``on_progress`` gets the fraction done (0 to 1) when ``duration`` is
+    known. ``gpu`` is the graphics card to recognise on, or None for the
+    processor. Raises :class:`RecognitionError` if FFmpeg fails,
     :class:`GpuFailed` if anything goes wrong on the card (FFmpeg is then
     stopped as soon as that shows), and
     :class:`~tarkka.core.subtitles.ffmpeg.Cancelled` if ``token`` is
@@ -390,6 +408,7 @@ def recognise(
     args = command(
         tools, path, stream_index, model=model, vad_model=vad_model, language=language,
         threads=threads or recognition_threads(), beam_size=beam_size, gpu=gpu,
+        translate=translate,
     )  # fmt: skip
     process = token.popen(
         args,

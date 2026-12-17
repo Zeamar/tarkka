@@ -9,6 +9,11 @@ transcript is kept in the :class:`~tarkka.core.speech.cache.TranscriptCache`
 and comes back when the file is opened again; a stopped one keeps its lines
 until another file is opened.
 
+Whisper can also translate the speech into English (ADR 0039). The
+translation is a track of its own, beside the transcript in the spoken
+language, and kept in the cache apart from it, so that neither replaces
+the other.
+
 Recognition can run on a graphics card (ADR 0037). :class:`GpuDevices`
 finds the cards once, when first asked. A run that fails on the card is run
 again on the processor: :attr:`SpeechService.fell_back` says so at once, and
@@ -49,9 +54,14 @@ from tarkka.core.subtitles.store import SubtitleStore
 
 log = logging.getLogger(__name__)
 
-#: Key of the transcript track in the subtitle store.
+#: Keys of the transcript tracks in the subtitle store: the speech in its
+#: own language, and translated into English (ADR 0039).
 TRACK_KEY = "speech"
+TRANSLATION_KEY = "speech:en"
+#: The translation's language tag.
+TRANSLATION_LANGUAGE = "en"
 ACTIVITY = "Recognising speech"
+TRANSLATING = "Translating speech"
 SHUTDOWN_WAIT_S = 5
 
 
@@ -177,22 +187,41 @@ class SpeechService(QObject):
         return self._token is not None
 
     @property
+    def translating(self) -> bool:
+        """Whether the recognition that runs, or ran last, translates into English."""
+        return bool(self._job.get("translate"))
+
+    @property
     def models(self) -> ModelStore:
         return self._models
 
-    def track(self) -> SubtitleTrack | None:
-        """The transcript track of the current media, finished or not."""
-        return self._subtitles.track(TRACK_KEY)
+    def track(self, translated: bool = False) -> SubtitleTrack | None:
+        """The transcript track of the current media, or its translation; finished or not."""
+        return self._subtitles.track(track_key(translated))
+
+    def tracks(self) -> list[SubtitleTrack]:
+        """The transcript and the translation of the current media, those there are."""
+        return [track for track in (self.track(False), self.track(True)) if track is not None]
 
     def start(
-        self, stream_index: int, language: str, model: SpeechModel, gpu: GpuDevice | None = None
+        self,
+        stream_index: int,
+        language: str,
+        model: SpeechModel,
+        gpu: GpuDevice | None = None,
+        *,
+        translate: bool = False,
     ) -> None:
         """Recognise one audio stream of the current media with a downloaded model.
 
         ``language`` is a Whisper language code, or "" to detect it. ``gpu``
-        is the graphics card to use, or None for the processor. Replaces an
-        earlier transcript of the media.
+        is the graphics card to use, or None for the processor. With
+        ``translate``, the lines are translated into English; the model must
+        be one that :attr:`~SpeechModel.translates`. Replaces an earlier
+        transcript of the media, or an earlier translation.
         """
+        if translate and not model.translates:
+            raise ValueError(f"the {model.title} model cannot translate")
         path = self._subtitles.media_path
         vad = self._models.vad_path
         if self._tools is None or path is None or vad is None:
@@ -203,29 +232,34 @@ class SpeechService(QObject):
         self._generation += 1
         self._offset = self._player.start_time
         self._lines = []
+        key = track_key(translate)
         self._job = {
             "stream": stream_index, "language": language, "model": model.id,
             "model_title": model.title, "device": gpu.name if gpu is not None else None,
+            "translate": translate, "key": key,
         }  # fmt: skip
         # Replaces an earlier transcript in its place, and asks for it to be
         # shown: it is what the user is waiting for, and the panel shows its
         # progress and Stop button.
         track = SubtitleTrack(
-            key=TRACK_KEY, kind=TrackKind.GENERATED, title=_title(language),
-            status=TrackStatus.READY, activity=ACTIVITY, progress=0.0, stop=self.stop,
+            key=key, kind=TrackKind.GENERATED, title=_title(language, translated=translate),
+            language=TRANSLATION_LANGUAGE if translate else "", status=TrackStatus.READY,
+            activity=TRANSLATING if translate else ACTIVITY, progress=0.0, stop=self.stop,
         )  # fmt: skip
         self._subtitles.add_track(track)
-        self._subtitles.request_track(TRACK_KEY)
+        self._subtitles.request_track(key)
         self._started = time.monotonic()
         log.info(
-            "Recognising speech with the %s model on %s, language: %s",
+            "Recognising speech with the %s model on %s, language: %s%s",
             model.title, _device_text(self._job["device"]),
             language_name(language) if language else "detected",
+            ", translated into English" if translate else "",
         )  # fmt: skip
         token = self._token = CancelToken()
         self._spawn(
             self._recognise, self._generation, token, self._tools, path, stream_index, language,
             self._models.path(model.file), model.beam_size, vad, self._player.duration, gpu,
+            translate,
         )  # fmt: skip
         self.changed.emit()
 
@@ -235,12 +269,12 @@ class SpeechService(QObject):
             return
         self._cancel()
         self._generation += 1  # lines still on their way are dropped
-        track = self.track()
+        track = self._job_track()
         if track is not None:
             if track.cues:
                 self._finish_track(track, ", stopped")
             else:
-                self._subtitles.remove_track(TRACK_KEY)
+                self._subtitles.remove_track(track.key)
         self.changed.emit()
 
     def shutdown(self) -> None:
@@ -288,11 +322,13 @@ class SpeechService(QObject):
     def _load_cached(self, generation: int, path: Path) -> None:
         assert self._cache is not None
         try:
-            transcript = self._cache.load(cache_key(path))
+            key = cache_key(path)
+            transcripts = [self._cache.load(key, translated=t) for t in (False, True)]
         except OSError:
             return
-        if transcript is not None:
-            self._post(generation, "cached", transcript)
+        for transcript in transcripts:
+            if transcript is not None:
+                self._post(generation, "cached", transcript)
 
     def _recognise(
         self,
@@ -307,6 +343,7 @@ class SpeechService(QObject):
         vad: Path,
         duration: float,
         gpu: GpuDevice | None,
+        translate: bool,
     ) -> None:
         def post(kind: str, payload: object) -> None:
             if not token.cancelled:
@@ -317,7 +354,7 @@ class SpeechService(QObject):
                 tools, path, stream_index, lambda line: post("line", line),
                 model=model, vad_model=vad, language=language, beam_size=beam_size,
                 duration=duration, on_progress=lambda f: post("progress", f), gpu=device,
-                token=token,
+                translate=translate, token=token,
             )  # fmt: skip
 
         try:
@@ -362,7 +399,7 @@ class SpeechService(QObject):
         if kind == "cached":
             self._add_cached(payload)
             return
-        track = self.track()
+        track = self._job_track()
         if track is None:
             return
         if kind == "line":
@@ -372,22 +409,23 @@ class SpeechService(QObject):
             self._lines = []
             self._job["device"] = None
             track.set_cues([])
-            track.title = _title(self._job["language"])  # detected again
+            # detected again
+            track.title = _title(self._job["language"], translated=self._job["translate"])
             track.progress = 0.0
-            self._subtitles.track_changed(TRACK_KEY)
+            self._subtitles.track_changed(track.key)
             self.fell_back.emit(str(payload))
         elif kind == "gpu_failed":
             self.gpu_failed.emit(str(payload))
         elif kind == "progress":
             if track.progress is None or round(payload * 1000) != round(track.progress * 1000):
                 track.progress = payload
-                self._subtitles.track_changed(TRACK_KEY)
+                self._subtitles.track_changed(track.key)
         elif kind == "failed":
             self._token = None
             if track.cues:
                 self._finish_track(track, ", stopped")
             else:
-                self._subtitles.remove_track(TRACK_KEY)
+                self._subtitles.remove_track(track.key)
             self.changed.emit()
             self.failed.emit(str(payload))
         elif kind == "done":
@@ -402,7 +440,10 @@ class SpeechService(QObject):
             if self._cache is not None and path is not None:
                 cues = [Cue(line.start, line.end, line.text, line.text) for line in self._lines]
                 language = self._job["language"] or self._detected_language()
-                transcript = Transcript(self._job["stream"], language, self._job["model"], cues)
+                transcript = Transcript(
+                    self._job["stream"], language, self._job["model"], cues,
+                    translated=self._job["translate"],
+                )  # fmt: skip
                 self._spawn(self._save, path, transcript)
             self.changed.emit()
             self.finished.emit(elapsed)
@@ -411,28 +452,40 @@ class SpeechService(QObject):
         self._lines.append(line)
         start, end = line.start - self._offset, line.end - self._offset
         track.add_cues([Cue(start, end, line.text, line.text)])
-        if not self._job["language"] and line.language and track.title == _title(""):
-            track.title = _title(line.language)
-        self._subtitles.track_changed(TRACK_KEY)
+        translated = self._job["translate"]
+        if (
+            not self._job["language"]
+            and line.language
+            and track.title == _title("", translated=translated)
+        ):
+            track.title = _title(line.language, translated=translated)
+        self._subtitles.track_changed(track.key)
 
     def _add_cached(self, transcript: Transcript) -> None:
-        if self.track() is not None or self.running:
+        key = track_key(transcript.translated)
+        if self._subtitles.track(key) is not None or (self.running and self._job["key"] == key):
             return
         offset = self._player.start_time
         track = SubtitleTrack(
-            key=TRACK_KEY, kind=TrackKind.GENERATED, title=_title(transcript.language),
+            key=key, kind=TrackKind.GENERATED,
+            title=_title(transcript.language, translated=transcript.translated),
+            language=TRANSLATION_LANGUAGE if transcript.translated else "",
             status=TrackStatus.READY,
         )  # fmt: skip
         track.set_cues(cue.shifted(-offset) for cue in transcript.cues)
         self._subtitles.add_track(track)
 
+    def _job_track(self) -> SubtitleTrack | None:
+        """The track of the recognition that runs or ran last."""
+        return self._subtitles.track(self._job["key"]) if self._job else None
+
     def _finish_track(self, track: SubtitleTrack, note: str) -> None:
         language = self._job.get("language") or self._detected_language()
-        track.title = _title(language, note)
+        track.title = _title(language, note, translated=self._job["translate"])
         track.activity = ""
         track.progress = None
         track.stop = None
-        self._subtitles.track_changed(TRACK_KEY)
+        self._subtitles.track_changed(track.key)
 
     def _detected_language(self) -> str:
         return next((line.language for line in self._lines if line.language), "")
@@ -447,7 +500,19 @@ def _device_text(device: str | None) -> str:
     return device if device is not None else "the processor"
 
 
-def _title(language: str, note: str = "") -> str:
-    """ "Speech (Finnish)", "Speech (Finnish, stopped)" or "Speech"."""
+def track_key(translated: bool) -> str:
+    """The key of the transcript track, or of the translation's."""
+    return TRANSLATION_KEY if translated else TRACK_KEY
+
+
+def _title(language: str, note: str = "", *, translated: bool = False) -> str:
+    """ "Speech (Finnish)", "Speech (Finnish, stopped)" or "Speech".
+
+    A translation: "Speech (Finnish → English)", or "Speech (translated into
+    English)" while the spoken language is not known.
+    """
+    if translated:
+        source = f"{language_name(language)} → English" if language else "translated into English"
+        return f"Speech ({source}{note})"
     details = (language_name(language) if language else "") + note
     return f"Speech ({details.lstrip(', ')})" if details else "Speech"

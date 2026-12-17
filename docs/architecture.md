@@ -463,10 +463,10 @@ Two more show what is in the file
   the lane is visible.
 - **speech** (`features/speech/`) adds Recognise speech, Stop, Speech
   models and Save transcript as SRT to the Subtitles menu, with the dialog
-  that chooses the audio track, language, model and graphics card, and the
-  Speech models window. It remembers the model and the card, and turns the
-  card off when it fails. The work is done by `SpeechService` and
-  `ModelManager` in `core/speech` (below).
+  that chooses the audio track, language, a translation into English,
+  model and graphics card, and the Speech models window. It remembers the
+  model and the card, and turns the card off when it fails. The work is
+  done by `SpeechService` and `ModelManager` in `core/speech` (below).
 - **ocr** (`features/ocr/`) adds Recognise text in image subtitles, Stop
   and Text recognition models to the Subtitles menu, and Recognise text…
   to the transcript panel for image tracks (a `TrackAction`), with the
@@ -556,6 +556,15 @@ skips audio without speech and one that adds beam search
 greedily (ADR 0036). Like every generated
 track, the store also gives the transcript to the player, which lists it
 in the Subtitles menu for showing on the video (below).
+
+Whisper can also translate the speech into English
+([ADR 0039](decisions/0039-translating-speech-into-english.md)): the filter
+gets `translate=1`, and only models whose `SpeechModel.translates` is set
+are offered for it (large-v3-turbo writes the spoken language instead). The
+translation is a track of its own (key `speech:en`, language tag `en`)
+beside the transcript, cached apart from it (`<key>.speech-en.json`), so
+that neither replaces the other; the filter still reports the spoken
+language, which the track's title names.
 
 Recognition can run on a graphics card with ggml's Vulkan backend
 ([ADR 0037](decisions/0037-speech-recognition-on-the-graphics-card.md)).
