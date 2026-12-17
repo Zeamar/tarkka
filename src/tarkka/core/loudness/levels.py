@@ -44,7 +44,9 @@ class Levels:
     """The levels of one audio track, filled in while it is being measured.
 
     ``peak`` and ``rms`` have one byte per block. Blocks not measured yet
-    are 0 (silence).
+    are 0 (silence). How many blocks have each peak byte is kept up to date
+    (:meth:`peak_counts`), so the waveform can scale itself to the file
+    without going through every block at each repaint.
     """
 
     def __init__(self, peak: bytes = b"", rms: bytes = b"", *, complete: bool = False) -> None:
@@ -52,6 +54,7 @@ class Levels:
             raise ValueError("peak and rms must have one byte per block each")
         self.peak = bytearray(peak)
         self.rms = bytearray(rms)
+        self._peak_counts = [self.peak.count(level) for level in range(MAX_LEVEL + 1)]
         #: Every block of the track has been measured.
         self.complete = complete
         #: How far the measuring has got, in seconds of the track.
@@ -77,9 +80,23 @@ class Levels:
             grow = end - len(self.peak)
             self.peak.extend(bytes(grow))
             self.rms.extend(bytes(grow))
+            self._peak_counts[0] += grow
+        counts = self._peak_counts
+        for level in self.peak[first_block:end]:
+            counts[level] -= 1
+        for level in peak:
+            counts[level] += 1
         self.peak[first_block:end] = peak
         self.rms[first_block:end] = rms
         self.measured_until = max(self.measured_until, end * BLOCK_SECONDS)
+
+    def peak_counts(self) -> list[int]:
+        """How many blocks have each peak byte (index 0 to :data:`MAX_LEVEL`).
+
+        Blocks not measured yet count as silence (byte 0). The list is the
+        object's own; do not change it.
+        """
+        return self._peak_counts
 
     def loudest(self, start: float, end: float) -> tuple[int, int]:
         """The highest peak and RMS byte from ``start`` to ``end`` (seconds).

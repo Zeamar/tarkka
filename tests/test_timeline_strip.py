@@ -9,17 +9,19 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSettings, Qt
-from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter
+from PySide6.QtGui import QAction, QColor, QContextMenuEvent, QImage, QMouseEvent, QPainter
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QSlider
+from PySide6.QtWidgets import QApplication, QMenu, QSlider
 
 from tarkka.core.loudness.levels import Levels, encode_db
+from tarkka.core.loudness.scale import WaveformScale, reaches
 from tarkka.core.loudness.store import FFMPEG_MISSING, LoudnessStatus
 from tarkka.core.media_info import MediaInfo
 from tarkka.core.subtitles.store import SubtitleStore
 from tarkka.features.api import Feature, FeatureContext
 from tarkka.features.waveform import WaveformFeature
 from tarkka.features.waveform.feature import (
+    KEY_SCALE,
     KEY_UNDER_VIDEO,
     MEASURING,
     ONE_TONE_UP_TO,
@@ -139,6 +141,32 @@ def test_lanes_draw_the_visible_range_and_only_when_shown(qtbot, strip: Timeline
     calls.clear()
     strip.repaint()
     assert not calls and not strip.has_visible_lanes
+
+
+def test_a_right_click_shows_the_menu_of_the_visible_lanes(strip: TimelineStrip) -> None:
+    shown: list[list[str]] = []
+    strip._show_menu = lambda menu, _position: shown.append(  # type: ignore[method-assign]
+        [action.text() for action in menu.actions()]
+    )
+    first = strip.add_lane(lambda *args: None)
+    second = strip.add_lane(lambda *args: None)
+    first.set_menu_actions([QAction("One", strip), QAction("Two", strip)])
+    second.set_menu_actions([QAction("Three", strip)])
+
+    def right_click() -> bool:
+        centre = strip.rect().center()
+        event = QContextMenuEvent(QContextMenuEvent.Reason.Mouse, centre, strip.mapToGlobal(centre))
+        QApplication.sendEvent(strip, event)
+        return event.isAccepted()
+
+    assert not right_click() and shown == []  # no lane is visible
+    second.set_visible(True)
+    assert right_click() and shown == [["Three"]]
+    first.set_visible(True)
+    right_click()
+    assert shown[-1] == ["One", "Two", "Three"]
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert not strip.findChildren(QMenu)  # each menu is thrown away after use
 
 
 def test_marks_are_drawn_where_their_times_are(strip: TimelineStrip) -> None:
@@ -355,6 +383,68 @@ def test_the_waveform_says_what_it_is_doing(waveform, tmp_path) -> None:
     assert feature.status_text() == ""
 
 
+def test_the_scale_is_chosen_on_the_waveform_and_remembered(qtbot, waveform, tmp_path) -> None:
+    win, player, feature = waveform
+    player.finish_loading(
+        tmp_path / "talk.flac", duration=60.0, video_size=None, media_info=_audio_only(tmp_path)
+    )
+    menu = win.timeline.menu_actions()
+    assert [action.text() for action in menu] == [
+        "Automatic contrast",
+        "Linear amplitude",
+        "Fixed decibels (-60 to 0 dB)",
+    ]
+    assert feature.scale is WaveformScale.CONTRAST and menu[0].isChecked()
+    menu[1].trigger()
+    assert feature.scale is WaveformScale.LINEAR
+    assert [action.isChecked() for action in menu] == [False, True, False]
+    assert win.settings.value(f"features/waveform/{KEY_SCALE}") == "linear"
+
+    again = WaveformFeature()
+    other = MainWindow(
+        FakePlayer(), settings=win.settings, subtitles=SubtitleStore(player, tools=None),
+        features=[again],
+    )  # fmt: skip
+    qtbot.addWidget(other)
+    assert (
+        again.scale is WaveformScale.LINEAR
+        and again.scale_actions[WaveformScale.LINEAR].isChecked()
+    )
+
+    win.settings.setValue(f"features/waveform/{KEY_SCALE}", "spectrogram")
+    newest = WaveformFeature()
+    third = MainWindow(
+        FakePlayer(), settings=win.settings, subtitles=SubtitleStore(player, tools=None),
+        features=[newest],
+    )  # fmt: skip
+    qtbot.addWidget(third)
+    assert newest.scale is WaveformScale.CONTRAST  # a value it does not know
+
+
+def test_automatic_contrast_flattens_the_background_of_a_recording(waveform, tmp_path) -> None:
+    _win, player, feature = waveform
+    assert feature.store is not None
+    player.finish_loading(
+        tmp_path / "talk.flac", duration=1.0, video_size=None, media_info=_audio_only(tmp_path)
+    )
+    # Noise at -30 dB for 0.4 s, then speech at -6 dB.
+    peak = bytes([encode_db(-30.0)] * 20 + [encode_db(-6.0)] * 30)
+    feature.store._levels = Levels(peak, bytes(50))
+    rect = QRectF(0, 0, 50, 102)  # one column per block, half height 50 pixels
+
+    def noise_and_speech() -> tuple[float, float]:
+        peaks, _rms = waveform_lines(feature.store.levels, rect, 0.0, 1.0, feature.reach())
+        reach = {int(line.x1()): (line.y2() - line.y1()) / 2 for line in peaks}
+        return reach.get(5, 0.0), reach[45]
+
+    assert noise_and_speech() == (0.0, 50.0)
+    feature.set_scale(WaveformScale.DECIBELS)
+    assert noise_and_speech() == (25.0, 45.0)
+    feature.set_scale(WaveformScale.LINEAR)
+    noise, speech = noise_and_speech()
+    assert speech == 50.0 and noise == pytest.approx(50 * 10 ** (-24 / 20))
+
+
 def _overlap(peak_alpha: int, rms_alpha: int) -> float:
     """Opacity where the RMS lines are drawn over the peak lines."""
     return 1 - (1 - peak_alpha / 255) * (1 - rms_alpha / 255)
@@ -386,6 +476,7 @@ def test_the_waveform_draws_the_peak_in_its_own_tone_only_in_high_lanes(waveform
         tmp_path / "talk.flac", duration=1.0, video_size=None, media_info=_audio_only(tmp_path)
     )
     # One second at full scale with the RMS level at -30 dB: half the reach.
+    feature.set_scale(WaveformScale.DECIBELS)
     feature.store._levels = Levels(bytes([encode_db(0.0)] * 50), bytes([encode_db(-30.0)] * 50))
     tones = {}
     for height in (ONE_TONE_UP_TO, TWO_TONES_FROM):
@@ -406,7 +497,7 @@ def test_waveform_lines_reach_out_by_decibels() -> None:
     full, quiet = encode_db(0.0), encode_db(-30.0)
     levels = Levels(bytes([full, 0, quiet]), bytes([quiet, 0, 0]))
     rect = QRectF(0, 0, 3, 102)  # half height 50 pixels
-    peaks, rms = waveform_lines(levels, rect, 0.0, 3 / 50)
+    peaks, rms = waveform_lines(levels, rect, 0.0, 3 / 50, reaches(WaveformScale.DECIBELS))
     assert [(line.x1(), line.y1(), line.y2()) for line in peaks] == [
         (0.5, 1.0, 101.0),
         (2.5, 26.0, 76.0),

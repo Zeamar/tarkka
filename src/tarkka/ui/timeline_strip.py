@@ -8,16 +8,19 @@ towards the cursor, dragging pans, a double-click shows the whole file
 again. While zoomed, a thin overview of the whole file at the top frames the
 zoomed range; a click or drag there moves the view. When the strip fills the
 picture area, a slider at its right edge sets how much of the height the
-lanes take.
+lanes take. A right-click shows the visible lanes' menu actions.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
+    QAction,
     QColor,
+    QContextMenuEvent,
     QMouseEvent,
     QPainter,
     QPaintEvent,
@@ -27,7 +30,7 @@ from PySide6.QtGui import (
     QResizeEvent,
     QWheelEvent,
 )
-from PySide6.QtWidgets import QApplication, QSizePolicy, QSlider, QWidget
+from PySide6.QtWidgets import QApplication, QMenu, QSizePolicy, QSlider, QWidget
 
 from tarkka.core.timefmt import format_time, needs_hours
 from tarkka.features.api import LanePainter, TimelineLane
@@ -76,6 +79,7 @@ class _Lane(TimelineLane):
         self._strip = strip
         self.paint = paint
         self.visible = False
+        self.menu_actions: tuple[QAction, ...] = ()
 
     def set_visible(self, visible: bool) -> None:
         if visible != self.visible:
@@ -85,6 +89,9 @@ class _Lane(TimelineLane):
 
     def update(self) -> None:
         self._strip.lanes_updated()
+
+    def set_menu_actions(self, actions: Sequence[QAction]) -> None:
+        self.menu_actions = tuple(actions)
 
 
 class TimelineStrip(QWidget):
@@ -479,6 +486,24 @@ class TimelineStrip(QWidget):
     def leaveEvent(self, event: object) -> None:
         self._hover_x = None
         self.update()
+
+    def menu_actions(self) -> list[QAction]:
+        """The actions a right-click shows: those of the visible lanes, in order."""
+        return [action for lane in self._lanes if lane.visible for action in lane.menu_actions]
+
+    def contextMenuEvent(self, event: QContextMenuEvent) -> None:
+        actions = self.menu_actions()
+        if not actions:
+            event.ignore()
+            return
+        menu = QMenu(self)
+        menu.addActions(actions)
+        self._show_menu(menu, event.globalPos())
+        menu.deleteLater()
+
+    def _show_menu(self, menu: QMenu, position: QPoint) -> None:
+        """Show ``menu`` at ``position`` until it closes (replaced in tests)."""
+        menu.exec(position)
 
     def _overview_time(self, x: float) -> float:
         return _time_at(x, self.content_width(), 0.0, self._duration)

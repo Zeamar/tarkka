@@ -6,6 +6,15 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The waveform fits its scale to the file: the background, its noise or
+  pauses, lies on the centre line and the loudest moments reach the edges,
+  so speech stands out from the background. Before, the background of a
+  typical recording filled about half the height. A right-click on the
+  waveform chooses a linear scale, as audio editors draw it, or the earlier
+  fixed decibel scale instead.
+
 ## [0.8.0] - 2026-12-17
 
 Text recognition of image subtitles: the picture subtitles of DVDs, Blu-ray
