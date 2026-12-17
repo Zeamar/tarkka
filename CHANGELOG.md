@@ -14,6 +14,9 @@ All notable changes are documented here. The format follows
   typical recording filled about half the height. A right-click on the
   waveform chooses a linear scale, as audio editors draw it, or the earlier
   fixed decibel scale instead.
+- The Transcript panel lists a subtitle line once when the subtitle file
+  repeats it in several back-to-back cues, as the video shows it. Search
+  hits and the marks on the seek bar count it once too.
 
 ## [0.8.0] - 2026-12-17
 
