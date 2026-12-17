@@ -4,9 +4,11 @@
 in a transcript, zoom into the picture and step frame by frame. For Linux
 and Windows. *Tarkka* is Finnish for "precise, sharp-eyed".
 
-![Tarkka zoomed to 200% into a frame of a film, with brightness and contrast
-raised. The subtitles are searched for "memory": the hits are highlighted in
-the Transcript panel and marked on the seek bar.](docs/images/tarkka.png)
+![Tarkka showing a frame of a 4K film at 100%, one screen pixel for each
+video pixel, with brightness and contrast raised and the sound's waveform
+under the picture. The subtitles are searched for "memory": the hits are
+highlighted in the Transcript panel and marked on the seek bar and the
+waveform.](docs/images/tarkka.png)
 
 <sub>Frame from *Tears of Steel* (CC) Blender Foundation |
 [mango.blender.org](https://mango.blender.org), licensed under
