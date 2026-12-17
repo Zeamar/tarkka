@@ -18,6 +18,11 @@ All notable changes are documented here. The format follows
   repeats it in several back-to-back cues, as the video shows it. Search
   hits and the marks on the seek bar count it once too.
 
+### Fixed
+
+- Subtitles no longer grow and shrink slightly while a zoomed picture is
+  dragged up or down at 2:1, 4:1 and the other exact zoom levels.
+
 ## [0.8.0] - 2026-12-17
 
 Text recognition of image subtitles: the picture subtitles of DVDs, Blu-ray

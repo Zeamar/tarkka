@@ -17,7 +17,10 @@ Without cropping, mpv's own layout is exact and it draws into the view.
 
 mpv lays text subtitles out for the whole target. ``sub-scale`` and
 ``sub-pos`` give them the size and height they have in the view, and the
-target is centred horizontally on the view to within a quarter block.
+target is centred horizontally on the view to within a quarter block. mpv
+sizes them by the height the video has when fitted into the target, whatever
+the zoom, so a target only taller than the view leaves a wide video's
+subtitles as they are.
 
 Pure arithmetic, without Qt; the video widget draws the target.
 """
@@ -119,17 +122,26 @@ def render_layout(
     zoom = math.log2(factor)
     if (x.start, y.start, x.size, y.size) == (0, 0, output_width, output_height):
         return RenderLayout(True, zoom, x.pan, y.pan)
-    # Text subtitles are sized by the target's height and sit at its bottom.
+    # Text subtitles sit at the target's bottom and are sized by the video
+    # fitted into it.
     below = y.start + y.size - output_height
+    scale = _fitted_height(video_size, output_size) / _fitted_height(video_size, (x.size, y.size))
     return RenderLayout(
         True,
         zoom,
         x.pan,
         y.pan,
         RenderTarget(x.start, y.start, x.size, y.size),
-        subtitle_scale=output_height / y.size,
+        subtitle_scale=scale,
         subtitle_position=100 - 100 * below / (y.size * (1 - SUBTITLE_MARGIN)),
     )
+
+
+def _fitted_height(video_size: tuple[int, int], area: tuple[int, int]) -> float:
+    """The height of the video fitted into an area, keeping its aspect ratio."""
+    video_width, video_height = video_size
+    width, height = area
+    return min(height, width * video_height / video_width)
 
 
 def _layout_axis(video: int, output: int, factor: float, center: float, *, centred: bool) -> _Axis:
