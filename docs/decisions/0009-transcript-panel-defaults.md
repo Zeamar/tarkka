@@ -85,6 +85,26 @@ and off and jumped back and forth between two lines.
   then repaints those rows at once, without the layout. That also saves
   laying out every row at each change of line, about 10 ms for 2000 lines.
 
+## Follow-up 2026-12-17: scrubbing media without a moving picture
+
+Scrubbing an audio book while it played, the start of a line was often
+heard twice, like a stutter, and the position marker stepped back a few
+pixels. The keyframe seek went to the line's start and playback went on
+from there; the exact seek when scrolling stopped, 0.2 s later, sent it
+back to the same start. With libmpv the position stepped back 0.12–0.18 s
+after every line change. A line that begins with a moment of silence hid
+it, so it was heard only now and then.
+
+- **Without a moving picture, scrubbing seeks exactly at once and nothing
+  follows when scrolling stops.** An exact seek in audio decodes only a
+  few frames of sound, as quick as a keyframe seek. The panel asks the
+  player's media information (`has_moving_picture`), so an audio file with
+  cover art counts as audio.
+- **Video keeps both seeks.** A keyframe seek can land seconds before the
+  line, and decoding from the keyframe to the exact frame at every change
+  of line would make scrolling slow. What plays between the two seeks is
+  the stretch before the line, which is heard once, not twice.
+
 ## Consequences
 
 - A user who wants the frame exactly at a line can set the pre-roll to

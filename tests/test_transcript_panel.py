@@ -23,7 +23,7 @@ from tarkka.features.transcript.panel import (
     SCRUB_SETTLE_MS,
     TranscriptPanel,
 )
-from tests.fakes import FakePlayer
+from tests.fakes import FakePlayer, default_media_info
 
 LINE_COUNT = 120
 STEP = 5.0  # line n runs from n * STEP + 1 for 3 seconds
@@ -233,6 +233,45 @@ def test_scrub_mode_seeks_while_scrolling(qtbot, make_panel, player) -> None:
     qtbot.wait(SCRUB_SETTLE_MS + 150)
     assert player.seeks[-1] == (panel._cue_model.cue(row).start, True)  # then exact, no pre-roll
     assert centre_row(panel) == row  # the list does not jump after the exact seek
+
+
+def test_scrubbing_audio_seeks_exactly_at_once(qtbot, make_panel, player) -> None:
+    # Without a moving picture an exact seek is as quick as a keyframe seek.
+    # The exact seek when scrolling stopped went back to a start that
+    # playback had already left, and its first syllable was heard twice.
+    panel = make_panel(make_track("en", "eng"))
+    player.report_media_info(default_media_info(Path("/audio/book.mp3"), 600.0, None, []))
+    panel.set_scrub_mode(True)
+    player.report_position(40 * STEP + 2)
+    qtbot.waitUntil(lambda: centre_row(panel) == 40)
+    player.seeks.clear()
+
+    panel._cue_view.verticalScrollBar().triggerAction(
+        QAbstractSlider.SliderAction.SliderPageStepAdd
+    )
+    row = centre_row(panel)
+    assert row > 40
+    start = panel._cue_model.cue(row).start
+    assert player.seeks == [(start, True)]
+    player.report_position(start + 0.2)  # playback goes on from the line's start
+
+    qtbot.wait(SCRUB_SETTLE_MS + 150)
+    assert player.seeks == [(start, True)]  # and is not sent back to it
+    player.report_position(start + 0.4)
+    assert panel._cue_model.current_row == row
+    assert centre_row(panel) == row
+
+    # With a moving picture: a keyframe seek, and the exact one when scrolling stops.
+    player.report_media_info(default_media_info(Path("/videos/film.mkv"), 600.0, (640, 360), []))
+    player.seeks.clear()
+    panel._cue_view.verticalScrollBar().triggerAction(
+        QAbstractSlider.SliderAction.SliderPageStepAdd
+    )
+    row = centre_row(panel)
+    start = panel._cue_model.cue(row).start
+    assert player.seeks == [(start, False)]
+    qtbot.wait(SCRUB_SETTLE_MS + 150)
+    assert player.seeks == [(start, False), (start, True)]
 
 
 def land_keyframe_seeks_early(player: FakePlayer, seconds: float = 4.5) -> None:
