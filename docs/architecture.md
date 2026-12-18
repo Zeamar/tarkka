@@ -27,7 +27,7 @@ phases plug in.
 ┌──────────────▼──────────── core ────────────▼────────────────┐
 │  Player (abstract)   media_info   timefmt   media   view      │
 │  picture   speed   equalizer   audio_cleanup                  │
-│  subtitles: model, srt, ffmpeg, cache, SubtitleStore, search  │
+│  subtitles: model, srt, ffmpeg, cache, store, search, watch   │
 │  bookmarks: files next to the video, BookmarkStore            │
 │  loudness: levels, ffmpeg, cache, LoudnessStore               │
 │  speech: models, recognition, cache, SpeechService            │
@@ -46,7 +46,7 @@ Source layout (`src/tarkka/`):
 
 | Package | Responsibility | May import |
 |---------|----------------|------------|
-| `core/` | UI-independent logic: the `Player` interface, media information and audio level types (`media_info`), time formatting, media file classification, zoom and pan arithmetic (`view`), scaling, adjustment and screenshot types (`picture`), speed steps (`speed`), subtitles (model, FFmpeg extraction, cache, store, search), bookmarks (files, store), the loudness of a whole audio track (`loudness`: measuring, cache, store), speech recognition (`speech`: models, the whisper filter, transcripts), text recognition of image subtitles (`ocr`: models, the ocr filter, recognised text), downloading models (`downloads`), running from a release build (`bundle`). | Python stdlib, `PySide6.QtCore` only |
+| `core/` | UI-independent logic: the `Player` interface, media information and audio level types (`media_info`), time formatting, media file classification, zoom and pan arithmetic (`view`), scaling, adjustment and screenshot types (`picture`), speed steps (`speed`), subtitles (model, FFmpeg extraction, cache, store, search, watched words), bookmarks (files, store), the loudness of a whole audio track (`loudness`: measuring, cache, store), speech recognition (`speech`: models, the whisper filter, transcripts), text recognition of image subtitles (`ocr`: models, the ocr filter, recognised text), downloading models (`downloads`), running from a release build (`bundle`). | Python stdlib, `PySide6.QtCore` only |
 | `backends/` | Implementations of `Player`. Currently only mpv. A backend also provides the widget that shows its video. `backends/screenshot.py` writes screenshots for any backend. | `core`, any Qt module, its engine library |
 | `features/` | Feature modules and their interface (`features/api.py`). Built-in: `transcript`, `speech`, `ocr`, `picture`, `loop`, `screenshot`, `bookmarks`, `media_info`, `audio_meter`, `audio`, `waveform`. | `core`, Qt widgets, `features.api`; not `ui` or `backends` |
 | `ui/` | Windows and controls; hosts the features (`ui/feature_host.py`). Talks to the engine only through `Player`. | `core`, `features`, Qt widgets, `backends` only through `backends.create_player()` |
@@ -399,7 +399,17 @@ The built-in **transcript** feature (`features/transcript/`) consists of the
 `TranscriptPanel` widget (track choice, search field, results list, transcript
 list, options menu), list models and painting delegates. It adds the
 Transcript panel (`T`), Find in subtitles (`Ctrl+F`) and Next/Previous hit
-(`F3`/`Shift+F3`), and marks hits on the seek bar.
+(`F3`/`Shift+F3`), and marks hits on the seek bar. It also owns the watched
+words ([ADR 0040](decisions/0040-watched-words-and-word-statistics.md)): a
+`WordWatcher` (below) with the list from its settings (`watch_list`,
+`watch_enabled`), violet seek bar marks labelled with the entries (group
+`watch`), the panel's `WatchRow` under the search field (the entries found,
+one line, the rest behind "+N more"; a click searches for one), a bar at
+the right edge of transcript lines with watched words (`CueListModel`'s
+watch rows, still a `MarksRole` change), Next/Previous watched word
+(`Ctrl+F3`/`Ctrl+Shift+F3`), Mark watched words, the Watched words dialog,
+and a message once per file on the first `settled` after `file_loaded`
+when anything was found.
 
 The built-in **picture** feature (`features/picture/`) uses the video
 surface ([ADR 0012](decisions/0012-video-surface-for-features.md)):
@@ -669,9 +679,24 @@ features: SubtitleStore.add_track()   ┘                          │          
   recently used entries removed first.
 - Search (`core/subtitles/search.py`) is a case-insensitive substring match
   over plain text, with whitespace and line breaks collapsed and case folded
-  (`text.NormalisedText` maps matches back for highlighting). `next_hit()` and
+  (`text.NormalisedText` maps matches back for highlighting). A query in
+  double quotes (`parse_query()`) is found only as a whole word, with no
+  letter or digit right before or after it. `next_hit()` and
   `previous_hit()` compare jump targets (line start minus pre-roll) with the
   position, so repeated presses move on even though a jump lands early.
+- Watched words (`core/subtitles/watch.py`,
+  [ADR 0040](decisions/0040-watched-words-and-word-statistics.md)):
+  `parse_watch_list()` reads one entry per line, each a query as above.
+  `find_watched()` joins a part of a track's lines with a separator no
+  entry contains, folds them at once (`FoldedLines`) and finds each entry
+  with `str.find`, mapping matches back to lines by their offsets: the same
+  lines as the search at a fraction of its cost, since folding line by line
+  in Python is what costs. `WordWatcher` follows the store on the GUI
+  thread: each ready track whose lines changed (a new list or more lines)
+  is matched 2000 lines per turn of the event loop, a growing track
+  (with an `activity`) at most once a second; `changed` reports new hits,
+  `settled` that nothing is left to match and `SubtitleStore.loading` is
+  false (the embedded tracks and subtitle files have been read).
 
 ## Diagnostics
 

@@ -8,6 +8,16 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- **Watched words** (Subtitles → Watched words…): a list of words and
+  phrases, such as the names of things you follow, that Tarkka looks for
+  in every file it opens, in all its subtitle tracks and transcripts. Lines
+  with them are marked in violet on the seek bar and in the Transcript
+  panel, a row under the search field names the words found, `Ctrl+F3`
+  jumps to the next one, and a message says what was found when a file
+  opens. Subtitles → Mark watched words turns it off without emptying the
+  list.
+- A search in double quotes finds whole words only: `"art"` finds "art"
+  but not "party".
 - The zoomed waveform can follow playback: turn on **Follow playback**
   with a right-click on the waveform. The view then turns a page whenever
   playback reaches its right edge, and moves to where you seek. Moving or

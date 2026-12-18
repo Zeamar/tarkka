@@ -110,10 +110,12 @@ The alternatives weighed for the main choices are listed at the end.
 - **Without stalling the window.** Matching runs on the GUI thread one
   track per turn of the event loop (a zero-time timer), with the
   whole-track find measured above; a track of more than 2000 lines is
-  matched in parts of 2000. The folded text of a whole track is kept with
-  the track, like `folded()`, so that the search can use it later. A
-  worker thread is not needed for a few milliseconds a track, and it would
-  have to copy the text out (workers never touch tracks).
+  matched in parts of 2000. The folded text is not kept: a track is
+  matched again only when its lines change (a new list or more lines) or
+  the list does, and folding a part again costs less than keeping a second
+  copy of every track's text. A worker thread is not needed for a few
+  milliseconds a track, and it would have to copy the text out (workers
+  never touch tracks).
 - **Showing**:
   - The seek bar and the timeline strip mark watched words in violet
     (group `watch`), apart from orange search hits, blue bookmarks and the

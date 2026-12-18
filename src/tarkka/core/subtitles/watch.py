@@ -25,7 +25,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from tarkka.core.subtitles.model import Cue, SubtitleTrack, TrackStatus
+from tarkka.core.subtitles.model import SubtitleTrack, TrackStatus
 from tarkka.core.subtitles.search import Query, parse_query
 from tarkka.core.subtitles.store import SubtitleStore
 from tarkka.core.subtitles.text import is_whole_word
@@ -79,16 +79,11 @@ class WatchHit:
 
     track: SubtitleTrack
     cue_index: int
+    #: The line's start, kept so that a hit stays usable while its track
+    #: changes and waits to be matched again.
+    start: float
     #: The entries found in the line, in the order of the list.
     entries: tuple[WatchEntry, ...]
-
-    @property
-    def cue(self) -> Cue:
-        return self.track.cues[self.cue_index]
-
-    @property
-    def start(self) -> float:
-        return self.cue.start
 
     @property
     def label(self) -> str:
@@ -158,7 +153,12 @@ def find_watched(
             found.setdefault(line, []).append(entry)
     order = {entry: number for number, entry in enumerate(entries)}
     return [
-        WatchHit(track, first + line, tuple(sorted(found[line], key=order.__getitem__)))
+        WatchHit(
+            track,
+            first + line,
+            cues[line].start,
+            tuple(sorted(found[line], key=order.__getitem__)),
+        )
         for line in sorted(found)
     ]
 

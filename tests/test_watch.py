@@ -103,6 +103,7 @@ def test_each_line_names_its_entries_in_list_order() -> None:
         (2, "tietokone"),
     ]
     assert hits[0].start == track.cues[0].start
+    assert hits[1].start == track.cues[2].start
 
 
 def test_a_part_of_a_track_is_matched_with_its_own_line_numbers() -> None:
