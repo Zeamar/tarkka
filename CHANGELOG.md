@@ -18,11 +18,12 @@ All notable changes are documented here. The format follows
 ### Changed
 
 - The waveform fits its scale to the file: the background, its noise or
-  pauses, lies on the centre line and the loudest moments reach the edges,
-  so speech stands out from the background. Before, the background of a
-  typical recording filled about half the height. A right-click on the
-  waveform chooses a linear scale, as audio editors draw it, or the earlier
-  fixed decibel scale instead.
+  pauses, lies close to the centre line and the loudest moments reach the
+  edges, so speech stands out from the background, and the darker average
+  level shows speech and music even under the crackle of an old film's
+  soundtrack. Before, the background of a typical recording filled about
+  half the height. A right-click on the waveform chooses a linear scale, as
+  audio editors draw it, or the earlier fixed decibel scale instead.
 - The Transcript panel lists a subtitle line once when the subtitle file
   repeats it in several back-to-back cues, as the video shows it. Search
   hits and the marks on the seek bar count it once too.

@@ -16,24 +16,53 @@ from tarkka.core.loudness.scale import (
 )
 
 
-def _levels(*runs: tuple[float | None, int]) -> Levels:
-    """Blocks with these peak levels (dB, or None for silence), each repeated."""
-    peak = b"".join(bytes([0 if db is None else encode_db(db)]) * count for db, count in runs)
-    return Levels(peak, bytes(len(peak)))
+def _byte(db: float | None) -> bytes:
+    return bytes([0 if db is None else encode_db(db)])
+
+
+def _levels(*runs: tuple[float | None, int], crest: float | None = None) -> Levels:
+    """Blocks with these peak levels (dB, or None for silence), each repeated.
+
+    The RMS level is ``crest`` dB below the peak, or silent without one.
+    """
+    peak = b"".join(_byte(db) * count for db, count in runs)
+    rms = b"".join(
+        _byte(None if db is None or crest is None else db - crest) * count for db, count in runs
+    )
+    return Levels(peak, rms)
+
+
+def _span(levels: Levels) -> Span:
+    return file_span(levels.peak_counts(), levels.rms_counts())
 
 
 def test_the_span_runs_from_the_background_to_the_loudest_moments() -> None:
     # A recording: a quarter of noise at -32 dB, speech up to -6 dB, one click.
     levels = _levels((-32.0, 250), (-20.0, 400), (-6.0, 349), (0.0, 1))
-    span = file_span(levels.peak_counts())
+    span = _span(levels)
     assert span == Span(-32.0, -6.0)  # the click is not the loudest moment
+
+
+def test_the_background_lies_halfway_between_the_peaks_and_the_rms_levels() -> None:
+    # A crackling soundtrack: the RMS level 14 dB under the peak. Fitted to
+    # the peaks alone, the background would leave every RMS level of the
+    # speech (-34 dB) under the centre line.
+    levels = _levels((-32.0, 250), (-20.0, 400), (-6.0, 349), (0.0, 1), crest=14.0)
+    assert _span(levels) == Span(-39.0, -6.0)
+    reach = reaches(WaveformScale.CONTRAST, _span(levels))
+    assert reach[encode_db(-32.0)] > 0.0  # the background's peaks: a low band
+    assert reach[encode_db(-46.0)] == 0.0  # the background's RMS level: under the line
+    assert reach[encode_db(-34.0)] > 0.0  # the speech's RMS level shows
 
 
 def test_silence_and_unmeasured_blocks_are_not_the_background() -> None:
     levels = _levels((None, 5000), (-40.0, 100), (-10.0, 400))
-    assert file_span(levels.peak_counts()) == Span(-40.0, -10.0)
-    assert file_span(_levels((None, 100)).peak_counts()) == DEFAULT_SPAN
-    assert file_span(Levels().peak_counts()) == DEFAULT_SPAN
+    assert _span(levels) == Span(-40.0, -10.0)
+    assert _span(_levels((None, 5000), (-40.0, 100), (-10.0, 400), crest=10.0)) == Span(
+        -45.0, -10.0
+    )
+    assert _span(_levels((None, 100))) == DEFAULT_SPAN
+    assert _span(Levels()) == DEFAULT_SPAN
 
 
 def test_contrast_puts_the_background_on_the_centre_line() -> None:
