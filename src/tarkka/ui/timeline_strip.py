@@ -8,7 +8,14 @@ towards the cursor, dragging pans, a double-click shows the whole file
 again. While zoomed, a thin overview of the whole file at the top frames the
 zoomed range; a click or drag there moves the view. When the strip fills the
 picture area, a slider at its right edge sets how much of the height the
-lanes take. A right-click shows the visible lanes' menu actions.
+lanes take. A right-click shows the visible lanes' menu actions and Follow
+playback.
+
+Following playback (off by default), a zoomed view turns a page whenever
+playback runs off its right edge, and shows the place of a seek. Moving or
+zooming the view by hand pauses following until the playhead is in view
+again, the user seeks or playback starts, so the view never pulls away from
+where the user is looking.
 """
 
 from __future__ import annotations
@@ -52,10 +59,12 @@ OVERVIEW_GAP = 4
 MIN_SPAN = 2.0
 #: Zoom factor for one notch of the mouse wheel (120 eighths of a degree).
 ZOOM_PER_NOTCH = 2**0.5
-#: When playback leaves a zoomed view on the right, the view moves on so
-#: that the playhead is this fraction of the width from the left edge.
+#: Following playback, when the playhead runs off the right edge of a zoomed
+#: view, the view turns a page: it moves on so that the playhead is this
+#: fraction of the width from the left edge.
 FOLLOW_MARGIN = 0.1
-#: A jump of the position longer than this (seconds) is a seek, not playback.
+#: A jump of the position longer than this (seconds, times the playback
+#: speed when faster) is a seek, not playback.
 SEEK_JUMP = 1.0
 
 
@@ -103,6 +112,8 @@ class TimelineStrip(QWidget):
     lanes_changed = Signal()
     #: The lane height slider moved (percent of the height, filling the area).
     lane_height_changed = Signal(int)
+    #: Follow playback was turned on or off.
+    follow_changed = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -132,6 +143,17 @@ class TimelineStrip(QWidget):
         self._lane_pictures: dict[str, tuple[tuple, QPixmap]] = {}
         #: Bumped whenever a lane's content changes, which invalidates the pictures.
         self._lanes_version = 0
+        #: Follow playback: the user's choice, and whether the user has moved
+        #: the view away from the playhead since (which pauses following).
+        self._follow = False
+        self._follow_paused = False
+        #: The A–B loop, whose jump back to its start is playback, not a seek.
+        self._loop: tuple[float, float] | None = None
+        #: The playback speed: faster playback moves further between positions.
+        self._speed = 1.0
+        self.follow_action = QAction("Follow playback", self)
+        self.follow_action.setCheckable(True)
+        self.follow_action.toggled.connect(self.set_follow)
         self._fills = False
         self._height_slider = QSlider(Qt.Orientation.Vertical, self)
         self._height_slider.setRange(MIN_LANE_HEIGHT, 100)
@@ -226,18 +248,15 @@ class TimelineStrip(QWidget):
 
     def set_position(self, seconds: float) -> None:
         previous, self._position = self._position, seconds
-        if self.zoomed and self._press is None:
-            start, end = self.visible_range()
-            if start <= previous <= end and end < seconds < end + SEEK_JUMP:
-                self._set_view_start(seconds - FOLLOW_MARGIN * self._span)
-            elif not start <= seconds <= end and abs(seconds - previous) > SEEK_JUMP:
-                self._set_view_start(seconds - self._span / 2)
+        if self._follow and self.zoomed and self._press is None:
+            self._follow_playback(previous, seconds)
         self.update()
 
     def clear(self) -> None:
         """Forget the media: no duration, no position, the whole file shown."""
         self._duration = self._position = 0.0
         self._span = self._view_start = 0.0
+        self._follow_paused = False
         self.update()
 
     @property
@@ -266,10 +285,79 @@ class TimelineStrip(QWidget):
     def reset_zoom(self) -> None:
         self._span = 0.0
         self._view_start = 0.0
+        self._follow_paused = False
         self.update()
 
     def _set_view_start(self, start: float) -> None:
         self._view_start = min(max(0.0, start), max(0.0, self._duration - self._span))
+
+    # -- following playback ------------------------------------------------------------
+
+    @property
+    def follows(self) -> bool:
+        """Whether a zoomed view moves along with playback (Follow playback)."""
+        return self._follow
+
+    def set_follow(self, follow: bool) -> None:
+        """Move a zoomed view along with playback, or leave it where the user puts it.
+
+        Turned on, it brings the playhead into view at once.
+        """
+        if follow == self._follow:
+            return
+        self._follow = follow
+        self.follow_action.setChecked(follow)
+        self._follow_paused = False
+        if follow:
+            self._show_playhead()
+        self.follow_changed.emit(follow)
+
+    def resume_following(self) -> None:
+        """Follow playback again after the user moved the view away (playback started)."""
+        self._follow_paused = False
+        if self._follow:
+            self._show_playhead()
+
+    def set_loop(self, start: float | None, end: float | None) -> None:
+        """The A–B loop: its jump from the end back to the start is playback, not a seek."""
+        self._loop = (start, end) if start is not None and end is not None else None
+
+    def set_speed(self, speed: float) -> None:
+        """The playback speed, which tells playback from seeks."""
+        self._speed = speed
+
+    def _pause_following(self) -> None:
+        """The user moves or zooms the view by hand: following waits until they meet again."""
+        self._follow_paused = True
+
+    def _show_playhead(self) -> None:
+        if self.zoomed and self._press is None:
+            start, end = self.visible_range()
+            if not start <= self._position <= end:
+                self._centre_on(self._position)
+
+    def _follow_playback(self, previous: float, seconds: float) -> None:
+        """Keep the playhead in view: turn a page when playback runs off the right edge."""
+        start, end = self.visible_range()
+        if start <= seconds <= end:
+            self._follow_paused = False  # the playhead is back in view
+            return
+        jump = SEEK_JUMP * max(1.0, self._speed)
+        if abs(seconds - previous) > jump and not self._loop_wrapped(previous, seconds, jump):
+            self._follow_paused = False  # a seek
+        if self._follow_paused:
+            return
+        if end < seconds < end + jump:
+            self._set_view_start(seconds - FOLLOW_MARGIN * self._span)
+        else:
+            self._set_view_start(seconds - self._span / 2)
+
+    def _loop_wrapped(self, previous: float, seconds: float, jump: float) -> bool:
+        """Whether the A–B loop jumped from its end back to its start."""
+        if self._loop is None:
+            return False
+        loop_start, loop_end = self._loop
+        return previous >= loop_end - jump and abs(seconds - loop_start) <= jump
 
     # -- marks -----------------------------------------------------------------------
 
@@ -439,6 +527,7 @@ class TimelineStrip(QWidget):
         self._press = (position, self._view_start, in_overview)
         self._dragged = False
         if in_overview:
+            self._pause_following()
             self._centre_on(self._overview_time(position.x()))
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
@@ -451,6 +540,7 @@ class TimelineStrip(QWidget):
             if in_overview:
                 self._centre_on(self._overview_time(position.x()))
             elif self._dragged and self.zoomed and self.content_width() > 0:
+                self._pause_following()
                 moved = (position.x() - pressed_at.x()) * self._span / self.content_width()
                 self._set_view_start(start - moved)
         self.update()
@@ -480,6 +570,7 @@ class TimelineStrip(QWidget):
         if not notches or self._duration <= 0:
             super().wheelEvent(event)
             return
+        self._pause_following()
         self.zoom(ZOOM_PER_NOTCH ** (-notches), self.time_at(event.position().x()))
         event.accept()
 
@@ -488,16 +579,19 @@ class TimelineStrip(QWidget):
         self.update()
 
     def menu_actions(self) -> list[QAction]:
-        """The actions a right-click shows: those of the visible lanes, in order."""
+        """The visible lanes' actions, in order; a right-click shows them above Follow playback."""
         return [action for lane in self._lanes if lane.visible for action in lane.menu_actions]
 
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:
-        actions = self.menu_actions()
-        if not actions:
+        if not self.has_visible_lanes:
             event.ignore()
             return
         menu = QMenu(self)
-        menu.addActions(actions)
+        actions = self.menu_actions()
+        if actions:
+            menu.addActions(actions)
+            menu.addSeparator()
+        menu.addAction(self.follow_action)
         self._show_menu(menu, event.globalPos())
         menu.deleteLater()
 

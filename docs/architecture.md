@@ -324,8 +324,10 @@ the backend sends the strength again after every playback restart and
   ranges (the feature host sends them to both), draws the playhead, seeks on
   a click, and zooms like the picture: the wheel zooms towards the cursor,
   a drag pans, a double-click shows everything, an overview lane appears
-  while zoomed, and a zoomed view follows playback. Lane pictures are
-  cached per view, so moving the playhead redraws only the marks.
+  while zoomed, and with Follow playback on (its own item in the
+  right-click menu, `timeline/follow`) a zoomed view turns a page when
+  playback runs off it. Lane pictures are cached per view, so moving the
+  playhead redraws only the marks.
 - The Playback menu has the transport commands: seek steps, frame steps
   (`.`, `,`) and speed (`C`, `X`, `Z`). Opening a file returns to normal
   speed.

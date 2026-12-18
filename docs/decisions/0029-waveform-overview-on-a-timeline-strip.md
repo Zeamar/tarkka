@@ -84,7 +84,9 @@ file; the mouse wheel zooms towards the cursor, dragging pans, a
 double-click shows the whole file again. While zoomed, a thin overview lane
 at the top shows the whole file with the zoomed range framed, like the
 picture's overview inset (P3.2); a click in it moves the view there. During
-playback a zoomed view scrolls to keep the playhead in sight.
+playback a zoomed view scrolls to keep the playhead in sight. (Since the
+follow-up "Following playback" of 2026-12-18, only when the user turns
+that on.)
 
 **Levels are drawn in dB**, -60 to 0 dB from the centre line outwards, the
 peak lighter and the RMS level darker. On a linear scale a quiet recording
@@ -209,3 +211,66 @@ centre line, and on five of the other nine at least half of them did.
 - **The linear scale is unchanged.** Its RMS band is narrow because the
   RMS amplitude is a third to a fifth of the peak's; drawing it wider
   would misstate the amplitude, the linear scale's point.
+
+## Follow-up 2026-12-18: following playback
+
+Watching a film with the waveform zoomed in to about half a minute
+turned out to be useful: small clicks show up, often where the background
+noise changes, probably edits between takes. But the view had to be moved
+by hand. The zoomed view did move on when the playhead ran off its right
+edge, but only if the playhead had been in view: after zooming in with
+the wheel somewhere else, or after looking elsewhere, it never followed
+again. A seek out of view, on the other hand, moved the view even when
+the user had put it somewhere on purpose. Audio editors can fight the
+user the other way round: Audacity, playing with the view pinned to the
+playhead, keeps re-centring it while the user drags the waveform back and
+forth.
+
+- **Follow playback is a choice, off by default,** in the right-click
+  menu below the lanes' own actions (the waveform's scales), and it is
+  remembered (`timeline/follow`). It belongs to the strip, which adds it
+  to the menu itself: it moves every lane, so it is not a lane's action,
+  and features keep using only their `FeatureContext` (ADR 0007). Off, a
+  zoomed view moves only when the user moves it, neither with playback
+  nor on seeks; the overview shows where the playhead is, and a click
+  there takes the view to it.
+- **Following turns pages.** When playback runs off the right edge, the
+  view moves on so that the playhead is a tenth of the width from the left
+  edge, which keeps the end of the previous page in sight. A seek out of
+  view centres the view on the new place; turning following on brings
+  the playhead into view at once.
+- **Moving the view by hand pauses following:** dragging it, the wheel
+  and the overview. Following resumes when the playhead is in the view
+  again (playback reaches the view, or the user moves the view to it),
+  after a seek, or when playback starts, so looking elsewhere while
+  paused and pressing play brings the view back to the playhead. The
+  A–B loop's jump back to its start is playback, not a seek: it does not
+  end the pause, so the user can look elsewhere while a passage loops. A
+  jump of the position counts as a seek from 1 s, or from 1 s times the
+  speed when playing faster, since the positions are further apart then.
+- **Smooth scrolling was tried and set aside.** It held the playhead in
+  the middle of the view and moved the waveform under it. Tried on a
+  three-hour TV recording (25 frames a second) with a 30-second view on a
+  strip 1414 pixels wide, the waveform moved 47 pixels a second, 2 pixels
+  (sometimes 1) at each position mpv reports, that is 25 times a second,
+  which a 60 Hz screen shows unevenly. Moving by whole pixel columns
+  kept the shape steady: moved by fractions of a column, each column's
+  peak would be read from a slightly different stretch of audio and the
+  shape would shimmer. Drawing the lanes three views wide at a time kept
+  the cost down to 0.15 ms a repaint, plus 8 ms every two views; drawing
+  the view anew at each position takes 4–5 ms at 1900 pixels, a tenth of
+  the GUI thread, which is also mpv's render thread (ADR 0021). Paging
+  costs 0.13 ms a repaint and 2.6 ms a page. What decided it was reading:
+  a still waveform shows a click as a sharp line one pixel wide, and under
+  a video the only thing moving beside the picture is the thin playhead,
+  while a scrolling strip moves at the edge of sight all the time and
+  draws the eye from the picture. Scrolling always shows the same stretch
+  ahead; after a page turn, nine tenths of the view lie ahead too.
+
+Consequences:
+
+- Unless Follow playback is on, a zoomed view no longer moves by itself:
+  in 0.9.0 it moved on when the playhead ran off it while in view, and
+  to seeks out of view.
+- Nothing marks following as paused; the playhead being out of view
+  shows it, in the overview too.
