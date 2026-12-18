@@ -150,3 +150,12 @@ def test_track_label() -> None:
     track.language = "eng"
     assert track.label == "English (eng)"
     assert SubtitleTrack(key="t", kind=TrackKind.EMBEDDED, stream_index=3).label == "Track 3"
+
+
+def test_a_quoted_query_finds_whole_words_only() -> None:
+    track = make_track(["The party", "Art:lla", "modern art.", '"art"', "ARTS"])
+    assert [hit.cue_index for hit in search([track], "art")] == [0, 1, 2, 3, 4]
+    hits = search([track], '"art"')
+    assert [hit.cue_index for hit in hits] == [1, 2, 3]
+    assert hits[2].spans == ((1, 4),)  # the word, without the quotes around it
+    assert [hit.cue_index for hit in search([track], "“art”")] == [1, 2, 3]

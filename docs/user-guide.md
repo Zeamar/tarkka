@@ -45,7 +45,29 @@ download instructions.
 - **Subtitle search**: case-insensitive, matches inside words ("talo" finds
   "talossa"), hits listed with the lines around them and marked on the seek
   bar; `F3`/`Shift+F3` jump between hits, starting 1.5 s early (adjustable)
-  so you hear the lead-in. Search one track or all of them.
+  so you hear the lead-in. Search one track or all of them. Put a word in
+  double quotes to find it only as a whole word: `"art"` finds "art" and
+  "art's" but not "party".
+- **Watched words** (Subtitles → Watched words…): a list of words and
+  phrases, one per line, that Tarkka looks for in every file you open, in
+  all its text tracks, also in speech transcripts and recognised text once
+  you have made them. A passing mention of a subject you follow is then
+  found without searching each file:
+  - Words are found as the search finds them, also inside longer words
+    ("computer" finds "microcomputer"); quotes ask for whole words. A phrase
+    is found only as a whole: "Commodore 64" never matches a lone "64".
+  - Lines with watched words are marked in violet on the seek bar (hover a
+    mark to see which word) and with a violet bar at the right edge of the
+    transcript line.
+  - A row under the search field names the words found in the file, most
+    lines first; words that do not fit are behind **+N more**. Click a word
+    to search for it (in all tracks, if it was found outside the panel's).
+  - `Ctrl+F3`/`Ctrl+Shift+F3` jump to the next or previous line with any
+    watched word, in any track.
+  - When a file's subtitles have been read and something was found, a
+    message on the video names the words, once per file.
+  - **Subtitles → Mark watched words** turns watching off and on; the list
+    is kept. Watching never starts speech or text recognition by itself.
 - Separate subtitle tracks for the screen and the panel (for example Finnish
   on screen, English in the panel). Image-based tracks (DVD, Blu-ray PGS,
   DVB) are shown on screen; their text can be recognised to make them
@@ -334,6 +356,7 @@ while the list is open.
 | `T` | Show / hide the transcript panel |
 | `Ctrl+F` | Search subtitles |
 | `F3` / `Shift+F3` | Next / previous search hit |
+| `Ctrl+F3` / `Ctrl+Shift+F3` | Next / previous watched word |
 | `+` / `-` | Zoom in / out |
 | `0` | Fit the whole frame (reset zoom) |
 | `1` | Actual size, 1:1 (shows the resolution) |

@@ -13,7 +13,7 @@ CueRole = Qt.ItemDataRole.UserRole + 1
 HitRole = Qt.ItemDataRole.UserRole + 2
 TimeTextRole = Qt.ItemDataRole.UserRole + 3
 #: The only role in ``dataChanged`` when only a row's marks changed (playing,
-#: previous, hit): it looks different but keeps its text and size. The data
+#: previous, hit, watched word): it looks different but keeps its text and size. The data
 #: itself is read from the model (``current_row`` etc.), not by this role.
 MarksRole = Qt.ItemDataRole.UserRole + 4
 
@@ -22,6 +22,8 @@ _Index = QModelIndex | QPersistentModelIndex
 
 class CueListModel(QAbstractListModel):
     """The cues of one track. Knows which row is playing and which rows contain hits.
+
+    Rows with watched words (ADR 0040) carry the entries found in them.
 
     Between lines no row is playing; the line before the position is then the
     previous row, so the list still shows where playback is.
@@ -34,6 +36,8 @@ class CueListModel(QAbstractListModel):
         self._current: int | None = None
         self._previous: int | None = None
         self._hit_rows: frozenset[int] = frozenset()
+        #: Row → the watched entries found in it, e.g. "Commodore 64, computer".
+        self._watch_rows: dict[int, str] = {}
         self._show_hours = False
 
     @property
@@ -57,6 +61,7 @@ class CueListModel(QAbstractListModel):
         self._current = None
         self._previous = None
         self._hit_rows = frozenset()
+        self._watch_rows = {}
         self._show_hours = bool(self._cues) and needs_hours(self._cues[-1].end)
         self.endResetModel()
 
@@ -100,6 +105,18 @@ class CueListModel(QAbstractListModel):
         if self._cues:
             self.dataChanged.emit(self.index(0), self.index(len(self._cues) - 1), [MarksRole])
 
+    def watch_label(self, row: int) -> str:
+        """The watched entries found in a row, or ""."""
+        return self._watch_rows.get(row, "")
+
+    def set_watch_rows(self, rows: dict[int, str]) -> None:
+        """Mark the rows with watched words: row → the entries found in it."""
+        if rows == self._watch_rows:
+            return
+        self._watch_rows = dict(rows)
+        if self._cues:
+            self.dataChanged.emit(self.index(0), self.index(len(self._cues) - 1), [MarksRole])
+
     def cue(self, row: int) -> Cue:
         return self._cues[row]
 
@@ -116,7 +133,9 @@ class CueListModel(QAbstractListModel):
             return cue.plain
         if role == Qt.ItemDataRole.ToolTipRole:
             start = format_time(cue.start, show_hours=True)
-            return f"{start} to {format_time(cue.end, show_hours=True)}"
+            tip = f"{start} to {format_time(cue.end, show_hours=True)}"
+            watched = self._watch_rows.get(index.row())
+            return f"{tip}\nWatched: {watched}" if watched else tip
         if role == CueRole:
             return cue
         if role == TimeTextRole:

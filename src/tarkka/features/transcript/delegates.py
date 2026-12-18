@@ -25,6 +25,8 @@ TIME_GAP = 8
 ACCENT_WIDTH = 3
 #: Search matches, also the seek bar marker colour; readable on light and dark themes.
 MATCH_COLOUR = QColor(255, 160, 0)
+#: Watched words (ADR 0040): the bar at a line's right edge and the seek bar marks.
+WATCH_COLOUR = QColor(170, 90, 230)
 
 _Index = QModelIndex | QPersistentModelIndex
 
@@ -42,8 +44,9 @@ class CueDelegate(QStyledItemDelegate):
 
     The playing line has an accent bar and a tinted background; between lines
     the line before keeps only the accent bar, so the list still shows where
-    playback is. Lines with search hits are tinted in the match colour; the
-    clicked line uses the normal selection colours.
+    playback is. Lines with search hits are tinted in the match colour, and
+    lines with watched words have a bar in the watch colour at the right
+    edge; the clicked line uses the normal selection colours.
     """
 
     def __init__(self, view: QAbstractItemView) -> None:
@@ -79,6 +82,7 @@ class CueDelegate(QStyledItemDelegate):
         current = isinstance(model, CueListModel) and model.current_row == row
         previous = isinstance(model, CueListModel) and model.previous_row == row
         hit = isinstance(model, CueListModel) and model.is_hit_row(row)
+        watched = isinstance(model, CueListModel) and bool(model.watch_label(row))
 
         painter.save()
         rect = option.rect
@@ -96,6 +100,11 @@ class CueDelegate(QStyledItemDelegate):
             )
             painter.fillRect(
                 QRect(rect.left(), rect.top(), ACCENT_WIDTH, rect.height()), accent_colour
+            )
+        if watched:
+            painter.fillRect(
+                QRect(rect.right() + 1 - ACCENT_WIDTH, rect.top(), ACCENT_WIDTH, rect.height()),
+                WATCH_COLOUR,
             )
 
         text_role = QPalette.ColorRole.HighlightedText if selected else QPalette.ColorRole.Text

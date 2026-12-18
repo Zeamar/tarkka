@@ -19,8 +19,15 @@ exact seek and nothing follows when scrolling stops. Optionally the list
 moves by whole lines, the line being scrubbed always exactly in the middle.
 
 Search: case-insensitive substring search over the panel's track or all
-tracks. Hits are listed with the lines around them above the transcript, and
-reported through :attr:`TranscriptPanel.hits_changed` for the seek bar.
+tracks; a query in double quotes finds whole words. Hits are listed with the
+lines around them above the transcript, and reported through
+:attr:`TranscriptPanel.hits_changed` for the seek bar.
+
+Watched words (ADR 0040), when the panel has a :class:`WordWatcher`: a row
+under the search field names the entries found in the file, and clicking
+one searches for it; lines of the panel's track with watched words have a
+bar at the right edge; :meth:`TranscriptPanel.next_watched` and
+:meth:`~TranscriptPanel.previous_watched` visit them in every track.
 
 A track without lines to list, such as an image track, shows why, with a
 button for each action that features offer for it (recognising the text of
@@ -61,9 +68,11 @@ from tarkka.core.subtitles.model import SubtitleTrack, TrackAction, TrackStatus
 from tarkka.core.subtitles.search import SearchHit, jump_target, next_hit, previous_hit, search
 from tarkka.core.subtitles.srt import format_srt
 from tarkka.core.subtitles.store import SubtitleStore
+from tarkka.core.subtitles.watch import WatchEntry, WatchHit, WordWatcher
 from tarkka.features.api import FeatureSettings
 from tarkka.features.transcript.delegates import CueDelegate, HitDelegate
 from tarkka.features.transcript.models import CueListModel, HitListModel, MarksRole
+from tarkka.features.transcript.watch import WatchRow
 
 DEFAULT_PRE_ROLL = 1.5
 PRE_ROLL_CHOICES = (0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 5.0)
@@ -247,11 +256,14 @@ class TranscriptPanel(QWidget):
         store: SubtitleStore,
         settings: FeatureSettings,
         parent: QWidget | None = None,
+        *,
+        watcher: WordWatcher | None = None,
     ) -> None:
         super().__init__(parent)
         self._player = player
         self._store = store
         self._settings = settings
+        self._watcher = watcher
         self._track_key: str | None = None
         self._user_chose_track = False
         self._media_path: object = None
@@ -279,6 +291,7 @@ class TranscriptPanel(QWidget):
         self._build_ui()
         self._connect_signals()
         self._rebuild_track_choices()
+        self._on_watch_changed()
 
     # -- public API (used by the feature) --------------------------------------
 
@@ -428,6 +441,7 @@ class TranscriptPanel(QWidget):
         search_row.setContentsMargins(0, 0, 0, 0)
         search_row.addWidget(self._search, 1)
         search_row.addWidget(self._hit_label)
+        self._watch_row = WatchRow()
 
         self._hit_model = HitListModel(self)
         self._hit_view = _ListView()
@@ -503,6 +517,7 @@ class TranscriptPanel(QWidget):
         layout.setSpacing(4)
         layout.addLayout(top)
         layout.addLayout(search_row)
+        layout.addWidget(self._watch_row)
         layout.addWidget(self._splitter, 1)
         self.setMinimumWidth(220)
 
@@ -571,6 +586,9 @@ class TranscriptPanel(QWidget):
         self._resume_button.clicked.connect(self.resume_following)
         self._stop_button.clicked.connect(self._stop_activity)
         self._scrub_timer.timeout.connect(self._on_scrub_settled)
+        self._watch_row.entry_chosen.connect(self._on_watch_entry_chosen)
+        if self._watcher is not None:
+            self._watcher.changed.connect(self._on_watch_changed)
 
     # -- tracks --------------------------------------------------------------------
 
@@ -686,6 +704,7 @@ class TranscriptPanel(QWidget):
             self._scrub_moving = False
             self._scrub_row = None
             self._update_hit_rows()
+            self._update_watch_rows()
             self._follow(self._player.position, force=True)
 
     def _show_activity(self, track: SubtitleTrack | None) -> None:
@@ -952,13 +971,17 @@ class TranscriptPanel(QWidget):
                 self._cue_view.setCurrentIndex(self._cue_model.index(cue_row))
         self._jump(hit.start)
 
+    def _navigation_reference(self) -> float:
+        """The position that next and previous count from."""
+        if self._last_jump is not None and time.monotonic() - self._last_jump[1] < JUMP_MEMORY_S:
+            return self._last_jump[0]  # the player has not caught up with the jump yet
+        return self._player.position
+
     def _navigate(self, *, forward: bool) -> None:
         if not self._hits:
             self.focus_search()
             return
-        reference = self._player.position
-        if self._last_jump is not None and time.monotonic() - self._last_jump[1] < JUMP_MEMORY_S:
-            reference = self._last_jump[0]  # the player has not caught up with the jump yet
+        reference = self._navigation_reference()
         if forward:
             row = next_hit(self._hits, reference, self._pre_roll)
             if row is None:
@@ -968,6 +991,55 @@ class TranscriptPanel(QWidget):
             if row is None:
                 row = len(self._hits) - 1
         self._go_to_hit(row)
+
+    # -- watched words ---------------------------------------------------------------
+
+    def next_watched(self) -> bool:
+        """Go to the next line with a watched word, in any track; False when there is none."""
+        return self._navigate_watched(forward=True)
+
+    def previous_watched(self) -> bool:
+        """Go to the previous line with a watched word; False when there is none."""
+        return self._navigate_watched(forward=False)
+
+    def _navigate_watched(self, *, forward: bool) -> bool:
+        hits = self._watcher.hits if self._watcher is not None else []
+        if not hits:
+            return False
+        reference = self._navigation_reference()
+        if forward:
+            index = next_hit(hits, reference, self._pre_roll)
+            index = 0 if index is None else index  # wrap around
+        else:
+            index = previous_hit(hits, reference, self._pre_roll)
+            index = len(hits) - 1 if index is None else index
+        self._go_to_watch_hit(hits[index])
+        return True
+
+    def _go_to_watch_hit(self, hit: WatchHit) -> None:
+        track = self._cue_model.track
+        if track is not None and track.cues:
+            cue_row = hit.cue_index if hit.track is track else track.focus_index(hit.start)
+            if cue_row is not None and cue_row < self._cue_model.rowCount():
+                self._cue_view.setCurrentIndex(self._cue_model.index(cue_row))
+        self._jump(hit.start)
+
+    def _on_watch_changed(self) -> None:
+        self._watch_row.set_found(self._watcher.found() if self._watcher is not None else [])
+        self._update_watch_rows()
+
+    def _update_watch_rows(self) -> None:
+        track = self._cue_model.track
+        hits = self._watcher.hits_in(track) if self._watcher and track is not None else []
+        self._cue_model.set_watch_rows({hit.cue_index: hit.label for hit in hits})
+
+    def _on_watch_entry_chosen(self, entry: WatchEntry) -> None:
+        """Search for a watched entry, in every track if it was found outside the panel's."""
+        if not self._search_all and self._watcher is not None:
+            track = self.track
+            if any(hit.track is not track and entry in hit.entries for hit in self._watcher.hits):
+                self.set_search_all_tracks(True)
+        self.set_query(entry.text)
 
     # -- search ----------------------------------------------------------------------
 

@@ -1,10 +1,27 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The transcript feature: subtitle panel, search, hit navigation and seek bar marks."""
+"""The transcript feature: subtitle panel, search, hit navigation and seek bar marks.
+
+It also watches for the words of the watch list in every file (ADR 0040):
+violet seek bar marks, the panel's row and bars, keys to visit them, and a
+message when a file's tracks have been read and something was found.
+"""
 
 from __future__ import annotations
 
+from PySide6.QtGui import QAction
+from PySide6.QtWidgets import QDialog
+
+from tarkka.core.subtitles.watch import WordWatcher, parse_watch_list
 from tarkka.features.api import Feature, FeatureContext, PanelArea
+from tarkka.features.transcript.delegates import WATCH_COLOUR
 from tarkka.features.transcript.panel import TranscriptPanel
+from tarkka.features.transcript.watch import WatchListDialog
+
+KEY_WATCH_LIST = "watch_list"
+KEY_WATCH_ENABLED = "watch_enabled"
+#: At most this many entries are named in the message when a file opens.
+ANNOUNCED_ENTRIES = 5
+ANNOUNCE_TIMEOUT_MS = 5000
 
 
 class TranscriptFeature(Feature):
@@ -13,13 +30,28 @@ class TranscriptFeature(Feature):
 
     def __init__(self) -> None:
         self.panel: TranscriptPanel | None = None
+        self.watcher: WordWatcher | None = None
+        self.watch_action: QAction | None = None
+        self._context: FeatureContext | None = None
+        #: A file was opened and its watched words have not been announced yet.
+        self._announce = False
 
     def activate(self, context: FeatureContext) -> None:
-        panel = TranscriptPanel(context.player, context.subtitles, context.settings)
+        self._context = context
+        settings = context.settings
+        watcher = WordWatcher(context.subtitles, context.subtitles)
+        watcher.set_entries(parse_watch_list(self.watch_list_text))
+        watcher.set_enabled(bool(settings.value(KEY_WATCH_ENABLED, True, bool)))
+        self.watcher = watcher
+
+        panel = TranscriptPanel(context.player, context.subtitles, settings, watcher=watcher)
         self.panel = panel
         dock = context.add_panel("panel", panel, "Transcript", PanelArea.RIGHT, shortcut="T")
         panel.hits_changed.connect(lambda times: context.set_seekbar_markers(times, group="hits"))
         panel.saved.connect(lambda name: context.show_message(f"Saved {name}"))
+        watcher.changed.connect(self._mark_watched)
+        watcher.settled.connect(self._announce_found)
+        context.player.file_loaded.connect(self._on_file_loaded)
 
         def find() -> None:
             dock.show()
@@ -31,7 +63,106 @@ class TranscriptFeature(Feature):
         context.add_action(
             "&Previous hit", panel.previous_hit, menu="Subtitles", shortcuts=["Shift+F3"]
         )
+        context.add_action(
+            "Next &watched word",
+            lambda: self._visit_watched(forward=True),
+            menu="Subtitles",
+            shortcuts=["Ctrl+F3"],
+        )
+        context.add_action(
+            "Previous w&atched word",
+            lambda: self._visit_watched(forward=False),
+            menu="Subtitles",
+            shortcuts=["Ctrl+Shift+F3"],
+        )
+        self.watch_action = context.add_action(
+            "&Mark watched words", self._toggle_watching, menu="Subtitles", checkable=True
+        )
+        self.watch_action.setChecked(watcher.enabled)
+        context.add_action("Watched w&ords…", self.edit_watch_list, menu="Subtitles")
 
     def deactivate(self) -> None:
         if self.panel is not None:
             self.panel.shutdown()
+
+    # -- the watch list ------------------------------------------------------------
+
+    @property
+    def watch_list_text(self) -> str:
+        assert self._context is not None
+        return str(self._context.settings.value(KEY_WATCH_LIST, "", str) or "")
+
+    def set_watch_list(self, text: str, enabled: bool) -> None:
+        """Keep the list and whether to look for it, and look again."""
+        assert self._context is not None and self.watcher is not None
+        settings = self._context.settings
+        settings.set_value(KEY_WATCH_LIST, text)
+        settings.set_value(KEY_WATCH_ENABLED, enabled)
+        self.watcher.set_entries(parse_watch_list(text))
+        self.watcher.set_enabled(enabled)
+        if self.watch_action is not None:
+            self.watch_action.setChecked(enabled)
+
+    def edit_watch_list(self) -> None:
+        assert self.watcher is not None
+        answer = self.ask_watch_list(self.watch_list_text, self.watcher.enabled)
+        if answer is not None:
+            self.set_watch_list(*answer)
+
+    def ask_watch_list(self, text: str, enabled: bool) -> tuple[str, bool] | None:
+        """The list's dialog: the new text and switch, or None if cancelled."""
+        assert self._context is not None
+        dialog = WatchListDialog(text, enabled, self._context.parent_widget)
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return None
+            return dialog.text, dialog.enabled
+        finally:
+            dialog.deleteLater()
+
+    def _toggle_watching(self) -> None:
+        assert self.watch_action is not None
+        self.set_watch_list(self.watch_list_text, self.watch_action.isChecked())
+
+    # -- hits --------------------------------------------------------------------
+
+    def _mark_watched(self) -> None:
+        assert self._context is not None and self.watcher is not None
+        hits = self.watcher.hits
+        self._context.set_seekbar_markers(
+            [hit.start for hit in hits],
+            group="watch",
+            color=WATCH_COLOUR,
+            labels=[hit.label for hit in hits],
+        )
+
+    def _visit_watched(self, *, forward: bool) -> None:
+        assert self._context is not None and self.panel is not None and self.watcher is not None
+        visit = self.panel.next_watched if forward else self.panel.previous_watched
+        if visit():
+            return
+        if not self.watcher.entries:
+            message = "No watched words yet: add them in Subtitles → Watched words…"
+        elif not self.watcher.enabled:
+            message = "Watched words are not marked: turn on Subtitles → Mark watched words"
+        else:
+            message = "No watched words in this file"
+        self._context.show_message(message, timeout_ms=3000)
+
+    def _on_file_loaded(self, _path: str) -> None:
+        self._announce = True
+
+    def _announce_found(self) -> None:
+        """Once per file, when its tracks have been read: name the entries found."""
+        if not self._announce or self._context is None or self.watcher is None:
+            return
+        self._announce = False
+        found = self.watcher.found()
+        if not found:
+            return
+        named = [f"{item.entry.label} ({item.lines})" for item in found[:ANNOUNCED_ENTRIES]]
+        if len(found) > ANNOUNCED_ENTRIES:
+            named.append(f"{len(found) - ANNOUNCED_ENTRIES} more")
+        self._context.show_message(
+            "Watched words: " + ", ".join(named), timeout_ms=ANNOUNCE_TIMEOUT_MS
+        )
