@@ -31,8 +31,9 @@ every file; hide the panels you do not need.
   not search for or download subtitles.
 - **A transcript from the speech** for media without subtitles, made on
   your own computer with OpenAI's Whisper models, readable and searchable
-  while it grows, and savable as SRT. On a graphics card it is many times
-  faster. The models are downloaded only if you want them.
+  while it grows, and savable as SRT. Speech in other languages can be
+  translated into English. On a graphics card it is many times faster. The
+  models are downloaded only if you want them.
 - **Text from image subtitles.** The picture subtitles of DVDs, Blu-ray
   discs and TV recordings are read into text (OCR), so they too can be
   listed, searched and saved.
@@ -103,7 +104,7 @@ mouse controls, and where Tarkka keeps its files.
 
 ## Status
 
-Version 0.8: usable, with the features of phases 1–4 of the
+Version 0.9: usable, with the features of phases 1–4 of the
 [roadmap](docs/requirements.md) and the main ones of phase 5 (the
 equalizer, the clean-up filters, the waveform, speech recognition and text
 recognition of image subtitles). Version 1.0 follows once the program has
