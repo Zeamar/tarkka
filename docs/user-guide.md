@@ -229,8 +229,10 @@ Both heights are remembered.
 It is drawn from the centre line outwards. The lighter outline is the peak
 level and the darker body the average (RMS) level. By default the scale
 fits the file (automatic contrast): the background, its noise or pauses,
-lies on the centre line and the loudest moments reach the edges, so speech
-stands out even in a noisy or quiet recording. A right-click on the
+lies close to the centre line and the loudest moments reach the edges, so
+speech stands out even in a noisy or quiet recording, and the darker body
+shows speech and music even under the crackle of an old film. A
+right-click on the
 waveform offers two other scales: linear amplitude, as audio editors draw
 it, where quiet sounds stay small; and fixed decibels, from -60 dB at the
 centre to full scale at the edges, which shows how loud the recording

@@ -44,9 +44,10 @@ class Levels:
     """The levels of one audio track, filled in while it is being measured.
 
     ``peak`` and ``rms`` have one byte per block. Blocks not measured yet
-    are 0 (silence). How many blocks have each peak byte is kept up to date
-    (:meth:`peak_counts`), so the waveform can scale itself to the file
-    without going through every block at each repaint.
+    are 0 (silence). How many blocks have each peak byte and each RMS byte
+    is kept up to date (:meth:`peak_counts`, :meth:`rms_counts`), so the
+    waveform can scale itself to the file without going through every block
+    at each repaint.
     """
 
     def __init__(self, peak: bytes = b"", rms: bytes = b"", *, complete: bool = False) -> None:
@@ -55,6 +56,7 @@ class Levels:
         self.peak = bytearray(peak)
         self.rms = bytearray(rms)
         self._peak_counts = [self.peak.count(level) for level in range(MAX_LEVEL + 1)]
+        self._rms_counts = [self.rms.count(level) for level in range(MAX_LEVEL + 1)]
         #: Every block of the track has been measured.
         self.complete = complete
         #: How far the measuring has got, in seconds of the track.
@@ -81,11 +83,9 @@ class Levels:
             self.peak.extend(bytes(grow))
             self.rms.extend(bytes(grow))
             self._peak_counts[0] += grow
-        counts = self._peak_counts
-        for level in self.peak[first_block:end]:
-            counts[level] -= 1
-        for level in peak:
-            counts[level] += 1
+            self._rms_counts[0] += grow
+        _recount(self._peak_counts, self.peak[first_block:end], peak)
+        _recount(self._rms_counts, self.rms[first_block:end], rms)
         self.peak[first_block:end] = peak
         self.rms[first_block:end] = rms
         self.measured_until = max(self.measured_until, end * BLOCK_SECONDS)
@@ -97,6 +97,10 @@ class Levels:
         object's own; do not change it.
         """
         return self._peak_counts
+
+    def rms_counts(self) -> list[int]:
+        """How many blocks have each RMS byte, as :meth:`peak_counts` for the peaks."""
+        return self._rms_counts
 
     def loudest(self, start: float, end: float) -> tuple[int, int]:
         """The highest peak and RMS byte from ``start`` to ``end`` (seconds).
@@ -111,3 +115,11 @@ class Levels:
         if not peak:
             return (0, 0)
         return (max(peak), max(self.rms[first:last]))
+
+
+def _recount(counts: list[int], old: bytes | bytearray, new: bytes) -> None:
+    """Update the counts of each byte for blocks changed from ``old`` to ``new``."""
+    for level in old:
+        counts[level] -= 1
+    for level in new:
+        counts[level] += 1

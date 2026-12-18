@@ -6,16 +6,21 @@ the fraction of the half height it covers, 0 at the centre and 1 at the
 edge. Three scales:
 
 - :attr:`WaveformScale.CONTRAST` (the default) is a decibel scale from the
-  file's own background up to its loudest moments: the level that the
-  quietest fifth of the blocks stays under (the noise or the pauses) is at
-  the centre line, so the background is nearly flat and speech stands out.
+  file's own background up to its loudest moments. The background (the
+  noise or the pauses) is at the centre line, so it stays low and speech
+  stands out. It lies halfway between the level that the quietest fifth of
+  the blocks' peaks stay under and the level that the quietest fifth of
+  their RMS levels stay under: the background's peaks draw a low band, and
+  the RMS level of speech and music rises above the line even where the
+  peaks stand far above it, as on a crackling film soundtrack.
 - :attr:`WaveformScale.LINEAR` is proportional to the amplitude, as audio
   editors draw by default, with the file's loudest moments at the edge.
 - :attr:`WaveformScale.DECIBELS` is the fixed scale from -60 dB to full
   scale, which shows how loud a recording really is.
 
-The file's span is read from :meth:`Levels.peak_counts`, so it follows the
-blocks measured so far while the rest is being measured.
+The file's span is read from :meth:`Levels.peak_counts` and
+:meth:`Levels.rms_counts`, so it follows the blocks measured so far while
+the rest is being measured.
 """
 
 from __future__ import annotations
@@ -41,7 +46,8 @@ FIXED_RANGE_DB = 60.0
 #: Blocks this quiet or quieter are digital silence or not measured yet; they
 #: do not count towards the file's background.
 SILENT_DB = -90.0
-#: The share of the sounding blocks that the background level is above.
+#: The share of the sounding blocks whose peak, and whose RMS level, the
+#: background is fitted to.
 BACKGROUND_SHARE = 0.2
 #: The share of the sounding blocks below the loudest level, so that a few
 #: clicks do not flatten the rest.
@@ -63,19 +69,25 @@ class Span:
 DEFAULT_SPAN = Span(-FIXED_RANGE_DB, 0.0)
 
 
-def file_span(peak_counts: Sequence[int]) -> Span:
-    """The background and loudest peak levels of a file, from its peak counts.
+def file_span(peak_counts: Sequence[int], rms_counts: Sequence[int]) -> Span:
+    """The background and loudest levels of a file, from its peak and RMS counts.
 
-    Silent blocks (:data:`SILENT_DB` and below) are left out. Without any
-    sounding block, :data:`DEFAULT_SPAN`.
+    The background lies halfway between the peaks' and the RMS levels' own
+    (:data:`BACKGROUND_SHARE`); the loudest moments are the peaks'. Silent
+    blocks (:data:`SILENT_DB` and below) are left out. Without any sounding
+    block, :data:`DEFAULT_SPAN`.
     """
     first = encode_db(SILENT_DB) + 1
     sounding = sum(peak_counts[first:])
     if sounding == 0:
         return DEFAULT_SPAN
-    background = _level_at_share(peak_counts, first, sounding, BACKGROUND_SHARE)
+    background = decode_db(_level_at_share(peak_counts, first, sounding, BACKGROUND_SHARE))
     loudest = _level_at_share(peak_counts, first, sounding, LOUDEST_SHARE)
-    return Span(decode_db(background), decode_db(loudest))
+    sounding_rms = sum(rms_counts[first:])
+    if sounding_rms:
+        rms = decode_db(_level_at_share(rms_counts, first, sounding_rms, BACKGROUND_SHARE))
+        background = (background + rms) / 2
+    return Span(background, decode_db(loudest))
 
 
 def _level_at_share(counts: Sequence[int], first: int, total: int, share: float) -> int:

@@ -155,7 +155,8 @@ class WaveformFeature(Feature):
     def reach(self) -> list[float]:
         """The reach of each level byte on the chosen scale, fitted to the levels so far."""
         assert self.store is not None
-        span = file_span(self.store.levels.peak_counts())
+        levels = self.store.levels
+        span = file_span(levels.peak_counts(), levels.rms_counts())
         if self._reach is None or self._reach[:2] != (self.scale, span):
             self._reach = (self.scale, span, reaches(self.scale, span))
         return self._reach[2]

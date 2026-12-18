@@ -155,7 +155,8 @@ waveform draws the same noise at 3–5 %.
 - **The default scale is fitted to the file ("automatic contrast").** It
   is a decibel scale from the file's background to its loudest moments.
   The background is the peak level that the quietest fifth of the sounding
-  blocks stay under; the loudest moments are the level that all but a
+  blocks stay under (lowered in the follow-up of 2026-12-18, halfway to the
+  RMS levels'); the loudest moments are the level that all but a
   thousandth of them stay under, so a few clicks do not flatten the rest.
   Silent blocks (-90 dB and below: digital silence, or not measured yet)
   do not count. The scale covers at least 20 dB, so that sound without
@@ -179,3 +180,32 @@ waveform draws the same noise at 3–5 %.
   at each peak byte up to date, so each repaint reads the span from 256
   counts instead of every block. While a long file is being measured, the
   scale can shift a little as the rest of the file comes in.
+
+## Follow-up 2026-12-18: the background between the peaks and the RMS levels
+
+On an old film broadcast on TV, the contrast scale drew the darker RMS
+band almost nowhere: not in speech, not in music. The scale was fitted to
+the peaks alone, and the RMS level lies below the peak by the crest
+factor, measured per 20 ms block: a median of 8–10 dB on nine recordings,
+13.5 dB on the film, whose soundtrack crackles. With the background at
+the peaks' quietest fifth, 90 % of the film's RMS levels stayed under the
+centre line, and on five of the other nine at least half of them did.
+
+- **The background lies halfway between the peaks' quietest fifth and the
+  RMS levels' quietest fifth.** `Levels` keeps the number of blocks at
+  each RMS byte as it does for the peaks, so the span is still read from
+  counts. In the background the peaks now draw a low band, 10–25 % of the
+  height on the ten recordings, and the RMS level stays under the line;
+  the RMS level of speech and music rises above it. On the film, the RMS
+  level that nine blocks in ten stay under reaches 21 % of the height
+  instead of none; on the others, the RMS band of speech grows a little
+  and the background stays low, so speech still stands out.
+- **Two other floors were drawn and set aside.** The RMS levels' quietest
+  fifth alone shows the most of the RMS band, but it raises the
+  background's peaks to about 20–40 % of the height, and speech stands out less
+  from a noisy background, the reason the scale is fitted to the file. A
+  floor fitted to the peaks, as before, keeps the background flattest but
+  hides the RMS level wherever the peaks stand far above it.
+- **The linear scale is unchanged.** Its RMS band is narrow because the
+  RMS amplitude is a third to a fifth of the peak's; drawing it wider
+  would misstate the amplitude, the linear scale's point.
