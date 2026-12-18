@@ -3,4 +3,4 @@
 #       ci/requirements-lint.in -o ci/requirements-lint.txt
 # Keep the version in step with the one used locally: ruff's formatting
 # changes between versions.
-ruff==0.17.6
+ruff==0.17.7
