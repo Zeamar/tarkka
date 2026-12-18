@@ -173,10 +173,10 @@ e-mail (Settings → Notifications; on by default):
   `python3 scripts/check_upstream.py` prints the same report without
   touching the issue.
 - **Dependabot pull requests**, on the 1st of each month: one for the
-  Python packages in `packaging/` (PySide6, python-mpv, PyInstaller, and
-  CMake, meson and ninja for the media libraries), one for the workflows' actions,
-  and every three months one for ruff. A security update comes as soon as
-  GitHub knows of the vulnerability.
+  Python packages in `packaging/` (PySide6, python-mpv, snowballstemmer,
+  PyInstaller, and CMake, meson and ninja for the media libraries), one for
+  the workflows' actions, and every three months one for ruff. A security
+  update comes as soon as GitHub knows of the vulnerability.
 - **Dependabot alerts**, when a pinned Python package or action has a
   known vulnerability.
 

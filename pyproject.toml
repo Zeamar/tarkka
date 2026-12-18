@@ -23,6 +23,7 @@ classifiers = [
 dependencies = [
     "PySide6-Essentials>=6.7",
     "python-mpv>=1.0.7",
+    "snowballstemmer>=3.0",
 ]
 
 [project.optional-dependencies]

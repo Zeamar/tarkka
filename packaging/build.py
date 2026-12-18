@@ -38,6 +38,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGING = ROOT / "packaging"
+#: Snowball's stop word lists, bundled as program files (ADR 0040).
+STOP_WORDS = ROOT / "src" / "tarkka" / "resources" / "stopwords"
 BUILD = ROOT / "build"
 DOWNLOADS = BUILD / "downloads"
 NATIVE = BUILD / "native"
@@ -361,10 +363,15 @@ def add_licences(platform_name: str) -> None:
     python_licence = find_python_licence()
     if python_licence is not None:
         shutil.copy2(python_licence, licences / "Python-LICENSE.txt")
-    for distribution, prefix in (("python-mpv", "python-mpv"), ("pyinstaller", "PyInstaller")):
+    for distribution, prefix in (
+        ("python-mpv", "python-mpv"),
+        ("snowballstemmer", "snowballstemmer"),
+        ("pyinstaller", "PyInstaller"),
+    ):
         for file in importlib.metadata.distribution(distribution).files or []:
             if file.parts[-2:-1] == ("licenses",):
                 shutil.copy2(file.locate(), licences / f"{prefix}-{file.name}")
+    shutil.copy2(STOP_WORDS / "LICENSE.txt", licences / "Snowball-stop-words-LICENSE.txt")
 
     components = component_list(platform_name)
     if platform_name == "linux":
@@ -411,12 +418,18 @@ def component_list(platform_name: str) -> list[str]:
          "https://code.qt.io/cgit/pyside/pyside-setup.git/"),
         ("python-mpv", "GPL-2.0-or-later or LGPL-2.1-or-later (LICENSES/python-mpv-*)",
          "https://github.com/jaseg/python-mpv"),
+        ("snowballstemmer", "BSD-3-Clause (LICENSES/snowballstemmer-COPYING)",
+         "https://github.com/snowballstem/snowball"),
         ("pyinstaller",
          "GPL-2.0-or-later with the bootloader exception (LICENSES/PyInstaller-COPYING.txt)",
          "https://github.com/pyinstaller/pyinstaller"),
     ):  # fmt: skip
         version = importlib.metadata.version(name)
         lines.append(f"- {name} {version}: {licence}, {source}")
+    lines.append(
+        "- Snowball's stop word lists (tarkka/resources/stopwords): BSD-3-Clause "
+        "(LICENSES/Snowball-stop-words-LICENSE.txt), https://github.com/snowballstem/snowball-website"
+    )
     lines += media_components(platform_name)
     for entry in dependencies(platform_name).values():
         if entry["name"].startswith("AppImage type 2 runtime"):

@@ -53,7 +53,11 @@ a = Analysis(
     pathex=[str(ROOT / "src")],
     binaries=[(str(NATIVE / name), ".") for name in NATIVE_FILES]
     + [(str(path), VULKAN_FOLDER) for path in VULKAN_FILES],
-    datas=[(str(ROOT / "src" / "tarkka" / "resources" / "tarkka.svg"), "tarkka/resources")],
+    datas=[
+        (str(ROOT / "src" / "tarkka" / "resources" / "tarkka.svg"), "tarkka/resources"),
+        # Snowball's stop word lists for the word statistics (ADR 0040).
+        (str(ROOT / "src" / "tarkka" / "resources" / "stopwords"), "tarkka/resources/stopwords"),
+    ],
     hiddenimports=[],
     excludes=["tkinter", "unittest", "pydoc", "PySide6.QtNetwork", "PySide6.QtQml"],
     noarchive=False,
