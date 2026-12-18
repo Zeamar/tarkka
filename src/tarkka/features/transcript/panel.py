@@ -249,6 +249,8 @@ class TranscriptPanel(QWidget):
     hits_changed = Signal(list)
     #: The panel's track was saved; the argument is the file's name.
     saved = Signal(str)
+    #: The panel shows another track (see :attr:`track`), or none.
+    track_changed = Signal()
 
     def __init__(
         self,
@@ -282,6 +284,8 @@ class TranscriptPanel(QWidget):
         self._last_jump: tuple[float, float] | None = None  # (target, monotonic time)
         self._hits: list[SearchHit] = []
         self._current_hit: int | None = None
+        #: The track last reported by track_changed.
+        self._reported_track: SubtitleTrack | None = None
 
         self._pre_roll = float(settings.value(KEY_PRE_ROLL, DEFAULT_PRE_ROLL, float))
         self._scrub = bool(settings.value(KEY_SCRUB, False, bool))
@@ -679,6 +683,9 @@ class TranscriptPanel(QWidget):
     def _show_track(self) -> None:
         """Load the panel track into the list, or show why there is nothing to list."""
         track = self.track
+        if track is not self._reported_track:
+            self._reported_track = track
+            self.track_changed.emit()
         message = _status_message(track, self._store.problem)
         if message:
             self._message.setText(message)

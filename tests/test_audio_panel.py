@@ -153,7 +153,8 @@ def test_a_brings_the_panel_forward_and_closing_it_shows_the_transcript(
     qtbot, window: MainWindow
 ) -> None:
     audio, transcript = dock(window, "Audio"), dock(window, "Transcript")
-    assert window.tabifiedDockWidgets(transcript) == [dock(window, "Bookmarks"), audio]
+    tabs = [dock(window, "Words"), dock(window, "Bookmarks"), audio]
+    assert window.tabifiedDockWidgets(transcript) == tabs
     assert in_front(transcript) and not in_front(audio)
 
     qtbot.keyClick(window.video_area.video_widget, Qt.Key.Key_A)

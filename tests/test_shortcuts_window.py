@@ -110,6 +110,7 @@ def test_lists_the_menus_and_the_actions_of_features(window: MainWindow) -> None
     # The panels' actions (MainWindow.panel_action()).
     assert [window.panel_action(dock).text() for dock in window.panels] == [
         "Transcript panel",
+        "Words panel",
         "Picture panel",
         "Bookmarks panel",
         "Audio panel",

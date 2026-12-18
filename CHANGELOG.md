@@ -18,6 +18,13 @@ All notable changes are documented here. The format follows
   list.
 - A search in double quotes finds whole words only: `"art"` finds "art"
   but not "party".
+- **Words panel** (View → Words panel, a tab beside the Transcript): the
+  words of the transcript's track by count or alphabetically, to see what
+  a film or a podcast talks about. Common words are hidden for 17
+  languages, inflected forms are counted together ("tietokone",
+  "tietokoneen", "tietokoneessa"), a filter narrows the list, and a click
+  on a word searches for it in the Transcript panel. Right-click a word to
+  hide it or to add it to the watched words.
 - The zoomed waveform can follow playback: turn on **Follow playback**
   with a right-click on the waveform. The view then turns a page whenever
   playback reaches its right edge, and moves to where you seek. Moving or

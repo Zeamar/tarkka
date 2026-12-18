@@ -49,8 +49,11 @@ What shapes the design:
 - Counting the words of the largest tracks takes up to 8 ms. Snowball's
   Finnish stemmer (its C library, through `ctypes`) takes about 1.5 µs a
   word form: 11 ms for the 7208 different forms of the largest track. The
-  pure-Python generation of the same stemmer is many times slower; an
-  estimate of 0.1 to 0.5 s for that track is to be measured.
+  pure-Python generation of the same stemmer, measured when the statistics
+  were built, takes about 9 µs a form: 66 ms for that track (7182 forms as
+  the statistics count them), 80 ms for the track with the most text
+  (6634 forms, 12 µs a form). Importing the package, which loads all its
+  stemmers, takes 0.1 s.
 - Finnish inflects heavily. Snowball's stemmer joins regular endings
   ("tietokone", "tietokoneen", "tietokoneessa", "tietokoneiden" all give
   "tietokon"; "talo", "talossa", "talojen" give "talo") but not consonant
@@ -197,8 +200,9 @@ The alternatives weighed for the main choices are listed at the end.
   three groups; the forms of a group are still found by its search. Voikko
   could join them later, for Finnish only.
 - `snowballstemmer` is a new dependency; pure Python, so the packages need
-  no new native files. If its speed disappoints, PyStemmer has the same
-  interface.
+  no new native files. At 66 to 80 ms for the largest tracks, in a worker,
+  its speed is enough; PyStemmer, with the same interface, would be the
+  remedy otherwise.
 - The search field's quotes change one thing for existing searches: a
   quoted query now finds the word without the quotes too.
 - The tests check matching (phrases, quotes, a line break inside a phrase,
@@ -272,3 +276,43 @@ The alternatives weighed for the main choices are listed at the end.
 A later step, not decided here: rank words by how much more often they
 occur in this track than in the other tracks in the subtitle cache, so
 that names and topics rise to the top without stop word lists.
+
+## Follow-up 2026-12-18: building the word statistics
+
+Details settled while building the Words panel, measured on the same 35
+cached tracks:
+
+- **Spoken forms.** Snowball's Finnish list is written Finnish: in speech
+  transcripts and colloquial subtitles the top of the list was "mä",
+  "mulla", "oon", "mun", "sä" and "tää". The words of speech therefore
+  also include the spoken forms of words the list has (pronouns,
+  demonstratives, "olla") and a few more fillers ("niinku", "öö";
+  "wanna", "gotta", "um", "uh"). Ordinary words that written lists also
+  leave in ("ihan", "sitten", "kyllä") stay listed, as alternative 5 chose.
+- **Guessing the language.** A language's stop words were 22 to 59 % of
+  the words of a track in that language and at most 11 % in a track of
+  another; an untagged track takes the language whose list covers most,
+  if it covers at least 15 %.
+- **Wrong tags.** Two of the 35 tracks were tagged with the wrong
+  language: Finnish text tagged Dutch (Dutch stop words 3 % of its words,
+  Finnish 33 %) and English tagged Russian (0 % against 51 %). Taken as
+  tagged, they would hide no common words and stem Finnish as Dutch. A tag
+  therefore gives way when another language's stop words are at least
+  twice as common in the track (and at least 15 % of its words); the
+  totals line then shows the language as guessed. A short text can share
+  frequent words between languages (Finnish and Dutch "ja"), so the test
+  is relative rather than a floor for the tagged language alone. A tag
+  without a stop word list (Estonian, say) cannot be checked and is kept.
+- **Searching a word.** A group is searched by the beginning its forms
+  share, as decided. A single form is searched as a whole word, in
+  quotes, so that the hits are the lines it was counted in rather than
+  also longer words ("art" in "party"). Add to watched words adds the word
+  or the shared beginning without quotes, so that other files' inflected
+  forms are found.
+- **Counted when seen.** The pure-Python stemmer holds the GIL for its
+  60 to 80 ms, and a growing transcript would be counted at every pause,
+  so the panel counts only while it is on screen. A dock that is a tab
+  behind another stays visible to Qt; the panel checks its visible region
+  and counts when its tab is chosen.
+- **No key.** Every free single key is taken or near one (`W` shows the
+  waveform), so the panel is opened from the View menu or its tab.
