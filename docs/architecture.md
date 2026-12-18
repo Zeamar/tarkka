@@ -46,7 +46,7 @@ Source layout (`src/tarkka/`):
 
 | Package | Responsibility | May import |
 |---------|----------------|------------|
-| `core/` | UI-independent logic: the `Player` interface, media information and audio level types (`media_info`), time formatting, media file classification, zoom and pan arithmetic (`view`), scaling, adjustment and screenshot types (`picture`), speed steps (`speed`), subtitles (model, FFmpeg extraction, cache, store, search, watched words), bookmarks (files, store), the loudness of a whole audio track (`loudness`: measuring, cache, store), speech recognition (`speech`: models, the whisper filter, transcripts), text recognition of image subtitles (`ocr`: models, the ocr filter, recognised text), downloading models (`downloads`), running from a release build (`bundle`). | Python stdlib, `PySide6.QtCore` only |
+| `core/` | UI-independent logic: the `Player` interface, media information and audio level types (`media_info`), time formatting, media file classification, zoom and pan arithmetic (`view`), scaling, adjustment and screenshot types (`picture`), speed steps (`speed`), subtitles (model, FFmpeg extraction, cache, store, search, watched words, word statistics), bookmarks (files, store), the loudness of a whole audio track (`loudness`: measuring, cache, store), speech recognition (`speech`: models, the whisper filter, transcripts), text recognition of image subtitles (`ocr`: models, the ocr filter, recognised text), downloading models (`downloads`), running from a release build (`bundle`). | Python stdlib, `PySide6.QtCore`, `snowballstemmer` (word statistics) only |
 | `backends/` | Implementations of `Player`. Currently only mpv. A backend also provides the widget that shows its video. `backends/screenshot.py` writes screenshots for any backend. | `core`, any Qt module, its engine library |
 | `features/` | Feature modules and their interface (`features/api.py`). Built-in: `transcript`, `speech`, `ocr`, `picture`, `loop`, `screenshot`, `bookmarks`, `media_info`, `audio_meter`, `audio`, `waveform`. | `core`, Qt widgets, `features.api`; not `ui` or `backends` |
 | `ui/` | Windows and controls; hosts the features (`ui/feature_host.py`). Talks to the engine only through `Player`. | `core`, `features`, Qt widgets, `backends` only through `backends.create_player()` |
@@ -133,8 +133,8 @@ information) waits until mpv has answered. See
 [ADR 0021](decisions/0021-renderer-options-without-waiting.md).
 
 Python code also runs on threads other than the GUI thread: python-mpv's
-event thread and the workers (subtitles, bookmarks, screenshots, system
-information). Python's cyclic garbage collector would run on whichever of
+event thread and the workers (subtitles, word counts, bookmarks,
+screenshots, system information). Python's cyclic garbage collector would run on whichever of
 them is busy when a collection falls due, and a Qt object freed there can
 deadlock the GUI thread (its destructor holds a Qt mutex while PySide waits
 for the GIL). `app.py` therefore turns the automatic collection off and
@@ -410,6 +410,24 @@ watch rows, still a `MarksRole` change), Next/Previous watched word
 (`Ctrl+F3`/`Ctrl+Shift+F3`), Mark watched words, the Watched words dialog,
 and a message once per file on the first `settled` after `file_loaded`
 when anything was found.
+
+The same feature adds the **Words panel** (`features/transcript/words.py`,
+P5.21), a tab beside the Transcript panel. `WordsPanel` follows the
+Transcript panel's track (its `track_changed` signal and the store's
+`track_updated`) and has it counted by a `WordCounter` (below) only while
+it is on screen: a dock that is a tab behind another stays visible to Qt,
+so the panel checks its visible region, and the dock's
+`visibilityChanged` tells it when its tab is chosen. A track that is
+still growing is counted again once no lines have come for 2 s; progress
+reports alone do not put the count off. `WordListModel` filters and sorts
+the entries (by count or alphabetically; the header's
+`InitialSortOrderRole` makes a first click on Count sort from the most
+common). Its switches and hidden words are in the feature's settings
+(`words_group`, `words_show_common`, `words_hidden`, `words_sort_*`). A
+click emits `search_requested`, which the feature answers with
+`TranscriptPanel.set_query()` and by raising the Transcript dock; Add to
+watched words goes to the feature's `watch_word()`, which extends the
+watch list with `set_watch_list()`.
 
 The built-in **picture** feature (`features/picture/`) uses the video
 surface ([ADR 0012](decisions/0012-video-surface-for-features.md)):
@@ -697,6 +715,23 @@ features: SubtitleStore.add_track()   ┘                          │          
   (with an `activity`) at most once a second; `changed` reports new hits,
   `settled` that nothing is left to match and `SubtitleStore.loading` is
   false (the embedded tracks and subtitle files have been read).
+- Word statistics (`core/subtitles/words.py`,
+  [ADR 0040](decisions/0040-watched-words-and-word-statistics.md)):
+  `count_words()` counts runs of letters and digits (joined by an inner
+  hyphen or apostrophe, a colon ending dropped) case folded, keeping each
+  word's most common spelling. `stop_words()` reads Snowball's lists from
+  `resources/stopwords/` (BSD-3-Clause, with their licence) and adds
+  spoken forms (`SPOKEN_WORDS`). `snowball_language()` maps a track's tag
+  to Snowball's language name with `QLocale` on the GUI thread;
+  `count_track()` guesses the language of an untagged track from the share
+  of each list's stop words, overrides a tag that another language's stop
+  words outnumber twice, and stems the forms with `snowballstemmer`
+  (imported on first use, in the worker: it takes 0.1 s).
+  `word_entries()` drops common and hidden words, then groups the rest by
+  stem. `WordCounter` runs `count_track()` in a thread on plain strings
+  and posts the `WordCount` through a queued signal with a generation
+  number; a newer count cancels the older one, whose result is dropped
+  (ADR 0028).
 
 ## Diagnostics
 

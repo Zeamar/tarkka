@@ -156,13 +156,14 @@ def test_broken_feature_does_not_stop_the_window(qtbot, settings) -> None:
 
 def test_builtin_features(qtbot, settings) -> None:
     window, _player = make_window(qtbot, settings, builtin_features())
-    transcript, picture, bookmarks, audio = window.panels
+    transcript, words, picture, bookmarks, audio = window.panels
     assert transcript.windowTitle() == "Transcript"
+    assert words.windowTitle() == "Words"
     assert picture.windowTitle() == "Picture"
     assert bookmarks.windowTitle() == "Bookmarks"
     assert audio.windowTitle() == "Audio"
-    # Bookmarks and Audio start as tabs behind the transcript.
-    assert window.tabifiedDockWidgets(transcript) == [bookmarks, audio]
+    # Words, Bookmarks and Audio start as tabs behind the transcript.
+    assert window.tabifiedDockWidgets(transcript) == [words, bookmarks, audio]
     assert window.panel_action(bookmarks).shortcut().toString() == "Ctrl+B"
     assert window.panel_action(audio).shortcut().toString() == "A"
     for dock in (transcript, picture):
@@ -186,7 +187,7 @@ def in_front(window: MainWindow, dock) -> bool:
 
 def test_a_panel_behind_a_tab_comes_forward_before_it_closes(qtbot, settings) -> None:
     window, _player = make_window(qtbot, settings, builtin_features())
-    transcript, _picture, bookmarks, _audio = window.panels
+    transcript, _words, _picture, bookmarks, _audio = window.panels
     action = window.panel_action(bookmarks)
     assert in_front(window, transcript) and not in_front(window, bookmarks)
     assert action.isChecked()  # open, behind the transcript
@@ -201,21 +202,21 @@ def test_a_panel_behind_a_tab_comes_forward_before_it_closes(qtbot, settings) ->
 
 def test_a_panel_shown_again_opens_in_front_of_its_tabs(qtbot, settings) -> None:
     window, _player = make_window(qtbot, settings, builtin_features())
-    transcript, _picture, bookmarks, _audio = window.panels
+    transcript, words, _picture, _bookmarks, _audio = window.panels
     action = window.panel_action(transcript)
     action.trigger()  # in front: closes
     assert transcript.isHidden() and not action.isChecked()
-    assert in_front(window, bookmarks)
+    assert in_front(window, words)  # the next tab
 
     action.trigger()
     assert in_front(window, transcript) and action.isChecked()
-    assert not in_front(window, bookmarks)
+    assert not in_front(window, words)
     window.close()
 
 
 def test_the_panel_action_follows_the_dock(qtbot, settings) -> None:
     window, _player = make_window(qtbot, settings, builtin_features())
-    _transcript, picture, _bookmarks, _audio = window.panels
+    _transcript, _words, picture, _bookmarks, _audio = window.panels
     action = window.panel_action(picture)
     picture.close()  # the dock's own close button
     assert not action.isChecked()
@@ -230,7 +231,7 @@ def test_the_panel_actions_match_the_panels_after_a_restart(qtbot, settings) -> 
     from tarkka.features.waveform import WaveformFeature
 
     window, _player = make_window(qtbot, settings, builtin_features())
-    transcript, picture, bookmarks, audio = window.panels
+    transcript, words, picture, bookmarks, audio = window.panels
     picture.close()  # the dock's own close button
     window.panel_action(bookmarks).trigger()  # behind the transcript: comes forward
     window.panel_action(bookmarks).trigger()  # and closes
@@ -243,7 +244,7 @@ def test_the_panel_actions_match_the_panels_after_a_restart(qtbot, settings) -> 
 
     again, _player = make_window(qtbot, settings, builtin_features())
     open_panels = {dock.windowTitle() for dock in again.panels if dock.isVisible()}
-    assert open_panels == {transcript.windowTitle(), audio.windowTitle()}
+    assert open_panels == {transcript.windowTitle(), words.windowTitle(), audio.windowTitle()}
     for dock in again.panels:
         assert again.panel_action(dock).isChecked() == dock.isVisible(), dock.windowTitle()
     (meter,) = (f for f in again.features if isinstance(f, AudioMeterFeature))
@@ -414,16 +415,16 @@ def test_new_tabbed_panel_finds_its_tab_in_an_old_layout(qtbot, settings) -> Non
     window, _player = make_window(
         qtbot, settings, [TranscriptFeature(), PictureFeature(), TabbedFeature()]
     )
-    transcript, picture, tab = window.panels
-    assert window.tabifiedDockWidgets(transcript) == [tab]
+    transcript, words, picture, tab = window.panels
+    assert window.tabifiedDockWidgets(transcript) == [words, tab]
 
     # Once the layout knows the panel, the user's arrangement wins.
     window.splitDockWidget(picture, tab, Qt.Orientation.Vertical)
-    assert window.tabifiedDockWidgets(transcript) == []
+    assert window.tabifiedDockWidgets(transcript) == [words]
     window.close()
     again, _player = make_window(
         qtbot, settings, [TranscriptFeature(), PictureFeature(), TabbedFeature()]
     )
-    transcript, _picture, tab = again.panels
-    assert again.tabifiedDockWidgets(transcript) == []
+    transcript, words, _picture, tab = again.panels
+    assert again.tabifiedDockWidgets(transcript) == [words]
     again.close()

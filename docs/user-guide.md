@@ -68,6 +68,38 @@ download instructions.
     message on the video names the words, once per file.
   - **Subtitles → Mark watched words** turns watching off and on; the list
     is kept. Watching never starts speech or text recognition by itself.
+- **Words panel** (View → Words panel, a tab beside the Transcript): the
+  words of the Transcript panel's track with their counts, to see what a
+  film or a podcast talks about. It follows the Transcript panel's track,
+  also a transcript while it is being recognised.
+  - Click a word to search for it in the Transcript panel, which comes to
+    the front; the Words tab keeps its place for the way back. A single
+    word is searched in quotes, as a whole word, so the hits are the lines
+    counted.
+  - Sort by count or alphabetically by clicking the column headers, and
+    narrow the list with the filter field. The line at the bottom gives the
+    number of words, of different words, of those listed, and the language.
+  - Common words ("ja", "että", "the", and spoken forms such as "mä" and
+    "yeah") are hidden for the 17 languages that have a list (Snowball's
+    stop words). The language comes from the track's language tag; a track
+    without one, or with a tag its words clearly do not match, takes the
+    language of its words ("Finnish (guessed)"). Right-click a word and
+    choose **Hide this word** to hide it too, in every file; **Show common
+    words** (the options menu or the right-click menu) lists everything,
+    hidden words greyed, and **Show this word again** brings one back.
+  - **Group word forms** (on by default) counts the inflected forms of a
+    word together, for the 35 languages Snowball stems: "tietokone",
+    "tietokoneen" and "tietokoneessa" are one row, with its forms in the
+    tooltip, and a click searches for the beginning they share
+    ("tietokone"). Forms whose stem changes ("käsi", "käden") stay apart.
+  - **Add to watched words** (right-click) adds the word, or a group's
+    shared beginning, to the watched words, without quotes so that it is
+    found in any form in other files.
+  - Words are runs of letters and digits, joined by a hyphen or an
+    apostrophe ("VIC-20", "don't"); an ending after a colon counts with its
+    word ("C64:llä" as "C64"), and one-letter words are left out. The words
+    are counted only while the panel is on screen, not while it is a tab
+    behind another.
 - Separate subtitle tracks for the screen and the panel (for example Finnish
   on screen, English in the panel). Image-based tracks (DVD, Blu-ray PGS,
   DVB) are shown on screen; their text can be recognised to make them
@@ -381,7 +413,7 @@ behind another tab comes to the front first; the next press hides it.
 
 In the search field, `Enter` (or `↓`) goes to the next hit, `Shift+Enter` (or
 `↑`) to the previous one, and `Esc` clears the search and returns the keys
-to the player.
+to the player. `Esc` also clears the Words panel's filter.
 
 Mouse on the video: a click plays or pauses (Playback menu: "Play / pause
 with a click on the video" turns this off), the wheel zooms towards the

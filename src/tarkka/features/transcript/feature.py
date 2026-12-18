@@ -3,7 +3,9 @@
 
 It also watches for the words of the watch list in every file (ADR 0040):
 violet seek bar marks, the panel's row and bars, keys to visit them, and a
-message when a file's tracks have been read and something was found.
+message when a file's tracks have been read and something was found. The
+Words panel lists the words of the Transcript panel's track; clicking one
+searches for it there.
 """
 
 from __future__ import annotations
@@ -11,11 +13,13 @@ from __future__ import annotations
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QDialog
 
+from tarkka.core.subtitles.search import parse_query
 from tarkka.core.subtitles.watch import WordWatcher, parse_watch_list
 from tarkka.features.api import Feature, FeatureContext, PanelArea
 from tarkka.features.transcript.delegates import WATCH_COLOUR
 from tarkka.features.transcript.panel import TranscriptPanel
 from tarkka.features.transcript.watch import WatchListDialog
+from tarkka.features.transcript.words import WordsPanel
 
 KEY_WATCH_LIST = "watch_list"
 KEY_WATCH_ENABLED = "watch_enabled"
@@ -30,6 +34,7 @@ class TranscriptFeature(Feature):
 
     def __init__(self) -> None:
         self.panel: TranscriptPanel | None = None
+        self.words: WordsPanel | None = None
         self.watcher: WordWatcher | None = None
         self.watch_action: QAction | None = None
         self._context: FeatureContext | None = None
@@ -52,6 +57,20 @@ class TranscriptFeature(Feature):
         watcher.changed.connect(self._mark_watched)
         watcher.settled.connect(self._announce_found)
         context.player.file_loaded.connect(self._on_file_loaded)
+
+        words = WordsPanel(panel, context.subtitles, settings)
+        self.words = words
+        # A tab beside the transcript, which its clicks bring to the front.
+        words_dock = context.add_panel("words", words, "Words", PanelArea.RIGHT, tabbed=True)
+        words_dock.visibilityChanged.connect(words.notice_shown)  # its tab chosen
+
+        def search_word(text: str) -> None:
+            dock.show()
+            dock.raise_()
+            panel.set_query(text)
+
+        words.search_requested.connect(search_word)
+        words.watch_requested.connect(self.watch_word)
 
         def find() -> None:
             dock.show()
@@ -84,6 +103,8 @@ class TranscriptFeature(Feature):
     def deactivate(self) -> None:
         if self.panel is not None:
             self.panel.shutdown()
+        if self.words is not None:
+            self.words.shutdown()
 
     # -- the watch list ------------------------------------------------------------
 
@@ -102,6 +123,22 @@ class TranscriptFeature(Feature):
         self.watcher.set_enabled(enabled)
         if self.watch_action is not None:
             self.watch_action.setChecked(enabled)
+
+    def watch_word(self, text: str) -> None:
+        """Add a word to the watch list, keeping whether watching is on."""
+        assert self._context is not None and self.watcher is not None
+        query = parse_query(text)
+        if not query.needle:
+            return
+        if any(entry.query == query for entry in parse_watch_list(self.watch_list_text)):
+            self._context.show_message(f"Already watched: {text}", timeout_ms=3000)
+            return
+        current = self.watch_list_text.rstrip()
+        self.set_watch_list(f"{current}\n{text}" if current else text, self.watcher.enabled)
+        message = f"Added {text} to the watched words"
+        if not self.watcher.enabled:
+            message += "; turn on Subtitles → Mark watched words to mark them"
+        self._context.show_message(message, timeout_ms=3000)
 
     def edit_watch_list(self) -> None:
         assert self.watcher is not None
