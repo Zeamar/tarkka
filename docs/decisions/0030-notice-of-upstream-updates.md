@@ -114,3 +114,24 @@ about the new issue itself, presumably because the owner does not watch
 all activity in the repository. The assignment subscribes the owner to
 the issue, so comments arrive with their text. A new issue therefore gets
 a comment at once that lists what is new, as later comments do.
+
+## Follow-up 2026-12-18: ruff's requirement files out of `.github/`
+
+On 2026-12-18 the ruff entry had an update to offer (0.17.6 to
+0.17.7), checked at once because a change to `dependabot.yml` had just
+reached `main`. Dependabot compiled the update, but GitHub refused to open
+the pull request: "The request contains invalid or unauthorized changes",
+shown in the run as `dependency_file_not_supported`. The `packaging/`
+entry had opened its pull request without trouble (pull request #21).
+GitHub documents no limit, but the same refusal is reported for other
+ecosystems whose files lie in `.github/`
+([dependabot-core#15721](https://github.com/dependabot/dependabot-core/issues/15721),
+[dependabot-core#17252](https://github.com/dependabot/dependabot-core/issues/17252)),
+presumably because only the actions ecosystem may change files there.
+
+`requirements-lint.in` and `requirements-lint.txt` therefore moved to
+`ci/`, and the entry's `directory` with them. Not to the repository's root:
+Dependabot would then also update the ranges in `pyproject.toml`. ruff
+itself was not updated by hand. The pull request Dependabot opens for
+0.17.7 from `ci/` shows that the move works; until it arrives, the cause
+above is a likely explanation, not a confirmed one.
