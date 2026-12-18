@@ -246,7 +246,13 @@ On the waveform, a click jumps to that moment, the wheel zooms in and out
 around the cursor, and dragging moves a zoomed view; a double-click shows
 the whole file again. While zoomed, a thin overview of the whole file
 appears at the top with a frame around the part shown; a click there moves
-the view. The zoomed view follows playback.
+the view. A zoomed view stays where you put it, unless you turn on
+**Follow playback** with a right-click on the waveform: then it turns a
+page whenever playback reaches its right edge, and moves to where you
+seek. Moving or zooming the view by hand pauses following, so you can look
+elsewhere while playback goes on; it follows again once the playhead is
+back in view, after a seek, or when you start playback. Tarkka remembers
+the choice.
 
 The waveform is measured with FFmpeg when a file is first shown with it,
 which takes a few seconds for an hour of sound; it fills in from the start
@@ -361,7 +367,7 @@ fits the whole frame again, and a double-click toggles fullscreen. Over the
 seek bar, the time under the cursor is shown above it, with the note of a
 bookmark when the cursor is on one. On the waveform, a click jumps, the wheel
 zooms, dragging pans while zoomed, a double-click shows the whole file and a
-right-click chooses the scale.
+right-click chooses the scale and turns Follow playback on or off.
 
 ## Command-line options
 

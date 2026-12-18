@@ -9,8 +9,16 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSettings, Qt
-from PySide6.QtGui import QAction, QColor, QContextMenuEvent, QImage, QMouseEvent, QPainter
-from PySide6.QtTest import QTest
+from PySide6.QtGui import (
+    QAction,
+    QColor,
+    QContextMenuEvent,
+    QImage,
+    QMouseEvent,
+    QPainter,
+    QWheelEvent,
+)
+from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QMenu, QSlider
 
 from tarkka.core.loudness.levels import Levels, encode_db
@@ -31,7 +39,12 @@ from tarkka.features.waveform.feature import (
     tone_alphas,
     waveform_lines,
 )
-from tarkka.ui.main_window import KEY_LANE_HEIGHT, KEY_TIMELINE_HEIGHT, MainWindow
+from tarkka.ui.main_window import (
+    KEY_LANE_HEIGHT,
+    KEY_TIMELINE_FOLLOW,
+    KEY_TIMELINE_HEIGHT,
+    MainWindow,
+)
 from tarkka.ui.timeline_strip import (
     FOLLOW_MARGIN,
     MIN_SPAN,
@@ -106,14 +119,154 @@ def test_the_overview_moves_the_view_and_a_double_click_shows_everything(
     assert not strip.zoomed
 
 
-def test_a_zoomed_view_follows_playback_and_jumps_to_seeks(strip: TimelineStrip) -> None:
+def _play(strip: TimelineStrip, start: float, end: float, step: float = 0.04) -> None:
+    """Report positions from ``start`` to ``end`` as playback does, ``step`` apart."""
+    for number in range(round((end - start) / step) + 1):
+        strip.set_position(start + number * step)
+
+
+def _drag(strip: TimelineStrip, start_x: int, end_x: int, y: int = 60) -> None:
+    QTest.mousePress(strip, Qt.MouseButton.LeftButton, pos=QPoint(start_x, y))
+    QTest.mouseMove(strip, QPoint((start_x + end_x) // 2, y))
+    QTest.mouseMove(strip, QPoint(end_x, y))
+    QTest.mouseRelease(strip, Qt.MouseButton.LeftButton, pos=QPoint(end_x, y))
+
+
+def _wheel(strip: TimelineStrip, x: int, notches: int) -> None:
+    position = QPointF(x, 60)
+    event = QWheelEvent(
+        position, QPointF(strip.mapToGlobal(position)), QPoint(), QPoint(0, 120 * notches),
+        Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase,
+        False,
+    )  # fmt: skip
+    QApplication.sendEvent(strip, event)
+
+
+def test_a_zoomed_view_stays_where_it_is_unless_following_playback(strip: TimelineStrip) -> None:
+    assert not strip.follows and not strip.follow_action.isChecked()  # off by default
+    strip.set_position(50.0)
     strip.zoom(0.1, anchor=50.0)  # 45 to 55 s
-    strip.set_position(54.9)
+    _play(strip, 54.0, 56.0)  # past the right edge
     assert strip.visible_range() == pytest.approx((45.0, 55.0))
-    strip.set_position(55.1)  # played past the right edge
-    assert strip.visible_range()[0] == pytest.approx(55.1 - FOLLOW_MARGIN * 10)
+    strip.set_position(90.0)  # a seek elsewhere
+    assert strip.visible_range() == pytest.approx((45.0, 55.0))
+
+
+def test_following_turns_a_page_at_the_right_edge_and_shows_seeks(strip: TimelineStrip) -> None:
+    strip.set_position(20.0)
+    strip.zoom(0.1, anchor=50.0)  # 45 to 55 s
+    changes = QSignalSpy(strip.follow_changed)
+    strip.follow_action.trigger()
+    assert strip.follows and changes.count() == 1 and changes.at(0) == [True]
+    # Turned on, it shows the playhead at once.
+    assert strip.visible_range() == pytest.approx((15.0, 25.0))
+    _play(strip, 20.0, 24.96)
+    assert strip.visible_range() == pytest.approx((15.0, 25.0))  # still in view
+    strip.set_position(25.0)  # the right edge itself is in view
+    assert strip.visible_range() == pytest.approx((15.0, 25.0))
+    strip.set_position(25.04)  # played past the right edge: the next page
+    page = 25.04 - FOLLOW_MARGIN * 10
+    assert strip.visible_range() == pytest.approx((page, page + 10.0))
     strip.set_position(90.0)  # a seek elsewhere centres the view
     assert strip.visible_range() == pytest.approx((85.0, 95.0))
+    strip.set_position(88.0)  # a seek within the view leaves it
+    assert strip.visible_range() == pytest.approx((85.0, 95.0))
+    strip.set_follow(False)
+    assert not strip.follow_action.isChecked() and changes.at(1) == [False]
+    strip.set_position(20.0)
+    assert strip.visible_range() == pytest.approx((85.0, 95.0))
+
+
+def test_panning_by_hand_pauses_following_until_the_playhead_is_back(
+    strip: TimelineStrip,
+) -> None:
+    strip.set_follow(True)
+    strip.set_position(50.0)
+    strip.zoom(0.1, anchor=50.0)  # 45 to 55 s, 50 pixels a second
+    # Looking ahead: the playhead is left of the view, which stays.
+    _drag(strip, 400, 100)
+    assert strip.visible_range() == pytest.approx((51.0, 61.0), abs=0.05)
+    _play(strip, 50.0, 50.96)
+    assert strip.visible_range() == pytest.approx((51.0, 61.0), abs=0.05)
+    # Playback reaches the view, which follows from then on.
+    _play(strip, 51.0, 60.96)
+    assert strip.visible_range()[0] == pytest.approx(51.0, abs=0.05)
+    strip.set_position(61.04)
+    assert strip.visible_range()[0] == pytest.approx(61.04 - FOLLOW_MARGIN * 10, abs=0.05)
+    # Looking back: the playhead runs on to the right, and the view stays.
+    _drag(strip, 50, 500)
+    _drag(strip, 50, 300)
+    looked_at = strip.visible_range()
+    assert looked_at[1] < 61.04
+    _play(strip, 61.04, 64.0)
+    assert strip.visible_range() == looked_at
+    # A seek follows again.
+    strip.set_position(30.0)
+    assert strip.visible_range() == pytest.approx((25.0, 35.0))
+
+
+def test_zooming_by_hand_pauses_following_and_playing_resumes_it(strip: TimelineStrip) -> None:
+    strip.set_follow(True)
+    strip.set_position(80.0)
+    _wheel(strip, 100, 3)  # zooms in around 20 s, far from the playhead
+    zoomed_at = strip.visible_range()
+    assert strip.zoomed and zoomed_at[1] < 80.0
+    _play(strip, 80.0, 81.0)
+    assert strip.visible_range() == zoomed_at
+    strip.resume_following()  # playback started
+    start, end = strip.visible_range()
+    assert start < 81.0 < end and (start + end) / 2 == pytest.approx(81.0)
+    # Moving the view with the overview pauses following too.
+    QTest.mouseClick(strip, Qt.MouseButton.LeftButton, pos=QPoint(50, OVERVIEW_HEIGHT // 2))
+    moved_to = strip.visible_range()
+    assert moved_to[1] < 81.0
+    _play(strip, 81.0, 82.0)
+    assert strip.visible_range() == moved_to
+    # Zooming out to the whole file and in again: still the user's view.
+    QTest.mouseDClick(strip, Qt.MouseButton.LeftButton, pos=QPoint(250, 60))
+    _wheel(strip, 100, 3)
+    _play(strip, 82.0, 83.0)
+    assert strip.visible_range() == zoomed_at
+
+
+def test_the_a_b_loop_jumping_back_is_playback_not_a_seek(strip: TimelineStrip) -> None:
+    strip.set_follow(True)
+    strip.set_loop(40.0, 52.0)
+    strip.set_position(46.0)
+    strip.zoom(0.1, anchor=46.0)  # 41 to 51 s
+    QTest.mouseClick(strip, Qt.MouseButton.LeftButton, pos=QPoint(325, OVERVIEW_HEIGHT // 2))
+    assert strip.visible_range() == pytest.approx((60.0, 70.0), abs=0.3)
+    looked_at = strip.visible_range()
+    _play(strip, 46.0, 51.96)
+    strip.set_position(40.0)  # the loop jumps back to its start
+    assert strip.visible_range() == looked_at
+    # Without the loop, the same jump is a seek, which brings following back.
+    strip.set_loop(None, 52.0)
+    _play(strip, 40.0, 51.96)
+    strip.set_position(40.0)
+    assert strip.visible_range() == pytest.approx((35.0, 45.0))
+    # Following, the loop's jump back shows its start.
+    strip.set_loop(40.0, 52.0)
+    strip.zoom(0.5, anchor=40.0)  # 5 s: 37.5 to 42.5 s
+    _play(strip, 40.0, 51.96)
+    strip.set_position(40.0)
+    start, end = strip.visible_range()
+    assert start < 40.0 < end
+
+
+def test_fast_playback_is_not_taken_for_seeks(strip: TimelineStrip) -> None:
+    strip.set_follow(True)
+    strip.set_speed(8.0)
+    strip.set_position(50.0)
+    strip.zoom(0.1, anchor=50.0)  # 45 to 55 s
+    _play(strip, 50.0, 54.5, step=1.5)
+    strip.set_position(56.0)  # past the right edge by more than a second: a page all the same
+    page = 56.0 - FOLLOW_MARGIN * 10
+    assert strip.visible_range() == pytest.approx((page, page + 10.0))
+    QTest.mouseClick(strip, Qt.MouseButton.LeftButton, pos=QPoint(125, OVERVIEW_HEIGHT // 2))
+    looked_at = strip.visible_range()
+    _play(strip, 56.0, 72.5, step=1.5)
+    assert strip.visible_range() == looked_at
 
 
 def test_lanes_draw_the_visible_range_and_only_when_shown(qtbot, strip: TimelineStrip) -> None:
@@ -161,10 +314,14 @@ def test_a_right_click_shows_the_menu_of_the_visible_lanes(strip: TimelineStrip)
 
     assert not right_click() and shown == []  # no lane is visible
     second.set_visible(True)
-    assert right_click() and shown == [["Three"]]
+    assert right_click() and shown == [["Three", "", "Follow playback"]]
     first.set_visible(True)
     right_click()
-    assert shown[-1] == ["One", "Two", "Three"]
+    assert shown[-1] == ["One", "Two", "Three", "", "Follow playback"]
+    first.set_visible(False)
+    second.set_menu_actions([])
+    right_click()
+    assert shown[-1] == ["Follow playback"]  # the strip's own, with any lane
     QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     assert not strip.findChildren(QMenu)  # each menu is thrown away after use
 
@@ -284,6 +441,34 @@ def test_a_slider_sets_the_lane_height_over_the_picture(qtbot, window, tmp_path)
     assert lanes.height() == pytest.approx(main.height() / 2)
     assert lanes.center().y() == pytest.approx(main.center().y())
     assert win.settings.value(KEY_LANE_HEIGHT, type=int) == 50
+
+
+def test_following_playback_is_remembered_and_playing_resumes_it(qtbot, window, tmp_path) -> None:
+    win, player, _feature = window
+    strip = win.timeline
+    player.finish_loading(tmp_path / "film.mkv", duration=600.0)
+    assert not strip.follows
+    strip.follow_action.trigger()
+    assert win.settings.value(KEY_TIMELINE_FOLLOW, type=bool)
+
+    player.report_position(100.0)
+    strip.zoom(0.05, anchor=100.0)  # 85 to 115 s
+    QTest.mouseClick(strip, Qt.MouseButton.LeftButton, pos=QPoint(strip.width() // 2, 8))
+    assert strip.visible_range()[0] > 100.0  # the user looks elsewhere
+    player.pause()
+    player.play()
+    start, end = strip.visible_range()
+    assert start < 100.0 < end
+    # The window tells the strip about the A–B loop and the speed.
+    player.set_ab_loop(10.0, 20.0)
+    player.set_speed(2.0)
+    assert strip._loop == (10.0, 20.0) and strip._speed == 2.0
+
+    other = MainWindow(
+        FakePlayer(), settings=win.settings, subtitles=SubtitleStore(player, tools=None)
+    )
+    qtbot.addWidget(other)
+    assert other.timeline.follows and other.timeline.follow_action.isChecked()
 
 
 def test_the_strip_under_a_video_hides_with_the_controls(window, tmp_path) -> None:

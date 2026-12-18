@@ -6,6 +6,16 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The zoomed waveform can follow playback: turn on **Follow playback**
+  with a right-click on the waveform. The view then turns a page whenever
+  playback reaches its right edge, and moves to where you seek. Moving or
+  zooming it by hand pauses following, so you can look elsewhere while
+  playback goes on, until the playhead is back in view, you seek or you
+  start playback. Off, as by default, a zoomed waveform now stays where
+  you put it; before, it moved on by itself only some of the time.
+
 ## [0.9.0] - 2026-12-18
 
 ### Added

@@ -92,6 +92,8 @@ KEY_PANELS = "window/panels"
 #: when it fills the picture area (ADR 0029).
 KEY_TIMELINE_HEIGHT = "timeline/height"
 KEY_LANE_HEIGHT = "timeline/lane_height"
+#: Whether a zoomed timeline strip follows playback (ADR 0029).
+KEY_TIMELINE_FOLLOW = "timeline/follow"
 #: The picture keeps at least this height when the strip under it is dragged up.
 MIN_VIDEO_HEIGHT = 80
 
@@ -643,11 +645,17 @@ class MainWindow(QMainWindow):
         player.speed_changed.connect(controls.set_speed)
         player.position_changed.connect(self._timeline.set_position)
         player.duration_changed.connect(self._timeline.set_duration)
+        player.paused_changed.connect(self._on_paused_changed)
+        player.ab_loop_changed.connect(self._timeline.set_loop)
+        player.speed_changed.connect(self._timeline.set_speed)
         player.media_info_changed.connect(self._place_timeline)
         self._timeline.seek_requested.connect(lambda seconds: player.seek(seconds))
         self._timeline.lanes_changed.connect(self._place_timeline)
         self._timeline.lane_height_changed.connect(
             lambda percent: self._settings.setValue(KEY_LANE_HEIGHT, percent)
+        )
+        self._timeline.follow_changed.connect(
+            lambda follow: self._settings.setValue(KEY_TIMELINE_FOLLOW, follow)
         )
         self._splitter.splitterMoved.connect(self._on_timeline_dragged)
 
@@ -697,6 +705,7 @@ class MainWindow(QMainWindow):
             self._settings.value(KEY_CLICK_TO_PAUSE, True, type=bool)
         )
         self._timeline.set_lane_height(self._settings.value(KEY_LANE_HEIGHT, 100, type=int))
+        self._timeline.set_follow(self._settings.value(KEY_TIMELINE_FOLLOW, False, type=bool))
         volume = self._settings.value(KEY_VOLUME, DEFAULT_VOLUME, type=int)
         muted = self._settings.value(KEY_MUTED, False, type=bool)
         self._player.set_volume(volume)
@@ -992,6 +1001,11 @@ class MainWindow(QMainWindow):
         saved = self._settings.value(KEY_TIMELINE_HEIGHT, STRIP_HEIGHT, type=int)
         height = max(MIN_STRIP_HEIGHT, min(saved, total - MIN_VIDEO_HEIGHT))
         self._splitter.setSizes([total - height, height])
+
+    def _on_paused_changed(self, paused: bool) -> None:
+        if not paused:
+            # Playing again brings a zoomed strip that follows playback back to the playhead.
+            self._timeline.resume_following()
 
     def _on_timeline_dragged(self, _position: int, _index: int) -> None:
         self._settings.setValue(KEY_TIMELINE_HEIGHT, self._timeline.height())
