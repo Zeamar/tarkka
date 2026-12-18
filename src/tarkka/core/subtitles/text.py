@@ -73,11 +73,12 @@ class NormalisedText:
         self.text = "".join(folded)
         self._origin = origin
 
-    def find_all(self, needle: str) -> list[tuple[int, int]]:
+    def find_all(self, needle: str, *, whole_word: bool = False) -> list[tuple[int, int]]:
         """Spans ``(start, end)`` in the *original* text where ``needle`` occurs.
 
         ``needle`` must already be normalised (see :func:`normalise_query`).
-        Overlapping occurrences are reported once.
+        Overlapping occurrences are reported once. With ``whole_word``, only
+        occurrences with no letter or digit right before or after them count.
         """
         if not needle:
             return []
@@ -85,6 +86,9 @@ class NormalisedText:
         start = self.text.find(needle)
         while start != -1:
             end = start + len(needle)
+            if whole_word and not is_whole_word(self.text, start, end):
+                start = self.text.find(needle, start + 1)
+                continue
             spans.append((self._origin[start], self._origin[end - 1] + 1))
             start = self.text.find(needle, end)
         return spans
@@ -93,3 +97,14 @@ class NormalisedText:
 def normalise_query(query: str) -> str:
     """Fold a search query the same way as :class:`NormalisedText` folds text."""
     return NormalisedText(query).text
+
+
+def is_whole_word(text: str, start: int, end: int) -> bool:
+    """True when ``text[start:end]`` has no letter or digit right before or after it.
+
+    Punctuation is a boundary, so a word followed by a Finnish ending after a
+    colon ("ST:llä") still counts as whole.
+    """
+    before = text[start - 1] if start > 0 else ""
+    after = text[end] if end < len(text) else ""
+    return not before.isalnum() and not after.isalnum()

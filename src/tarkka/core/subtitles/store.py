@@ -106,6 +106,8 @@ class SubtitleStore(QObject):
         self._tracks: dict[str, SubtitleTrack] = {}
         self._engine_tracks: list[SubtitleTrackInfo] = []
         self._problem = ""
+        #: The embedded tracks of the current media are still being read.
+        self._reading_embedded = False
         self._tokens: list[CancelToken] = []
         self._threads: list[threading.Thread] = []
         self._shut_down = False
@@ -149,6 +151,19 @@ class SubtitleStore(QObject):
             if track.engine_id == engine_id:
                 return track
         return None
+
+    @property
+    def loading(self) -> bool:
+        """True while the media's own tracks (embedded, subtitle files) are still being read.
+
+        Generated tracks do not count: they grow while a feature makes them.
+        """
+        if self._reading_embedded:
+            return True
+        return any(
+            track.status is TrackStatus.LOADING and track.kind is not TrackKind.GENERATED
+            for track in self._tracks.values()
+        )
 
     @property
     def problem(self) -> str:
@@ -253,6 +268,7 @@ class SubtitleStore(QObject):
         self._forget_screen_tracks()
         self._cancel_jobs()
         self._generation += 1  # results still on their way are dropped
+        self._reading_embedded = False
         self._media_path = None
         self._time_offset = 0.0
         self._tracks = {}
@@ -316,6 +332,7 @@ class SubtitleStore(QObject):
 
     def _start_embedded_job(self) -> None:
         assert self._media_path is not None
+        self._reading_embedded = True
         self._start_job(self._embedded_job, self._media_path)
 
     def _embedded_job(self, generation: int, token: CancelToken, path: Path) -> None:
@@ -444,6 +461,8 @@ class SubtitleStore(QObject):
     def _on_job_event(self, generation: int, kind: str, payload: Any) -> None:
         if self._shut_down or generation != self._generation:
             return
+        if kind in (_EXTRACTED, _FAILED, _PROBLEM):
+            self._reading_embedded = False  # each embedded job ends with one of these
         if kind == _PROBED:
             self._on_probed(payload)
         elif kind == _EXTRACTED:

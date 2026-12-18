@@ -4,13 +4,16 @@
 Matching is a case-insensitive substring match over the plain text of each
 cue (formatting removed, whitespace and line breaks collapsed). A substring
 match suits inflected languages: "talo" also finds "talossa" and "talojen".
+A query in double quotes is found only as a whole word: ``"art"`` finds
+"art" but not "party" (ADR 0040).
 """
 
 from __future__ import annotations
 
 import bisect
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from typing import Protocol
 
 from tarkka.core.subtitles.model import Cue, SubtitleTrack
 from tarkka.core.subtitles.text import normalise_query
@@ -18,6 +21,38 @@ from tarkka.core.subtitles.text import normalise_query
 #: Jumps from the hit navigation are compared with the playback position with
 #: this much slack, because a seek lands on a frame, not on the exact time.
 NAVIGATION_SLACK = 0.25
+
+
+#: Quotes that may open and close a whole-word query (straight and typographic).
+_OPENING_QUOTES = '"\u201c\u201d\u201e'
+_CLOSING_QUOTES = '"\u201c\u201d'
+
+
+@dataclass(frozen=True)
+class Query:
+    """What a search or a watched entry looks for."""
+
+    #: The text to find, normalised (see :func:`normalise_query`); "" finds nothing.
+    needle: str
+    #: Found only with no letter or digit right before or after it.
+    whole_word: bool = False
+
+
+def parse_query(query: str) -> Query:
+    """The query a user typed: in double quotes, a whole word; otherwise a substring."""
+    text = query.strip()
+    if len(text) >= 3 and text[0] in _OPENING_QUOTES and text[-1] in _CLOSING_QUOTES:
+        inner = normalise_query(text[1:-1])
+        if inner:
+            return Query(inner, whole_word=True)
+    return Query(normalise_query(text))
+
+
+class Timed(Protocol):
+    """Anything with a line start time to jump to, such as a :class:`SearchHit`."""
+
+    @property
+    def start(self) -> float: ...
 
 
 @dataclass(frozen=True)
@@ -48,17 +83,17 @@ def search(tracks: Iterable[SubtitleTrack], query: str) -> list[SearchHit]:
     """All cues of the searchable tracks that contain ``query``, in time order.
 
     Hits at the same time keep the order of ``tracks``. An empty query (after
-    normalisation) gives no hits.
+    normalisation) gives no hits. See :func:`parse_query` for quotes.
     """
-    needle = normalise_query(query)
-    if not needle:
+    parsed = parse_query(query)
+    if not parsed.needle:
         return []
     hits: list[SearchHit] = []
     for track in tracks:
         if not track.searchable:
             continue
         for index in range(len(track.cues)):
-            spans = track.folded(index).find_all(needle)
+            spans = track.folded(index).find_all(parsed.needle, whole_word=parsed.whole_word)
             if spans:
                 hits.append(SearchHit(track, index, tuple(spans)))
     hits.sort(key=lambda hit: hit.start)  # stable: track order breaks ties
@@ -70,7 +105,7 @@ def jump_target(start: float, pre_roll: float) -> float:
     return max(0.0, start - pre_roll)
 
 
-def next_hit(hits: list[SearchHit], position: float, pre_roll: float) -> int | None:
+def next_hit(hits: Sequence[Timed], position: float, pre_roll: float) -> int | None:
     """Index of the first hit whose jump target is after ``position``.
 
     Comparing jump targets rather than line starts makes repeated "next"
@@ -82,7 +117,7 @@ def next_hit(hits: list[SearchHit], position: float, pre_roll: float) -> int | N
     return index if index < len(hits) else None
 
 
-def previous_hit(hits: list[SearchHit], position: float, pre_roll: float) -> int | None:
+def previous_hit(hits: Sequence[Timed], position: float, pre_roll: float) -> int | None:
     """Index of the last hit whose jump target is before ``position``.
 
     While a hit is playing, "previous" first returns to the start of that
