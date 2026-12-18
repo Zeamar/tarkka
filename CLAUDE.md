@@ -23,8 +23,10 @@ PATH="$PWD/build/media/linux/out:$PATH" .venv/bin/tarkka  # with the built FFmpe
 ```
 
 The virtualenv is managed with `uv` (`uv pip install --python .venv/bin/python -e ".[dev]"`).
-CI pins ruff in `.github/requirements-lint.txt`; update the pin together with
-the local ruff, since formatting changes between versions.
+CI pins ruff in `ci/requirements-lint.txt`; update the pin together with
+the local ruff, since formatting changes between versions. Keep the pin out
+of `.github/`: Dependabot cannot open pull requests for files there
+(ADR 0030).
 
 ## Privacy (everything that goes into Git)
 

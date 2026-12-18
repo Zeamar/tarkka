@@ -177,8 +177,9 @@ got no checks at all, and a regression would have shown only at the next
 packaging change. `.github/workflows/tests.yml` runs the whole suite on
 Linux under Xvfb, set up like the Linux build job, for every pull request
 into `main`, every push to `main` and on demand, and checks the code with
-ruff. Ruff is pinned with hashes in `.github/requirements-lint.txt` to the
-version used locally, because its formatting changes between versions. The
+ruff. Ruff is pinned with hashes in `ci/requirements-lint.txt` (in
+`.github/` until 2026-12-18; ADR 0030) to the version used locally,
+because its formatting changes between versions. The
 workflow has no Windows job: Windows minutes count double, and the code
 that differs on Windows (FFmpeg processes, bundled files, loading libmpv)
 is what the packaging paths of the release workflow cover, so its Windows

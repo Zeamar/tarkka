@@ -34,9 +34,11 @@ updates:
         patterns: ["*"]
 
   # ruff for the Tests workflow; not bundled. Formatting changes between
-  # ruff versions, so the local ruff is updated with it.
+  # ruff versions, so the local ruff is updated with it. Its requirement
+  # files are in ci/, not .github/: GitHub refused Dependabot's pull request
+  # for a ruff update in .github/ (ADR 0030, follow-up 2026-12-18).
   - package-ecosystem: "uv"
-    directory: "/.github"
+    directory: "/ci"
     schedule:
       interval: "quarterly"
     cooldown:
