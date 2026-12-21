@@ -47,15 +47,17 @@ download instructions.
   bar; `F3`/`Shift+F3` jump between hits, starting 1.5 s early (adjustable)
   so you hear the lead-in. Search one track or all of them. Put a word in
   double quotes to find it only as a whole word: `"art"` finds "art" and
-  "art's" but not "party".
+  "art's" but not "party". Separate alternatives with `|`:
+  `"anna" | "antaa"` finds the lines with either word.
 - **Watched words** (Subtitles → Watched words…): a list of words and
   phrases, one per line, that Tarkka looks for in every file you open, in
   all its text tracks, also in speech transcripts and recognised text once
   you have made them. A passing mention of a subject you follow is then
   found without searching each file:
   - Words are found as the search finds them, also inside longer words
-    ("computer" finds "microcomputer"); quotes ask for whole words. A phrase
-    is found only as a whole: "Commodore 64" never matches a lone "64".
+    ("computer" finds "microcomputer"); quotes ask for whole words, and
+    alternatives joined with `|` make one entry. A phrase is found only as
+    a whole: "Commodore 64" never matches a lone "64".
   - Lines with watched words are marked in violet on the seek bar (hover a
     mark to see which word) and with a violet bar at the right edge of the
     transcript line.
@@ -73,9 +75,9 @@ download instructions.
   film or a podcast talks about. It follows the Transcript panel's track,
   also a transcript while it is being recognised.
   - Click a word to search for it in the Transcript panel, which comes to
-    the front; the Words tab keeps its place for the way back. A single
-    word is searched in quotes, as a whole word, so the hits are the lines
-    counted.
+    the front; the Words tab keeps its place for the way back. The word is
+    searched in quotes, as a whole word, and a group's forms (below) as
+    alternatives, so the hits are the lines counted.
   - Sort by count or alphabetically by clicking the column headers, and
     narrow the list with the filter field. The line at the bottom gives the
     number of words, of different words, of those listed, and the language.
@@ -90,11 +92,15 @@ download instructions.
   - **Group word forms** (on by default) counts the inflected forms of a
     word together, for the 35 languages Snowball stems: "tietokone",
     "tietokoneen" and "tietokoneessa" are one row, with its forms in the
-    tooltip, and a click searches for the beginning they share
-    ("tietokone"). Forms whose stem changes ("käsi", "käden") stay apart.
+    tooltip, and a click searches for exactly those forms
+    (`"tietokone" | "tietokoneen" | "tietokoneessa"`). The forms are joined
+    by rules for word endings, not by a dictionary, so now and then two
+    words share a row ("onni" and "onko") and forms whose stem changes
+    ("käsi", "käden") stay apart.
   - **Add to watched words** (right-click) adds the word, or a group's
-    shared beginning, to the watched words, without quotes so that it is
-    found in any form in other files.
+    forms joined with `|`, to the watched words, without quotes so that
+    longer forms are found too in other files. A form that contains
+    another is left out: "tietokone" also finds "tietokoneessa".
   - Words are runs of letters and digits, joined by a hyphen or an
     apostrophe ("VIC-20", "don't"); an ending after a colon counts with its
     word ("C64:llä" as "C64"), and one-letter words are left out. The words

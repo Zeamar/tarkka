@@ -699,7 +699,9 @@ features: SubtitleStore.add_track()   ┘                          │          
   over plain text, with whitespace and line breaks collapsed and case folded
   (`text.NormalisedText` maps matches back for highlighting). A query in
   double quotes (`parse_query()`) is found only as a whole word, with no
-  letter or digit right before or after it. `next_hit()` and
+  letter or digit right before or after it; `parse_alternatives()` splits a
+  query at `|` into such queries, and a line's spans from all of them are
+  merged for highlighting (`merge_spans()`). `next_hit()` and
   `previous_hit()` compare jump targets (line start minus pre-roll) with the
   position, so repeated presses move on even though a jump lands early.
 - Watched words (`core/subtitles/watch.py`,

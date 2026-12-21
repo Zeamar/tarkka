@@ -5,7 +5,8 @@ Matching is a case-insensitive substring match over the plain text of each
 cue (formatting removed, whitespace and line breaks collapsed). A substring
 match suits inflected languages: "talo" also finds "talossa" and "talojen".
 A query in double quotes is found only as a whole word: ``"art"`` finds
-"art" but not "party" (ADR 0040).
+"art" but not "party" (ADR 0040). A ``|`` separates alternatives:
+``"anna" | "antaa"`` finds the lines with either word.
 """
 
 from __future__ import annotations
@@ -23,6 +24,8 @@ from tarkka.core.subtitles.text import normalise_query
 NAVIGATION_SLACK = 0.25
 
 
+#: Separates the alternatives of a query.
+ALTERNATIVE = "|"
 #: Quotes that may open and close a whole-word query (straight and typographic).
 _OPENING_QUOTES = '"\u201c\u201d\u201e'
 _CLOSING_QUOTES = '"\u201c\u201d'
@@ -30,7 +33,7 @@ _CLOSING_QUOTES = '"\u201c\u201d'
 
 @dataclass(frozen=True)
 class Query:
-    """What a search or a watched entry looks for."""
+    """What a search or a watched entry looks for, or one of its alternatives."""
 
     #: The text to find, normalised (see :func:`normalise_query`); "" finds nothing.
     needle: str
@@ -46,6 +49,31 @@ def parse_query(query: str) -> Query:
         if inner:
             return Query(inner, whole_word=True)
     return Query(normalise_query(text))
+
+
+def parse_alternatives(query: str) -> tuple[Query, ...]:
+    """The alternatives of a query, separated by ``|``, each parsed by :func:`parse_query`.
+
+    Empty alternatives and repeats are left out; a query without ``|`` is
+    one alternative, and an empty one none.
+    """
+    alternatives: list[Query] = []
+    for part in query.split(ALTERNATIVE):
+        parsed = parse_query(part)
+        if parsed.needle and parsed not in alternatives:
+            alternatives.append(parsed)
+    return tuple(alternatives)
+
+
+def merge_spans(spans: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Spans in order, those that overlap joined into one."""
+    merged: list[tuple[int, int]] = []
+    for start, end in sorted(spans):
+        if merged and start < merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
 
 
 class Timed(Protocol):
@@ -83,18 +111,26 @@ def search(tracks: Iterable[SubtitleTrack], query: str) -> list[SearchHit]:
     """All cues of the searchable tracks that contain ``query``, in time order.
 
     Hits at the same time keep the order of ``tracks``. An empty query (after
-    normalisation) gives no hits. See :func:`parse_query` for quotes.
+    normalisation) gives no hits. See :func:`parse_query` for quotes and
+    :func:`parse_alternatives` for ``|``.
     """
-    parsed = parse_query(query)
-    if not parsed.needle:
+    alternatives = parse_alternatives(query)
+    if not alternatives:
         return []
     hits: list[SearchHit] = []
     for track in tracks:
         if not track.searchable:
             continue
         for index in range(len(track.cues)):
-            spans = track.folded(index).find_all(parsed.needle, whole_word=parsed.whole_word)
+            folded = track.folded(index)
+            spans = [
+                span
+                for alternative in alternatives
+                for span in folded.find_all(alternative.needle, whole_word=alternative.whole_word)
+            ]
             if spans:
+                if len(alternatives) > 1:
+                    spans = merge_spans(spans)
                 hits.append(SearchHit(track, index, tuple(spans)))
     hits.sort(key=lambda hit: hit.start)  # stable: track order breaks ties
     return hits
