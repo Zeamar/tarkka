@@ -105,6 +105,17 @@ it, so it was heard only now and then.
   of line would make scrolling slow. What plays between the two seeks is
   the stretch before the line, which is heard once, not twice.
 
+## Follow-up 2026-12-21: the player's controls take the keys too
+
+After typing a search, a click on the waveform or the seek bar left the
+keys in the search field, so `Space` typed a space instead of pausing;
+only the video and the lists took the focus away (found in the 0.10.0
+Windows check). The timeline strip and the control bar, with every
+control in it (feature indicators included), now give the keys back to
+the player when pressed, with any button. The panels' own controls (the
+options button, the equalizer) leave the focus where it is: they belong
+to the panel the user is working in.
+
 ## Consequences
 
 - A user who wants the frame exactly at a line can set the pre-roll to
