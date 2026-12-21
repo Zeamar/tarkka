@@ -16,6 +16,7 @@ from PySide6.QtGui import (
     QImage,
     QMouseEvent,
     QPainter,
+    QPalette,
     QWheelEvent,
 )
 from PySide6.QtTest import QSignalSpy, QTest
@@ -49,6 +50,7 @@ from tarkka.ui.timeline_strip import (
     FOLLOW_MARGIN,
     MIN_SPAN,
     OVERVIEW_HEIGHT,
+    PLAYHEAD_COLOUR,
     STRIP_HEIGHT,
     TimelineStrip,
 )
@@ -335,6 +337,46 @@ def test_marks_are_drawn_where_their_times_are(strip: TimelineStrip) -> None:
     assert image.pixelColor(150, 60) != QColor(255, 0, 0)
     strip.set_markers("test:", [])
     assert strip.grab().toImage().pixelColor(250, 60) != QColor(255, 0, 0)
+
+
+def test_the_playhead_stands_out_among_marks_of_any_colour(strip: TimelineStrip) -> None:
+    """A red line edged in the background's colour, with a triangle at each end."""
+    strip.add_lane(lambda *args: None).set_visible(True)
+    violet = QColor(170, 90, 230)
+    strip.set_range("test:", 40.0, 60.0, violet)  # marks all around the playhead
+    strip.set_position(50.0)  # x = 250: the line covers the columns 249 and 250
+    background = strip.palette().color(QPalette.ColorRole.Base)
+    red = PLAYHEAD_COLOUR
+    image = strip.grab().toImage()
+    middle = 48
+    line = [image.pixelColor(x, middle) for x in range(246, 254)]
+    assert line == [violet, violet, background, red, red, background, violet, violet]
+    for y in (3, 92):  # a triangle at the top and the bottom, wider than the line
+        assert image.pixelColor(248, y) == red and image.pixelColor(251, y) == red
+        assert image.pixelColor(245, y) != red
+
+    # The edge is the background's colour in a dark palette too.
+    palette = strip.palette()
+    palette.setColor(QPalette.ColorRole.Base, QColor(30, 30, 30))
+    strip.setPalette(palette)
+    image = strip.grab().toImage()
+    assert image.pixelColor(248, middle) == QColor(30, 30, 30)
+    assert image.pixelColor(249, middle) == red
+
+    # Zoomed, the overview's playhead has no triangles: it is only 16 pixels high.
+    strip.zoom(0.5, anchor=50.0)  # 25 s to 75 s: the playhead stays at x = 250
+    image = strip.grab().toImage()
+    top = round(strip.main_rect().top())
+    assert image.pixelColor(248, top + 3) == red
+    assert image.pixelColor(248, 3) == QColor(30, 30, 30)
+    assert image.pixelColor(249, 3) == red
+    # Nor has a main view too low for them.
+    strip.resize(WIDTH, 40)
+    image = strip.grab().toImage()
+    top = round(strip.main_rect().top())
+    assert strip.main_rect().height() < 21
+    assert image.pixelColor(248, top + 3) == QColor(30, 30, 30)
+    assert image.pixelColor(249, top + 3) == red
 
 
 # -- in the window ---------------------------------------------------------------------------
