@@ -32,7 +32,7 @@ from tarkka.core.timefmt import format_time, needs_hours
 #: Default colour of time markers (search hits and the like); readable on light and dark themes.
 MARKER_COLOUR = QColor(255, 160, 0)
 MARKER_WIDTH = 2
-#: Default colour of marked ranges; translucent, so the handle shows through.
+#: Default colour of marked ranges; translucent, so the groove shows through.
 RANGE_COLOUR = QColor(60, 190, 90, 110)
 #: A labelled marker this close to the cursor (pixels) shows its label.
 LABEL_DISTANCE = 4
@@ -218,15 +218,22 @@ class SeekSlider(QSlider):
         )
 
     def paintEvent(self, event: QPaintEvent) -> None:
-        # As QSlider draws itself (no tick marks), with the centred option.
+        # As QSlider draws itself (no tick marks), with the centred option,
+        # but the marks go between the groove and the handle: drawn over the
+        # handle, hundreds of them hid it.
         option = self._style_option()
-        option.subControls = QStyle.SubControl.SC_SliderGroove | QStyle.SubControl.SC_SliderHandle
-        style_painter = QStylePainter(self)
-        style_painter.drawComplexControl(QStyle.ComplexControl.CC_Slider, option)
-        style_painter.end()
-        if not (self._markers or self._ranges) or self.maximum() <= self.minimum():
-            return
-        painter = QPainter(self)
+        painter = QStylePainter(self)
+        option.subControls = QStyle.SubControl.SC_SliderGroove
+        painter.drawComplexControl(QStyle.ComplexControl.CC_Slider, option)
+        if (self._markers or self._ranges) and self.maximum() > self.minimum():
+            painter.save()
+            self._paint_marks(painter)
+            painter.restore()
+        option.subControls = QStyle.SubControl.SC_SliderHandle
+        painter.drawComplexControl(QStyle.ComplexControl.CC_Slider, option)
+        painter.end()
+
+    def _paint_marks(self, painter: QPainter) -> None:
         painter.setPen(Qt.PenStyle.NoPen)
         _option, groove, handle = self._geometry()
         # As tall as the handle: the widget itself is taller than it looks.
@@ -245,7 +252,6 @@ class SeekSlider(QSlider):
                 if x not in drawn:
                     drawn.add(x)
                     painter.drawRect(x - MARKER_WIDTH // 2, top, MARKER_WIDTH, height)
-        painter.end()
 
     def _paint_colour(self, colour: QColor) -> QColor:
         return colour if self.isEnabled() else colour.darker(160)

@@ -17,6 +17,11 @@ All notable changes are documented here. The format follows
   video gives the keys back to the player after typing in the search field
   or the Words panel's filter, as a click on the video already did: `Space`
   then plays and pauses rather than typing a space.
+- The current position on the waveform is a red line with an edge in the
+  background's colour and a small triangle at each end, easy to find
+  among hundreds of marks. It was a thin line in the theme's highlight
+  colour, often blue like the bookmarks. On the seek bar the handle is now
+  drawn over the marks, which hid it where they lay close together.
 
 ### Fixed
 

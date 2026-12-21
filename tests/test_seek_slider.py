@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 from PySide6.QtCore import QPoint, QRect, Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QProxyStyle,
     QSlider,
@@ -145,3 +146,17 @@ def test_the_slider_is_centred_in_the_tall_bar_with_any_style(qtbot) -> None:
     # Clicks still map along the whole width.
     qtbot.mouseClick(slider, Qt.MouseButton.LeftButton, pos=QPoint(200, 2))
     assert 40_000 < slider.value() < 60_000
+
+
+def test_the_handle_is_drawn_over_the_marks(qtbot) -> None:
+    """Hundreds of marks must not hide where playback is."""
+    slider = make_slider(qtbot)
+    slider.set_position(50.0)
+    magenta = QColor(255, 0, 255)
+    marks = [45.0 + step / 10 for step in range(101)]  # 45 s to 55 s, under the handle
+    slider.set_markers("test:", [*marks, 20.0], magenta)
+    _option, groove, handle = slider._geometry()
+    assert handle.contains(slider.x_for_value(50_000), groove.center().y())
+    image = slider.grab().toImage()
+    assert image.pixelColor(handle.center()) != magenta
+    assert image.pixelColor(slider.x_for_value(20_000), groove.center().y()) == magenta

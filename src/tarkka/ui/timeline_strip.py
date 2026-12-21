@@ -34,6 +34,7 @@ from PySide6.QtGui import (
     QPalette,
     QPen,
     QPixmap,
+    QPolygonF,
     QResizeEvent,
     QWheelEvent,
 )
@@ -66,6 +67,19 @@ FOLLOW_MARGIN = 0.1
 #: A jump of the position longer than this (seconds, times the playback
 #: speed when faster) is a seek, not playback.
 SEEK_JUMP = 1.0
+#: The playhead is a line of a colour that no mark uses, edged on both sides
+#: in the background's colour, so that it stands out from the waveform and
+#: from marks of any colour; in the main view a triangle at each end makes
+#: it easy to find among many marks (ADR 0029, follow-up 2026-12-21).
+PLAYHEAD_COLOUR = QColor(230, 30, 40)
+PLAYHEAD_WIDTH = 2
+#: Width of the edge on each side of the playhead's line.
+PLAYHEAD_EDGE = 1
+#: The triangles at the ends of the playhead: their width and height.
+PLAYHEAD_HEAD_WIDTH = 12
+PLAYHEAD_HEAD_HEIGHT = 7
+#: Width of the triangles' outline, in the background's colour.
+PLAYHEAD_HEAD_OUTLINE = 1.5
 
 
 @dataclass(frozen=True)
@@ -427,10 +441,12 @@ class TimelineStrip(QWidget):
         main = self.main_rect()
         self._paint_lanes(painter, "main", self.lanes_rect(), start, end)
         self._paint_marks(painter, main, start, end)
+        self._paint_playhead(painter, main, start, end, heads=True)
         if self.zoomed:
             overview = self.overview_rect()
             self._paint_lanes(painter, "overview", overview, 0.0, self._duration)
             self._paint_marks(painter, overview, 0.0, self._duration)
+            self._paint_playhead(painter, overview, 0.0, self._duration, heads=False)
             frame = QRectF(
                 _x_for(start, overview.width(), 0.0, self._duration),
                 overview.top(),
@@ -491,12 +507,39 @@ class TimelineStrip(QWidget):
                         QRectF(x - MARKER_WIDTH / 2, rect.top(), MARKER_WIDTH, rect.height()),
                         markers.colour,
                     )
-        if start <= self._position <= end:
-            x = _x_for(self._position, width, start, end)
-            painter.fillRect(
-                QRectF(x - 1, rect.top(), 2, rect.height()),
-                self.palette().color(QPalette.ColorRole.Highlight),
+
+    def _paint_playhead(
+        self, painter: QPainter, rect: QRectF, start: float, end: float, *, heads: bool
+    ) -> None:
+        """The playhead over the marks, with a triangle at each end if ``heads``."""
+        if not start <= self._position <= end:
+            return
+        x = round(_x_for(self._position, rect.width(), start, end))
+        edge = self.palette().color(QPalette.ColorRole.Base)
+        left = x - PLAYHEAD_WIDTH / 2
+        painter.fillRect(
+            QRectF(
+                left - PLAYHEAD_EDGE, rect.top(), PLAYHEAD_WIDTH + 2 * PLAYHEAD_EDGE, rect.height()
+            ),
+            edge,
+        )
+        painter.fillRect(QRectF(left, rect.top(), PLAYHEAD_WIDTH, rect.height()), PLAYHEAD_COLOUR)
+        if not heads or rect.height() < 3 * PLAYHEAD_HEAD_HEIGHT:
+            return  # triangles would cover most of a view this low
+        half = PLAYHEAD_HEAD_WIDTH / 2
+        inset = PLAYHEAD_HEAD_OUTLINE / 2  # the outline stays inside the view
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(QPen(edge, PLAYHEAD_HEAD_OUTLINE))
+        painter.setBrush(PLAYHEAD_COLOUR)
+        for base, tip in (
+            (rect.top() + inset, rect.top() + inset + PLAYHEAD_HEAD_HEIGHT),
+            (rect.bottom() - inset, rect.bottom() - inset - PLAYHEAD_HEAD_HEIGHT),
+        ):
+            painter.drawPolygon(
+                QPolygonF([QPointF(x - half, base), QPointF(x + half, base), QPointF(x, tip)])
             )
+        painter.restore()
 
     def _paint_hover(self, painter: QPainter, main: QRectF) -> None:
         assert self._hover_x is not None

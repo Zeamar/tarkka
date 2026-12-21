@@ -274,3 +274,41 @@ Consequences:
   to seeks out of view.
 - Nothing marks following as paused; the playhead being out of view
   shows it, in the overview too.
+
+## Follow-up 2026-12-21: a playhead that stands out
+
+In the 0.10.0 check on Windows, the playhead was hard to find on a long
+recording with hundreds of watched-word marks. It was a 2-pixel line in
+the palette's highlight colour, Windows' accent blue, among violet marks,
+blue bookmarks and the near-black waveform of a light theme. On the seek
+bar the handle was hidden altogether where the marks lay close together,
+because they were drawn over it.
+
+- **The playhead is red (230, 30, 40), a colour that no mark uses,**
+  rather than the highlight colour. Windows lets the user choose the
+  accent colour, and it can be violet, blue or green like the marks.
+- **An edge of the background's colour** (the palette's `Base`), one
+  pixel on each side, keeps the line apart from whatever lies under it:
+  the waveform, drawn in the text colour, and marks of any colour. Over
+  the plain background the edge disappears and the red line stands alone.
+  The line stays 2 pixels wide, 4 with its edges; an even width is centred
+  on its time within half a pixel, which no one can see.
+- **A triangle at each end** (12 × 7 pixels, outlined in the
+  background's colour) makes the line easy to find among many lines of
+  the same width. The overview, 16 pixels high, and a main view lower
+  than three triangles get the line alone.
+- Red is close to the orange of search hits; the edge and the triangles
+  tell them apart. Three designs were drawn from the real widget, with a
+  waveform and a few hundred marks in light and dark palettes, and
+  compared: the highlight colour with the edge, the same with triangles,
+  and red with both. Red with both stood out best.
+- **The seek bar draws its handle over the marks.** The style draws the
+  groove, then Tarkka draws the marks, and then the style draws the
+  handle (two `drawComplexControl` calls with one sub-control each), so
+  the handle shows where playback is however many marks lie under it.
+
+Consequences:
+
+- The playhead's colour no longer follows the theme. A theme setting, an
+  idea for later, could let the user choose it along with the marks'
+  colours.
