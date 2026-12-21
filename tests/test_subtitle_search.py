@@ -6,7 +6,15 @@ from __future__ import annotations
 import pytest
 
 from tarkka.core.subtitles.model import Cue, SubtitleTrack, TrackKind, TrackStatus, merge_repeats
-from tarkka.core.subtitles.search import jump_target, next_hit, previous_hit, search
+from tarkka.core.subtitles.search import (
+    jump_target,
+    merge_spans,
+    next_hit,
+    parse_alternatives,
+    parse_query,
+    previous_hit,
+    search,
+)
 
 
 def make_track(lines: list[str], *, key: str = "t", language: str = "", step: float = 10.0):
@@ -159,3 +167,20 @@ def test_a_quoted_query_finds_whole_words_only() -> None:
     assert [hit.cue_index for hit in hits] == [1, 2, 3]
     assert hits[2].spans == ((1, 4),)  # the word, without the quotes around it
     assert [hit.cue_index for hit in search([track], "“art”")] == [1, 2, 3]
+
+
+def test_alternatives_find_lines_with_any_of_them() -> None:
+    track = make_track(["Anna se", "annakaan", "Hanna antaa", "ihan", "antako ja anna"])
+    hits = search([track], '"anna" | "antako" | "antaa"')
+    assert [hit.cue_index for hit in hits] == [0, 2, 4]
+    assert hits[2].spans == ((0, 6), (10, 14))  # in order, whatever the order of the query
+    # Overlapping alternatives mark the text once.
+    assert search([track], "ann | anna")[0].spans == ((0, 4),)
+    # Empty alternatives and repeats are left out; a lone "|" finds nothing.
+    assert parse_alternatives(" talo || TALO |") == (parse_query("talo"),)
+    assert parse_alternatives("talo") == (parse_query("talo"),)
+    assert search([track], "|") == []
+
+
+def test_merge_spans() -> None:
+    assert merge_spans([(5, 8), (0, 2), (1, 3), (8, 9), (6, 7)]) == [(0, 3), (5, 8), (8, 9)]

@@ -4,7 +4,8 @@
 An entry is matched like a search query (:func:`~tarkka.core.subtitles.search.parse_query`):
 case and formatting do not matter, a phrase is found only as a whole and
 never across two lines, and an entry is found anywhere in a word unless it
-stands in double quotes, which ask for a whole word (ADR 0040).
+stands in double quotes, which ask for a whole word (ADR 0040). Alternatives
+separated by ``|`` make one entry, found where any of them is.
 
 :class:`WordWatcher` follows a :class:`~tarkka.core.subtitles.store.SubtitleStore`
 and matches each text track as it becomes ready or grows, a part of a track
@@ -26,7 +27,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from tarkka.core.subtitles.model import SubtitleTrack, TrackStatus
-from tarkka.core.subtitles.search import Query, parse_query
+from tarkka.core.subtitles.search import ALTERNATIVE, Query, parse_alternatives, parse_query
 from tarkka.core.subtitles.store import SubtitleStore
 from tarkka.core.subtitles.text import is_whole_word
 
@@ -47,29 +48,34 @@ class WatchEntry:
 
     #: The entry as written, quotes included; searching for it finds the same lines.
     text: str
-    query: Query = field(compare=False)
+    #: Its alternatives, at least one.
+    queries: tuple[Query, ...] = field(compare=False)
 
     @property
     def label(self) -> str:
         """The entry for display: without quotes, whitespace collapsed."""
-        text = " ".join(self.text.split())
-        if self.query.whole_word:
-            return " ".join(text[1:-1].split())
-        return text
+        labels: list[str] = []
+        for part in self.text.split(ALTERNATIVE):
+            text = " ".join(part.split())
+            if parse_query(text).whole_word:
+                text = " ".join(text[1:-1].split())
+            if text:
+                labels.append(text)
+        return f" {ALTERNATIVE} ".join(labels)
 
 
 def parse_watch_list(text: str | Iterable[str]) -> list[WatchEntry]:
     """Entries from the list's text, one per line; blank lines and repeats are left out."""
     lines = text.splitlines() if isinstance(text, str) else text
     entries: list[WatchEntry] = []
-    seen: set[Query] = set()
+    seen: set[frozenset[Query]] = set()
     for line in lines:
         written = line.strip()
-        query = parse_query(written)
-        if not query.needle or query in seen:
+        queries = parse_alternatives(written)
+        if not queries or frozenset(queries) in seen:
             continue
-        seen.add(query)
-        entries.append(WatchEntry(written, query))
+        seen.add(frozenset(queries))
+        entries.append(WatchEntry(written, queries))
     return entries
 
 
@@ -138,6 +144,12 @@ class FoldedLines:
             start = text.find(needle, end)
         return lines
 
+    def lines_with_any(self, queries: Sequence[Query]) -> list[int]:
+        """Indices of the lines where any of the queries is found, in order."""
+        if len(queries) == 1:
+            return self.lines_with(queries[0])
+        return sorted({line for query in queries for line in self.lines_with(query)})
+
 
 def find_watched(
     track: SubtitleTrack, entries: Sequence[WatchEntry], first: int = 0, stop: int | None = None
@@ -149,7 +161,7 @@ def find_watched(
     folded = FoldedLines([cue.plain for cue in cues])
     found: dict[int, list[WatchEntry]] = {}
     for entry in entries:
-        for line in folded.lines_with(entry.query):
+        for line in folded.lines_with_any(entry.queries):
             found.setdefault(line, []).append(entry)
     order = {entry: number for number, entry in enumerate(entries)}
     return [

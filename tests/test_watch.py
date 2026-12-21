@@ -10,7 +10,7 @@ import pytest
 
 from tarkka.core.subtitles import watch as watch_module
 from tarkka.core.subtitles.model import Cue, SubtitleTrack, TrackKind, TrackStatus
-from tarkka.core.subtitles.search import parse_query, search
+from tarkka.core.subtitles.search import parse_alternatives, parse_query, search
 from tarkka.core.subtitles.store import SubtitleStore
 from tarkka.core.subtitles.watch import (
     FoldedLines,
@@ -48,10 +48,23 @@ def test_the_list_has_one_entry_per_line() -> None:
     assert [entry.label for entry in entries] == [
         "Commodore 64", "computer", "ST", "Amiga", "ST", '""',
     ]  # fmt: skip
-    assert [entry.query.whole_word for entry in entries] == [
+    assert [entry.queries[0].whole_word for entry in entries] == [
         False, False, True, True, False, False,
     ]  # fmt: skip
     assert parse_watch_list(["tietokone", "  "]) == parse_watch_list("tietokone")
+
+
+def test_alternatives_make_one_entry() -> None:
+    entries = parse_watch_list(['"anna" |  antako ', "antako | anna", 'antako|"anna"', "|", "a ||"])
+    assert [entry.text for entry in entries] == ['"anna" |  antako', "antako | anna", "a ||"]
+    assert [entry.label for entry in entries] == ["anna | antako", "antako | anna", "a"]
+    assert entries[0].queries == parse_alternatives('"anna"|antako')
+    track = make_track(["Anna se.", "Annakaan ei.", "Hanna", "antakoon", "muuta"])
+    hits = find_watched(track, entries[:1])
+    assert [(hit.cue_index, hit.label) for hit in hits] == [
+        (0, "anna | antako"),
+        (3, "anna | antako"),  # "antako" without quotes is found inside "antakoon"
+    ]
 
 
 def test_quotes_make_a_whole_word_query() -> None:
@@ -137,6 +150,8 @@ def test_folded_lines_map_matches_back_to_lines() -> None:
     folded = FoldedLines(["abc", "", "ABC abc"])
     assert folded.lines_with(parse_query("abc")) == [0, 2]  # each line once
     assert folded.lines_with(parse_query("")) == []
+    assert folded.lines_with_any(parse_alternatives("ab | abc")) == [0, 2]
+    assert folded.lines_with_any(parse_alternatives('"" | c')) == [0, 2]
 
 
 def test_matching_a_long_track_is_quick() -> None:

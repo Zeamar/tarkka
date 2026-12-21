@@ -18,6 +18,8 @@ from tarkka.core.subtitles.words import (
     STOP_LANGUAGES,
     Cancelled,
     WordCounter,
+    WordEntry,
+    WordForm,
     count_track,
     count_words,
     snowball_language,
@@ -178,8 +180,9 @@ def test_common_words_are_hidden_and_forms_grouped() -> None:
         ("uusi", 1),
     ]
     assert entries[0].keys == ("tietokone", "tietokoneella", "tietokoneessa")
-    assert entries[0].query == "Tietokone"  # the beginning every form shares
-    assert entries[0].watch_text == "Tietokone"
+    # Each form as a whole word: the hits are the lines counted.
+    assert entries[0].query == '"Tietokone" | "Tietokoneella" | "tietokoneessa"'
+    assert entries[0].watch_text == "Tietokone"  # finds the longer forms too
     single = next(entry for entry in entries if entry.spelling == "hieno")
     assert single.query == '"hieno"'  # a whole word: the hits are the lines counted
     assert single.watch_text == "hieno"
@@ -226,7 +229,19 @@ def test_a_groups_tooltip_names_its_forms() -> None:
         "Tietokoneella (1)",
         "tietokoneessa (1)",
     ]
-    assert tip.endswith("Click to search for Tietokone")
+    assert tip.endswith("Click to search for all 3 forms")
+
+
+def test_a_group_is_searched_and_watched_by_its_forms() -> None:
+    # Snowball's Finnish stemmer gives all three the stem "an", which as a
+    # substring would also find "ihan", "liian" and "varmaan".
+    forms = (WordForm("anna", "Anna", 9), WordForm("annakaan", "annakaan", 2),
+             WordForm("antako", "antako", 1))  # fmt: skip
+    entry = WordEntry(forms, 12)
+    assert entry.query == '"Anna" | "annakaan" | "antako"'
+    assert entry.watch_text == "Anna | antako"  # "Anna" finds "annakaan"
+    alone = WordEntry(forms[2:], 1)
+    assert (alone.query, alone.watch_text) == ('"antako"', "antako")
 
 
 # -- the worker ------------------------------------------------------------------
@@ -324,7 +339,7 @@ def test_clicking_a_word_asks_for_a_search(qtbot, make_panel) -> None:
     panel.search_requested.connect(asked.append)
     rect = view.visualRect(panel.model.index(0, WORD_COLUMN))
     QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=rect.center())
-    assert asked == ["Tietokone"]
+    assert asked == ['"Tietokone" | "Tietokoneella" | "tietokoneessa"']
 
 
 def test_the_headers_sort_by_count_or_alphabetically(qtbot, make_panel, settings) -> None:
@@ -371,6 +386,8 @@ def test_a_word_can_be_hidden_and_shown_again(qtbot, make_panel, settings) -> No
     menu = panel.context_menu(panel.model.index(1, WORD_COLUMN))  # pelattiin
     texts = [action.text() for action in menu.actions()]
     assert texts[:3] == ['Search for "pelattiin"', "Add to watched words", "Hide this word"]
+    group = panel.context_menu(panel.model.index(0, WORD_COLUMN))  # Tietokone, 3 forms
+    assert group.actions()[0].text() == "Search for all 3 forms"
     menu.actions()[2].trigger()
     assert ("pelattiin", 2) not in listed(panel)
     assert settings.value(KEY_HIDDEN) == "pelattiin"
@@ -511,7 +528,7 @@ def test_the_words_tab_counts_when_chosen_and_searches_in_the_transcript(qtbot, 
     words_dock.raise_()
     qtbot.waitUntil(lambda: words_panel.count is not None)
     words_panel.choose(0)
-    assert transcript._search.text() == "Tietokone"
+    assert transcript._search.text() == '"Tietokone" | "Tietokoneella" | "tietokoneessa"'
     assert [hit.cue_index for hit in transcript.hits] == [0, 1, 2]
     qtbot.waitUntil(lambda: not transcript.visibleRegion().isEmpty())
     assert words_panel.visibleRegion().isEmpty()  # behind the transcript again
@@ -526,6 +543,10 @@ def test_add_to_watched_words_extends_the_list(qtbot, window) -> None:
     feature.watch_word("tietokone")
     assert message(win) == "Already watched: tietokone"
     assert settings.value(f"features/transcript/{KEY_WATCH_LIST}") == "Amiga\nTietokone"
+    feature.watch_word("Anna | antako")
+    feature.watch_word("antako|anna")  # the same alternatives
+    assert message(win) == "Already watched: antako|anna"
+    feature.set_watch_list("Amiga\nTietokone", True)
 
     feature.set_watch_list(feature.watch_list_text, False)
     feature.watch_word("C64")

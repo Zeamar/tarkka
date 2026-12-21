@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import contextlib
 import logging
-import os
 import re
 import threading
 import unicodedata
@@ -37,6 +36,7 @@ from functools import cache
 from PySide6.QtCore import QLocale, QObject, Qt, Signal, Slot
 
 from tarkka import resources
+from tarkka.core.subtitles.search import ALTERNATIVE
 
 log = logging.getLogger(__name__)
 
@@ -155,38 +155,28 @@ class WordEntry:
 
     @property
     def query(self) -> str:
-        """What a click searches for.
+        """What a click searches for: each form as a whole word, in quotes.
 
-        One form is searched as a whole word, in quotes, so that the hits are
-        the lines counted. The forms of a group are searched by the longest
-        beginning they share, which the substring search finds in each.
+        The hits are then the lines the forms were counted in. A group's forms
+        are alternatives (``"anna" | "annakaan"``): the beginning they share
+        would also find other words, as the stemmer joins forms by rules, not
+        by a dictionary ("anna" and "antako" share only "an").
         """
-        if len(self.forms) == 1:
-            return f'"{self.spelling}"'
-        stem = self.shared_beginning
-        return stem if stem else f'"{self.spelling}"'
+        return f" {ALTERNATIVE} ".join(f'"{form.spelling}"' for form in self.forms)
 
     @property
     def watch_text(self) -> str:
-        """The entry for the watch list: the word or the group's shared beginning.
+        """The entry for the watch list: the word, or a group's forms as alternatives.
 
-        Without quotes, so that other inflected forms are found in other files.
+        Without quotes, so that longer inflected forms are found in other
+        files too. A form that contains another of the group is left out:
+        the shorter one finds it ("tietokone" finds "tietokoneessa").
         """
-        if len(self.forms) == 1:
-            return self.spelling
-        return self.shared_beginning or self.spelling
-
-    @property
-    def shared_beginning(self) -> str:
-        """The longest beginning all forms share (two characters at least), or ""."""
-        prefix = os.path.commonprefix(list(self.keys))  # noqa: RUF071 - characters, not paths
-        if len(prefix) < 2:
-            return ""
-        spelling = self.spelling
-        folded = spelling.casefold().translate(_FOLD)
-        if len(folded) == len(spelling) and folded.startswith(prefix):
-            return spelling[: len(prefix)]  # in the shown spelling, "Amiga" rather than "amiga"
-        return prefix
+        kept: list[WordForm] = []
+        for form in sorted(self.forms, key=lambda form: len(form.key)):
+            if not any(shorter.key in form.key for shorter in kept):
+                kept.append(form)
+        return f" {ALTERNATIVE} ".join(form.spelling for form in self.forms if form in kept)
 
 
 # -- counting ----------------------------------------------------------------------

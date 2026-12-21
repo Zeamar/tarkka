@@ -13,7 +13,7 @@ from __future__ import annotations
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QDialog
 
-from tarkka.core.subtitles.search import parse_query
+from tarkka.core.subtitles.search import parse_alternatives
 from tarkka.core.subtitles.watch import WordWatcher, parse_watch_list
 from tarkka.features.api import Feature, FeatureContext, PanelArea
 from tarkka.features.transcript.delegates import WATCH_COLOUR
@@ -127,10 +127,11 @@ class TranscriptFeature(Feature):
     def watch_word(self, text: str) -> None:
         """Add a word to the watch list, keeping whether watching is on."""
         assert self._context is not None and self.watcher is not None
-        query = parse_query(text)
-        if not query.needle:
+        queries = frozenset(parse_alternatives(text))
+        if not queries:
             return
-        if any(entry.query == query for entry in parse_watch_list(self.watch_list_text)):
+        watched = parse_watch_list(self.watch_list_text)
+        if any(frozenset(entry.queries) == queries for entry in watched):
             self._context.show_message(f"Already watched: {text}", timeout_ms=3000)
             return
         current = self.watch_list_text.rstrip()

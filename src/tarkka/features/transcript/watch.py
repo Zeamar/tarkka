@@ -36,7 +36,8 @@ DIALOG_HINT = (
     "One word or phrase per line. Case does not matter, and an entry is also found "
     'inside longer words: "computer" finds "computers" and "microcomputer". Put an '
     'entry in double quotes to find it only as a whole word: "art" in quotes finds '
-    '"art" but not "party".'
+    '"art" but not "party". Alternatives joined with | count as one entry: '
+    '"anna" | "antaa".'
 )
 
 

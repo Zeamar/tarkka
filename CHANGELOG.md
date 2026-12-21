@@ -6,6 +6,19 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A search can list alternatives separated by `|`: `"anna" | "antaa"`
+  finds the lines with either word. A watched entry can hold them too.
+
+### Fixed
+
+- A click on a group of word forms in the Words panel searches for
+  exactly those forms. It searched for the beginning they share, which in
+  Finnish is often a short piece such as "an" that is found inside many
+  other words: 406 lines for a group of 12. **Add to watched words** adds
+  a group's forms too, rather than that beginning.
+
 ## [0.10.0] - 2026-12-21
 
 ### Added

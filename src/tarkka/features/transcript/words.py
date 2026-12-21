@@ -215,8 +215,15 @@ def entry_tooltip(entry: WordEntry, hidden: Collection[str] = ()) -> str:
             lines.append("Hidden by you")
         else:
             lines.append("A common word")
-    lines.append(f"Click to search for {entry.query}")
+    lines.append(f"Click to search for {search_subject(entry)}")
     return "\n".join(lines)
+
+
+def search_subject(entry: WordEntry) -> str:
+    """What a click on the row searches for, in words: the word, or a group's forms."""
+    if len(entry.forms) > 1:
+        return f"all {len(entry.forms)} forms"
+    return entry.query
 
 
 class FilterField(QLineEdit):
@@ -667,7 +674,7 @@ class WordsPanel(QWidget):
         menu.setToolTipsVisible(True)
         if index.isValid():
             entry = self._model.entry(index.row())
-            search = menu.addAction(f"Search for {entry.query}")
+            search = menu.addAction(f"Search for {search_subject(entry)}")
             search.triggered.connect(lambda: self.search_requested.emit(entry.query))
             watch = menu.addAction("Add to watched words")
             watch.setToolTip(f"Look for {entry.watch_text} in every file")

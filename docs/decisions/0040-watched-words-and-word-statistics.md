@@ -308,7 +308,7 @@ cached tracks:
   quotes, so that the hits are the lines it was counted in rather than
   also longer words ("art" in "party"). Add to watched words adds the word
   or the shared beginning without quotes, so that other files' inflected
-  forms are found.
+  forms are found. (Groups changed in the follow-up of 2026-12-21.)
 - **Counted when seen.** The pure-Python stemmer holds the GIL for its
   60 to 80 ms, and a growing transcript would be counted at every pause,
   so the panel counts only while it is on screen. A dock that is a tab
@@ -316,3 +316,49 @@ cached tracks:
   and counts when its tab is chosen.
 - **No key.** Every free single key is taken or near one (`W` shows the
   waveform), so the panel is opened from the View menu or its tab.
+
+## Follow-up 2026-12-21: a group is searched by its forms
+
+The Windows check of 0.10.0 found a group's click finding far more
+than the group: "Anna" (forms "Anna", "annakaan", "antako") searched for
+"an" and found 406 lines of a Finnish film's subtitles for the group's 12.
+Measured on those subtitles (912 lines, 332 groups in the default view),
+in 72 groups a click found more than one and a half times the group's own
+lines. Snowball's Finnish stemmer cuts short words down to two or three
+letters ("anna", "antako" → "an"; "onni", "onko" → "on"), and so short a
+beginning is found inside many words ("ihan", "liian", "varmaan"). A
+longer beginning helps less than it seems: 16 of the 98 groups whose
+forms share five letters still over-matched, and "Minähän" with
+"minäkin" share "Minä", found in 101 lines for their 2.
+
+- **Alternatives in a query.** The search takes alternatives separated
+  by `|`, each read as before (quotes for a whole word); a line is a hit
+  when any of them is found, and the spans of all of them are merged for
+  highlighting. A watched entry may hold alternatives as well and counts
+  as one entry, so that an entry is still matched like a search query.
+- **A group is searched by its forms**, each in quotes:
+  `"Anna" | "annakaan" | "antako"`. The hits are exactly the lines the
+  group was counted in, whether or not the stemmer joined the right words,
+  and the search field shows what was searched. The tooltip and the
+  context menu say "all 3 forms" rather than spelling the query out; the
+  measured film's largest group has 10 forms.
+- **Add to watched words** adds a group's forms without quotes, joined by
+  `|`, so that longer forms are still found in other files. A form that
+  contains another of the group is left out ("tietokone" finds
+  "tietokoneessa"), which turns a well-formed group back into one word.
+
+Alternatives considered:
+
+1. Correcting groups by hand, a list of exceptions per language: endless,
+   and every exception a guess about words the list has not seen.
+2. A hidden set of words behind the click, with the field showing the
+   group's name: the field would show a query that finds other lines when
+   typed again.
+3. A dictionary-based analyser, such as Voikko for Finnish, which knows
+   that "anna" is a form of "antaa" and "onni" not one of "olla": better
+   groups, but a native library and dictionary per language, a decision
+   of its own. The alternatives syntax would serve it unchanged.
+
+Consequence: `|` in a search or a watched entry always separates
+alternatives, so a literal "|" can no longer be searched for; subtitles
+hardly contain one.
