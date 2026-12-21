@@ -658,6 +658,10 @@ class MainWindow(QMainWindow):
             lambda follow: self._settings.setValue(KEY_TIMELINE_FOLLOW, follow)
         )
         self._splitter.splitterMoved.connect(self._on_timeline_dragged)
+        # A click on the player's controls, like one on the video, takes the
+        # keys from a panel's text field.
+        self._timeline.pressed.connect(self._give_keys_to_player)
+        controls.pressed.connect(self._give_keys_to_player)
 
         controls.play_pause_clicked.connect(player.toggle_pause)
         controls.stop_clicked.connect(player.stop)
@@ -1033,10 +1037,17 @@ class MainWindow(QMainWindow):
         if not self._layout_restored and not self._default_layout_applied:
             self._default_layout_applied = True
             self._apply_default_panel_sizes()
-        # Keyboard focus on the video, not on a panel's input field, so that
-        # single-key shortcuts such as Space work from the start.
-        if self.focusWidget() is None or self.focusWidget() is not self.video_area.video_widget:
-            self.video_area.video_widget.setFocus(Qt.FocusReason.OtherFocusReason)
+        self._give_keys_to_player()  # so that Space and the other keys work from the start
+
+    def _give_keys_to_player(self) -> None:
+        """Put the keyboard focus on the video, out of a panel's text field.
+
+        Single-key shortcuts such as Space then reach the player rather than
+        typing into the search field.
+        """
+        video = self.video_area.video_widget
+        if self.focusWidget() is not video:
+            video.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def _apply_default_panel_sizes(self) -> None:
         horizontal_areas = (

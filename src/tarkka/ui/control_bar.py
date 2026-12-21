@@ -7,7 +7,7 @@ updated through its setters, which keeps it independent of the engine.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSignalBlocker, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtGui import QActionGroup, QColor, QFontDatabase, QFontMetrics, QIcon
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenu, QSlider, QStyle, QToolButton, QWidget
 
@@ -33,6 +33,9 @@ class ControlBar(QWidget):
     fullscreen_clicked = Signal()
     #: A playback speed chosen from the speed menu.
     speed_requested = Signal(float)
+    #: A mouse button went down on the bar or one of its controls; the window
+    #: then gives the keys back to the player.
+    pressed = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -135,6 +138,11 @@ class ControlBar(QWidget):
         layout.addWidget(self._volume_slider)
         layout.addWidget(self._subtitles_button)
         layout.addWidget(self._fullscreen_button)
+        self.installEventFilter(self)
+        for index in range(layout.count()):
+            widget = layout.itemAt(index).widget()
+            if widget is not None:
+                widget.installEventFilter(self)
 
         self.set_paused(True)
         self.set_speed(NORMAL_SPEED)
@@ -143,9 +151,15 @@ class ControlBar(QWidget):
     def add_feature_widget(self, widget: QWidget) -> None:
         """Add a feature's indicator after the volume slider (and earlier ones)."""
         widget.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        widget.installEventFilter(self)
         layout = self.layout()
         assert isinstance(layout, QHBoxLayout)
         layout.insertWidget(layout.indexOf(self._subtitles_button), widget)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.MouseButtonPress:
+            self.pressed.emit()
+        return super().eventFilter(watched, event)
 
     @property
     def seek_slider(self) -> SeekSlider:

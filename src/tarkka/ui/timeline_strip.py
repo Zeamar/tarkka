@@ -23,7 +23,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
     QAction,
     QColor,
@@ -114,6 +114,9 @@ class TimelineStrip(QWidget):
     lane_height_changed = Signal(int)
     #: Follow playback was turned on or off.
     follow_changed = Signal(bool)
+    #: A mouse button went down on the strip or its height slider; the window
+    #: then gives the keys back to the player.
+    pressed = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -163,6 +166,8 @@ class TimelineStrip(QWidget):
         self._height_slider.setToolTip("Waveform height")
         self._height_slider.valueChanged.connect(self._on_lane_height)
         self._height_slider.hide()
+        self.installEventFilter(self)
+        self._height_slider.installEventFilter(self)
         self.set_fills_area(False)
 
     # -- lanes -------------------------------------------------------------------
@@ -514,6 +519,11 @@ class TimelineStrip(QWidget):
         painter.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
 
     # -- mouse -------------------------------------------------------------------------------
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.MouseButtonPress:
+            self.pressed.emit()
+        return super().eventFilter(watched, event)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() != Qt.MouseButton.LeftButton or self._duration <= 0:

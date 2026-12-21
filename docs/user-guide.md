@@ -419,7 +419,9 @@ behind another tab comes to the front first; the next press hides it.
 
 In the search field, `Enter` (or `↓`) goes to the next hit, `Shift+Enter` (or
 `↑`) to the previous one, and `Esc` clears the search and returns the keys
-to the player. `Esc` also clears the Words panel's filter.
+to the player. `Esc` also clears the Words panel's filter. A click on the
+video, a transcript line, the waveform or the controls under the video also
+returns the keys, keeping the search.
 
 Mouse on the video: a click plays or pauses (Playback menu: "Play / pause
 with a click on the video" turns this off), the wheel zooms towards the

@@ -11,6 +11,13 @@ All notable changes are documented here. The format follows
 - A search can list alternatives separated by `|`: `"anna" | "antaa"`
   finds the lines with either word. A watched entry can hold them too.
 
+### Changed
+
+- A click on the waveform, the seek bar or another control under the
+  video gives the keys back to the player after typing in the search field
+  or the Words panel's filter, as a click on the video already did: `Space`
+  then plays and pauses rather than typing a space.
+
 ### Fixed
 
 - A click on a group of word forms in the Words panel searches for

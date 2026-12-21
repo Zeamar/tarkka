@@ -335,9 +335,13 @@ the backend sends the strength again after every playback restart and
   of the video (speed changes, and features' messages through their
   context).
 - Controls do not take keyboard focus, so window-level shortcuts such as
-  `Space` and the arrow keys always reach the player. The only exception is
-  the transcript's search field; clicking the video or a list takes focus
-  away from it again, and the window starts with focus on the video.
+  `Space` and the arrow keys always reach the player. The exceptions are
+  the panels' text fields (the transcript's search field, the Words
+  panel's filter). A click on the video, a transcript line, the timeline
+  strip or the control bar takes the focus away from them again: the
+  strip and the bar emit `pressed` for a mouse press on them or on any of
+  their controls, and the window puts the focus on the video, where it
+  also starts.
 - Fullscreen hides all panels and restores them afterwards.
 - Besides the dock layout, the window saves which panels the layout knows
   (`window/panels`). A panel added as a tab but unknown to a saved layout
