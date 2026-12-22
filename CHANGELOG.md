@@ -22,6 +22,9 @@ All notable changes are documented here. The format follows
   among hundreds of marks. It was a thin line in the theme's highlight
   colour, often blue like the bookmarks. On the seek bar the handle is now
   drawn over the marks, which hid it where they lay close together.
+- A row the Words panel's filter lists for another of its group's forms
+  names that form: "kel" lists "hetken (hetkellä)", where it listed
+  "hetken" without showing why.
 
 ### Fixed
 
