@@ -3,21 +3,14 @@
 
 from __future__ import annotations
 
-import importlib.util
-import sys
 import tarfile
 from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parent.parent
-spec = importlib.util.spec_from_file_location(
-    "tarkka_build_media", ROOT / "packaging" / "build_media.py"
-)
-assert spec is not None and spec.loader is not None
-build_media = importlib.util.module_from_spec(spec)
-sys.modules[spec.name] = build_media  # for its dataclass
-spec.loader.exec_module(build_media)
+from tests.packaging_scripts import load
+
+build_media = load("build_media", "tarkka_build_media")
 
 
 def make_library(prefix: Path, relative: str, content: bytes) -> Path:
@@ -74,6 +67,7 @@ def test_the_sources_archive_holds_the_patches(tmp_path: Path, monkeypatch) -> N
     with tarfile.open(tmp_path / "media-sources.tar") as tar:
         names = set(tar.getnames())
     assert "tarkka-media-sources/patches/ffmpeg-whisper-skip-non-speech.patch" in names
+    assert "tarkka-media-sources/fetch.py" in names  # build_media.py needs it
     assert all(f"tarkka-media-sources/sources/{a.name}" in names for a in archives.values())
 
 

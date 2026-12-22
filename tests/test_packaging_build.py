@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import ctypes
-import importlib.util
 import shutil
 import subprocess
 import sys
@@ -12,11 +11,9 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parent.parent
-spec = importlib.util.spec_from_file_location("tarkka_build", ROOT / "packaging" / "build.py")
-assert spec is not None and spec.loader is not None
-build = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(build)
+from tests.packaging_scripts import load
+
+build = load("build", "tarkka_build")
 
 needs_toolchain = pytest.mark.skipif(
     sys.platform != "linux" or not (shutil.which("cc") and shutil.which("strip")),

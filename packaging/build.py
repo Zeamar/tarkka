@@ -32,9 +32,10 @@ import subprocess
 import sys
 import textwrap
 import tomllib
-import urllib.request
 import zipfile
 from pathlib import Path
+
+from fetch import fetch  # packaging/fetch.py, next to this script
 
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGING = ROOT / "packaging"
@@ -181,22 +182,7 @@ def dependencies(platform_name: str) -> dict[str, dict]:
 
 def download(entry: dict) -> Path:
     """Download a pinned file into build/downloads (once) and check its SHA256."""
-    DOWNLOADS.mkdir(parents=True, exist_ok=True)
-    target = DOWNLOADS / entry["url"].rsplit("/", 1)[1]
-    if not target.exists() or sha256(target) != entry["sha256"]:
-        print(f"Downloading {entry['url']}")
-        partial = target.with_name(target.name + ".part")
-        with (
-            urllib.request.urlopen(entry["url"], timeout=120) as response,
-            partial.open("wb") as out,
-        ):
-            shutil.copyfileobj(response, out, 1 << 20)
-        partial.replace(target)
-    actual = sha256(target)
-    if actual != entry["sha256"]:
-        target.unlink()
-        raise SystemExit(f"Checksum of {target.name} is {actual}, expected {entry['sha256']}")
-    return target
+    return fetch(entry, DOWNLOADS)
 
 
 def sha256(path: Path) -> str:

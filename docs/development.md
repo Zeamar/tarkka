@@ -184,9 +184,10 @@ When the issue lists a component:
 
 1. Start with the point releases; they usually fix security issues. The
    issue links each release's notes (for FFmpeg, its security page).
-2. In `packaging/dependencies.toml` change the entry's `version`, `url`
-   and `sha256` together. The checksum is on the release page for GitHub
-   releases; otherwise download the archive and run `sha256sum` on it. A
+2. In `packaging/dependencies.toml` change the entry's `version`, `url`,
+   `mirrors` (if it has any) and `sha256` together. The checksum is on the
+   release page for GitHub releases; otherwise download the archive and run
+   `sha256sum` on it. A
    new libplacebo also needs its submodules (glad, fast_float,
    Vulkan-Headers, Jinja, MarkupSafe) at the commits it names:
 

@@ -226,3 +226,35 @@ meant for the private test builds; since 0.x releases may be public, every
 release so far had to be switched to "Latest" by hand when it was
 published. A draft is still reviewed before it is published, and a test
 build can still be marked as a pre-release then.
+
+## Follow-up 2026-12-22: downloads tried again and at mirrors
+
+The first build of 0.10.0 failed because download.savannah.gnu.org answered
+every file with HTTP 504 for hours while its pages still answered, so
+FreeType's source archive could not be fetched. Neither the Windows media
+job nor the media sources job found its cache, so both had to download
+the archives, and the build scripts tried each download once: both jobs
+stopped. The release was rebuilt after FreeType's `url` was moved to
+Savannah's other download host by hand.
+
+Both build scripts now download through `packaging/fetch.py`. Each address
+is tried three times, after pauses of 10 and 30 seconds, which covers the
+short failures of any host, GitHub included. An entry in
+`packaging/dependencies.toml` can name `mirrors`, other addresses of the
+same file, tried in order once its `url` has failed; a missing file (an
+HTTP 4xx answer) or a file with another checksum goes to the next address
+at once. Only the SHA256 checksum decides whether a file is used, so a
+mirror needs no more trust than the original host.
+
+Mirrors are named for the archives that are not on GitHub, where the
+project or its host runs one: GNU's `ftpmirror.gnu.org` for libiconv,
+VideoLAN's mirror network for dav1d, Savannah's other host and SourceForge
+for FreeType, and kernel.org's copy of sourceware.org for bzip2. Each was
+checked to serve the pinned checksum. FFmpeg's release archives have no
+mirror of the same file and rely on the tries alone. A test checks that
+every mirror names the same file and version as its `url`, so that an
+update cannot leave a mirror at the old version unnoticed.
+
+`fetch.py` goes into the media sources archive with `build_media.py`, as
+part of the script that built the libraries, and into the keys of the
+media caches beside it.
