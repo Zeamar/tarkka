@@ -5,7 +5,8 @@ Runs on Ubuntu 24.04. Windows is cross-compiled with mingw-w64, Linux is
 built natively against the libraries every Linux desktop has:
 
     pip install --require-hashes -r packaging/requirements-media.txt
-    sudo apt install mingw-w64 nasm make patch pkgconf glslc    # windows
+    sudo apt install gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix \\
+        nasm make patch pkgconf glslc               # windows
     sudo apt install nasm make patch pkgconf patchelf glslc libvulkan1 \\
         libfreetype-dev libfribidi-dev libharfbuzz-dev libfontconfig-dev \\
         libasound2-dev libpipewire-0.3-dev libpulse-dev libdrm-dev \\
@@ -42,7 +43,6 @@ Results in build/media/:
 from __future__ import annotations
 
 import argparse
-import hashlib
 import os
 import re
 import shutil
@@ -50,9 +50,10 @@ import subprocess
 import sys
 import tarfile
 import tomllib
-import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
+
+from fetch import fetch  # packaging/fetch.py, next to this script
 
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGING = ROOT / "packaging"
@@ -141,26 +142,8 @@ def media_entries() -> dict[str, dict]:
 
 
 def download(entry: dict) -> Path:
-    DOWNLOADS.mkdir(parents=True, exist_ok=True)
-    target = DOWNLOADS / entry["url"].rsplit("/", 1)[-1]
-    if not (target.is_file() and sha256(target) == entry["sha256"]):
-        print(f"Downloading {entry['url']}")
-        partial = target.with_name(target.name + ".part")
-        with urllib.request.urlopen(entry["url"], timeout=120) as response:
-            partial.write_bytes(response.read())
-        partial.replace(target)
-    checksum = sha256(target)
-    if checksum != entry["sha256"]:
-        raise SystemExit(f"Checksum mismatch for {target.name}: {checksum}")
-    return target
-
-
-def sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with open(path, "rb") as file:
-        for block in iter(lambda: file.read(1 << 20), b""):
-            digest.update(block)
-    return digest.hexdigest()
+    """The entry's source archive in build/media/downloads, tried at its mirrors too."""
+    return fetch(entry, DOWNLOADS)
 
 
 def unpack(build: Build, key: str, entry: dict, archive: Path) -> None:
@@ -193,12 +176,12 @@ def write_sources_tar(entries: dict[str, dict], archives: dict[str, Path]) -> No
         "SHA256 checksums are in dependencies.toml (section media), which also\n"
         "says which platform uses each one. patches/ holds Tarkka's changes to\n"
         "them, which build_media.py applies to the unpacked sources (the\n"
-        "patches of an entry). build_media.py is the script that\n"
-        "built them on Ubuntu 24.04: for Windows with its mingw-w64 cross\n"
-        "compilers, for Linux with its native compilers and the development\n"
-        "packages named in the script. The meson and ninja versions are in\n"
-        "requirements-media.txt. Tarkka's own source is at\n"
-        "https://github.com/Zeamar/tarkka, at the tag of the release.\n\n"
+        "patches of an entry). build_media.py, with fetch.py to download the\n"
+        "archives, is the script that built them on Ubuntu 24.04: for Windows\n"
+        "with its mingw-w64 cross compilers, for Linux with its native\n"
+        "compilers and the development packages named in the script. The meson\n"
+        "and ninja versions are in requirements-media.txt. Tarkka's own source\n"
+        "is at https://github.com/Zeamar/tarkka, at the tag of the release.\n\n"
         "Components:\n"
         + "".join(f"- {entry['name']} {entry['version']} ({', '.join(entry['platforms'])}): "
                   f"{entry['licence']}\n"
@@ -210,6 +193,7 @@ def write_sources_tar(entries: dict[str, dict], archives: dict[str, Path]) -> No
         tar.add(readme_path, "tarkka-media-sources/README.txt")
         for path in (
             PACKAGING / "build_media.py",
+            PACKAGING / "fetch.py",
             PACKAGING / "dependencies.toml",
             PACKAGING / "requirements-media.txt",
         ):

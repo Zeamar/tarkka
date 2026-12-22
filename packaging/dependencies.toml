@@ -1,9 +1,14 @@
 # Third-party files that release builds download (ADR 0018).
 #
 # Each entry is pinned to a version and a SHA256 checksum; the build refuses a
-# download whose checksum differs. To update one, change version, url and
-# sha256 together (GitHub shows the checksum on the release page, or run
-# `sha256sum` on the file) and note it in CHANGELOG.md.
+# download whose checksum differs. To update one, change version, url,
+# mirrors and sha256 together (GitHub shows the checksum on the release page,
+# or run `sha256sum` on the file) and note it in CHANGELOG.md.
+#
+# `mirrors` are other addresses of the same file, tried in order when `url`
+# fails three times (packaging/fetch.py). Entries on hosts other than GitHub
+# name one where the project or its host has one; the checksum is checked
+# whichever address answers.
 #
 # `files` maps a file name inside the archive (found by its base name,
 # wherever it sits in the archive) to the name it gets in the bundle.
@@ -42,6 +47,9 @@ platforms = ["windows"]
 name = "GNU libiconv"
 version = "1.19.1"
 url = "https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.19.1.tar.gz"
+mirrors = [
+    "https://ftpmirror.gnu.org/libiconv/libiconv-1.19.1.tar.gz",
+]
 sha256 = "9a06844846d664d7122161700c10a64480d7c7bcead3091925a785b38c91edab"
 licence = "LGPL-2.1-or-later"
 licences = { "COPYING.LIB" = "libiconv-COPYING.LIB.txt" }
@@ -54,6 +62,9 @@ platforms = ["windows", "linux"]
 name = "dav1d"
 version = "1.5.5"
 url = "https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz"
+mirrors = [
+    "https://download.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz",
+]
 sha256 = "ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e"
 licence = "BSD-2-Clause"
 licences = { "COPYING" = "dav1d-COPYING.txt" }
@@ -76,6 +87,10 @@ platforms = ["windows"]
 name = "FreeType"
 version = "2.15.0"
 url = "https://download-mirror.savannah.gnu.org/releases/freetype/freetype-2.15.0.tar.xz"
+mirrors = [
+    "https://download.savannah.gnu.org/releases/freetype/freetype-2.15.0.tar.xz",
+    "https://downloads.sourceforge.net/project/freetype/freetype2/2.15.0/freetype-2.15.0.tar.xz",
+]
 sha256 = "93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5"
 licence = "FTL or GPL-2.0-or-later"
 licences = { "LICENSE.TXT" = "FreeType-LICENSE.txt", "docs/FTL.TXT" = "FreeType-FTL.txt" }
@@ -285,6 +300,9 @@ platforms = ["windows", "linux"]
 name = "bzip2 (libbz2, linked into libarchive)"
 version = "1.0.8"
 url = "https://sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz"
+mirrors = [
+    "https://mirrors.kernel.org/sourceware/bzip2/bzip2-1.0.8.tar.gz",
+]
 sha256 = "ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269"
 licence = "bzip2-1.0.6"
 licences = { "LICENSE" = "bzip2-LICENSE.txt" }
