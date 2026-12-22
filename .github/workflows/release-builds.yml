@@ -215,11 +215,14 @@ jobs:
           key: windows-media-${{ hashFiles('packaging/dependencies.toml', 'packaging/build_media.py', 'packaging/fetch.py', 'packaging/requirements-media.txt', 'packaging/patches/*') }}
 
       # glslc compiles ggml's Vulkan shaders on the build machine (ADR 0037).
+      # Only the 64-bit posix compilers the build uses: the mingw-w64
+      # metapackage adds the 32-bit and win32 ones, three times the download.
       - name: Install the mingw-w64 cross compilers, glslc, CMake, meson and ninja
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends mingw-w64 nasm make patch pkgconf glslc
+          sudo apt-get install -y --no-install-recommends \
+            gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix nasm make patch pkgconf glslc
           python3 -m venv build/media-venv
           build/media-venv/bin/pip install --require-hashes -r packaging/requirements-media.txt
           echo "$PWD/build/media-venv/bin" >> "$GITHUB_PATH"

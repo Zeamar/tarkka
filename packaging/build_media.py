@@ -5,7 +5,8 @@ Runs on Ubuntu 24.04. Windows is cross-compiled with mingw-w64, Linux is
 built natively against the libraries every Linux desktop has:
 
     pip install --require-hashes -r packaging/requirements-media.txt
-    sudo apt install mingw-w64 nasm make patch pkgconf glslc    # windows
+    sudo apt install gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix \\
+        nasm make patch pkgconf glslc               # windows
     sudo apt install nasm make patch pkgconf patchelf glslc libvulkan1 \\
         libfreetype-dev libfribidi-dev libharfbuzz-dev libfontconfig-dev \\
         libasound2-dev libpipewire-0.3-dev libpulse-dev libdrm-dev \\
