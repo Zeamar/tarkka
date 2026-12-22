@@ -79,8 +79,11 @@ download instructions.
     searched in quotes, as a whole word, and a group's forms (below) as
     alternatives, so the hits are the lines counted.
   - Sort by count or alphabetically by clicking the column headers, and
-    narrow the list with the filter field. The line at the bottom gives the
-    number of words, of different words, of those listed, and the language.
+    narrow the list with the filter field. The filter looks in every form
+    of a group; a group listed for a form other than the one it shows names
+    that form after it: "kel" lists "hetken (hetkellä)". The line at the
+    bottom gives the number of words, of different words, of those listed,
+    and the language.
   - Common words ("ja", "että", "the", and spoken forms such as "mä" and
     "yeah") are hidden for the 17 languages that have a list (Snowball's
     stop words). The language comes from the track's language tag; a track

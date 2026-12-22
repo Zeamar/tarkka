@@ -49,6 +49,7 @@ from tarkka.core.subtitles.words import (
     WordCount,
     WordCounter,
     WordEntry,
+    WordForm,
     fold,
     needs_guess,
     snowball_language,
@@ -128,6 +129,17 @@ class WordListModel(QAbstractTableModel):
     def entry(self, row: int) -> WordEntry:
         return self._rows[row]
 
+    def matched_form(self, entry: WordEntry) -> WordForm | None:
+        """The form the filter found, when it is not the word the row shows.
+
+        The filter "kel" lists the group "hetken" for its form "hetkellä";
+        the row then names that form, so that it is clear why it is listed.
+        """
+        needle = self._filter
+        if not needle or needle in entry.key:
+            return None
+        return next((form for form in entry.forms if needle in form.key), None)
+
     def row_of(self, key: str) -> int | None:
         """The row of the entry with this form, if listed."""
         for row, entry in enumerate(self._rows):
@@ -174,7 +186,10 @@ class WordListModel(QAbstractTableModel):
         entry = self._rows[index.row()]
         column = index.column()
         if role == Qt.ItemDataRole.DisplayRole:
-            return entry.spelling if column == WORD_COLUMN else entry.count
+            if column == COUNT_COLUMN:
+                return entry.count
+            form = self.matched_form(entry)
+            return f"{entry.spelling} ({form.spelling})" if form else entry.spelling
         if role == Qt.ItemDataRole.TextAlignmentRole and column == COUNT_COLUMN:
             return int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         if role == Qt.ItemDataRole.ToolTipRole:

@@ -369,6 +369,23 @@ def test_the_filter_narrows_the_list(qtbot, make_panel) -> None:
     assert len(listed(panel)) == 10
 
 
+def test_a_row_listed_for_another_form_names_that_form(qtbot, make_panel) -> None:
+    panel, _transcript = make_panel(make_track("fi", FINNISH))
+
+    def shown() -> list[str]:
+        model = panel.model
+        return [model.index(row, WORD_COLUMN).data() for row in range(model.rowCount())]
+
+    panel.set_filter("KONEESSA")  # case folded, like the words
+    assert shown() == ["Tietokone (tietokoneessa)"]
+    panel.set_filter("kone")  # the word shown holds it: nothing to add
+    assert shown() == ["Tietokone"]
+    panel.set_filter("ssa")  # among several rows, only those listed for another form
+    assert sorted(shown()) == ["Tietokone (tietokoneessa)", "talossa"]
+    panel.set_filter("")
+    assert "Tietokone" in shown()
+
+
 def test_the_switches_group_forms_and_show_common_words(qtbot, make_panel, settings) -> None:
     panel, _transcript = make_panel(make_track("fi", FINNISH))
     panel.set_group_forms(False)
