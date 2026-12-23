@@ -12,6 +12,9 @@ All notable changes are documented here. The format follows
   a darker red rim and an edge in the background's colour. The style's
   own handle, dark grey in a dark theme or a ring with a dot on
   Windows 11, was hard to find among many marks.
+- Text subtitles are about a fifth larger, with a clearer outline. The
+  newer mpv in the packages drew them a third smaller than older versions
+  do; Tarkka now sets the style itself, so every mpv draws them alike.
 
 ## [0.11.0] - 2026-12-23
 

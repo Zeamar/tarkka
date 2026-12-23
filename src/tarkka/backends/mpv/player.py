@@ -102,6 +102,19 @@ PIPEWIRE_BUFFER_MS = 20
 #: Chroma scaler used whenever hardware decoding is enabled (ADR 0010).
 HARDWARE_DECODING_CHROMA_SCALER = "bilinear"
 
+#: The style of text subtitles, in mpv's scaled pixels (1/720 of the fitted
+#: picture's height). mpv's own defaults changed after 0.37 (size 55 to 38,
+#: outline 3 to 1.65, bottom margin 22 to 34, side margin 25 to 19), so the
+#: bundled libmpv 0.42 drew subtitles a third smaller than the system's 0.37;
+#: Tarkka sets a style between the two (ADR 0011, follow-up 2026-12-23).
+#: ``sub-border-size`` is the name in 0.37 and an alias in later versions.
+SUBTITLE_STYLE = {
+    "sub_font_size": 46,
+    "sub_border_size": 2.3,
+    "sub_margin_y": 28,
+    "sub_margin_x": 22,
+}
+
 #: Upscaler for ScalingMode.SHARP. Only ``scale`` changes between the modes:
 #: ``cscale`` follows it with software decoding and stays bilinear with
 #: hardware decoding (ADR 0010).
@@ -383,6 +396,8 @@ class MpvPlayer(Player):
             # (relative to the window) shrinks them to a few pixels while the
             # picture is zoomed in (ADR 0011).
             "sub_scale_with_window": False,
+            # The same text subtitles with every libmpv.
+            **SUBTITLE_STYLE,
         }
         if audio_output is not None:
             options["ao"] = audio_output

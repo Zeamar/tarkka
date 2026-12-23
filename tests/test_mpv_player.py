@@ -611,6 +611,14 @@ def test_subtitles_keep_their_size_when_zoomed(player: MpvPlayer) -> None:
     assert player._mpv.sub_scale_with_window is False
 
 
+def test_text_subtitles_have_tarkkas_style_with_any_libmpv(player: MpvPlayer) -> None:
+    """mpv 0.42's defaults draw them a third smaller than 0.37's (ADR 0011)."""
+    from tarkka.backends.mpv.player import SUBTITLE_STYLE
+
+    for name, value in SUBTITLE_STYLE.items():
+        assert player._mpv[name.replace("_", "-")] == pytest.approx(value), name
+
+
 def test_reopening_reports_the_video_size_again(qtbot, player: MpvPlayer, video_clip: Path) -> None:
     load(qtbot, player, video_clip)
     qtbot.waitUntil(lambda: player.video_size == (320, 240), timeout=TIMEOUT_MS)
