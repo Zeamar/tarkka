@@ -42,7 +42,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QSizePolicy, QSlider, QWidget
 
 from tarkka.core.timefmt import format_time, needs_hours
 from tarkka.features.api import LanePainter, TimelineLane
-from tarkka.ui.seek_slider import MARKER_COLOUR, MARKER_WIDTH, RANGE_COLOUR
+from tarkka.ui.seek_slider import MARKER_COLOUR, MARKER_WIDTH, PLAYHEAD_COLOUR, RANGE_COLOUR
 
 #: Height of the strip under a video, until the user drags it.
 STRIP_HEIGHT = 96
@@ -67,11 +67,11 @@ FOLLOW_MARGIN = 0.1
 #: A jump of the position longer than this (seconds, times the playback
 #: speed when faster) is a seek, not playback.
 SEEK_JUMP = 1.0
-#: The playhead is a line of a colour that no mark uses, edged on both sides
-#: in the background's colour, so that it stands out from the waveform and
-#: from marks of any colour; in the main view a triangle at each end makes
-#: it easy to find among many marks (ADR 0029, follow-up 2026-12-21).
-PLAYHEAD_COLOUR = QColor(230, 30, 40)
+#: The playhead is a line of PLAYHEAD_COLOUR, which no mark uses and the seek
+#: bar's handle shares, edged on both sides in the background's colour, so
+#: that it stands out from the waveform and from marks of any colour; in the
+#: main view a triangle at each end makes it easy to find among many marks
+#: (ADR 0029, follow-up 2026-12-21).
 PLAYHEAD_WIDTH = 2
 #: Width of the edge on each side of the playhead's line.
 PLAYHEAD_EDGE = 1
