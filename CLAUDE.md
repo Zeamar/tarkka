@@ -203,7 +203,8 @@ as if it were public already; Git history is permanent.
   `packaging/build_media.py` without Lua (ADR 0024, ADR 0031); running
   from source uses the system's (0.37 and 6.1 on the dev machine). Code
   must work with both: mpv 0.42 reads an unset `cscale` as 0, not `""`,
-  and a scaler change through `_render_options` takes a few hundred ms
+  its default text subtitle style is a third smaller (Tarkka sets its own,
+  `SUBTITLE_STYLE`; ADR 0011), and a scaler change through `_render_options` takes a few hundred ms
   instead of about 10, so tests wait for `_render_options.busy` to clear
   rather than a fixed time. Run the tests against the built libraries
   with `TARKKA_TEST_LIBMPV`, `TARKKA_TEST_FFMPEG` and `PATH`
