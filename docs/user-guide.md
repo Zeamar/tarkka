@@ -304,7 +304,8 @@ video, is drawn in one tone, since there the outline would be only a few
 pixels wide; it fades in as you make the strip higher. Bookmarks, search
 hits, watched words and the A–B loop are marked on it as on the seek bar.
 The red line with a small triangle at each end is the current position;
-its light edge (dark in a dark theme) keeps it apart from the marks.
+its light edge (dark in a dark theme) keeps it apart from the marks. The
+seek bar's handle is red too.
 
 On the waveform, a click jumps to that moment, the wheel zooms in and out
 around the cursor, and dragging moves a zoomed view; a double-click shows

@@ -6,7 +6,7 @@ from __future__ import annotations
 import bisect
 from dataclasses import dataclass
 
-from PySide6.QtCore import QEvent, QPoint, QRect, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import (
     QColor,
     QHideEvent,
@@ -14,6 +14,7 @@ from PySide6.QtGui import (
     QPainter,
     QPaintEvent,
     QPalette,
+    QPen,
     QWheelEvent,
 )
 from PySide6.QtWidgets import (
@@ -34,6 +35,17 @@ MARKER_COLOUR = QColor(255, 160, 0)
 MARKER_WIDTH = 2
 #: Default colour of marked ranges; translucent, so the groove shows through.
 RANGE_COLOUR = QColor(60, 190, 90, 110)
+#: Where playback is: the seek bar's handle and the waveform's playhead. No
+#: mark uses it, and edged in the background's colour it stands out from
+#: marks of any colour, in light and dark themes alike (ADR 0029,
+#: follow-ups 2026-12-21 and 2026-12-23).
+PLAYHEAD_COLOUR = QColor(230, 30, 40)
+#: Width of the edge round the handle, in the background's colour.
+HANDLE_EDGE = 2.0
+#: A rim of darker red between the handle's red and its edge gives it some
+#: depth; it lies outside the red, which keeps its size.
+HANDLE_RIM = 2.0
+HANDLE_RIM_COLOUR = QColor(185, 39, 46)
 #: A labelled marker this close to the cursor (pixels) shows its label.
 LABEL_DISTANCE = 4
 #: At most this many labels are listed under the hover time.
@@ -225,13 +237,48 @@ class SeekSlider(QSlider):
         painter = QStylePainter(self)
         option.subControls = QStyle.SubControl.SC_SliderGroove
         painter.drawComplexControl(QStyle.ComplexControl.CC_Slider, option)
-        if (self._markers or self._ranges) and self.maximum() > self.minimum():
+        playing = self.isEnabled() and self.maximum() > self.minimum()
+        if (self._markers or self._ranges) and playing:
             painter.save()
             self._paint_marks(painter)
             painter.restore()
-        option.subControls = QStyle.SubControl.SC_SliderHandle
-        painter.drawComplexControl(QStyle.ComplexControl.CC_Slider, option)
+        if playing:
+            self._paint_handle(painter)
+        else:  # nothing open: the style's own handle, greyed like the bar
+            option.subControls = QStyle.SubControl.SC_SliderHandle
+            painter.drawComplexControl(QStyle.ComplexControl.CC_Slider, option)
         painter.end()
+
+    def _paint_handle(self, painter: QPainter) -> None:
+        """The handle: a disc in the playhead's colour, with a darker rim and an edge.
+
+        A style draws its handle in the button colour, dark in a dark theme,
+        or with a dot of the accent colour (Windows 11), and either was hard
+        to find among many marks (ADR 0029, follow-up 2026-12-23).
+        """
+        centre, radius = self._handle_circle()
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(self.palette().color(QPalette.ColorRole.Base), HANDLE_EDGE))
+        painter.setBrush(HANDLE_RIM_COLOUR)
+        painter.drawEllipse(centre, radius, radius)
+        red = radius - HANDLE_EDGE / 2 - HANDLE_RIM
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(PLAYHEAD_COLOUR)
+        painter.drawEllipse(centre, red, red)
+        painter.restore()
+
+    def _handle_circle(self) -> tuple[QPointF, float]:
+        """The handle's centre and the radius of the middle of its edge.
+
+        The red is as large as the style's handle; the rim and the edge lie
+        outside it, unless the widget is too low for them.
+        """
+        _option, _groove, handle = self._geometry()
+        centre = QRectF(handle).center()
+        wanted = min(handle.width(), handle.height()) / 2 + HANDLE_EDGE / 2 + HANDLE_RIM
+        room = min(centre.y(), self.height() - centre.y()) - HANDLE_EDGE / 2
+        return centre, min(wanted, room)
 
     def _paint_marks(self, painter: QPainter) -> None:
         painter.setPen(Qt.PenStyle.NoPen)

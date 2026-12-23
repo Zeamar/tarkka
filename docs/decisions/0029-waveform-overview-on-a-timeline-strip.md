@@ -312,3 +312,46 @@ Consequences:
 - The playhead's colour no longer follows the theme. A theme setting, an
   idea for later, could let the user choose it along with the marks'
   colours.
+
+## Follow-up 2026-12-23: a red handle on the seek bar
+
+In the 0.11.0 check, the seek bar's handle was still hard to find in a
+dark theme among many watched-word marks, though it was drawn over them.
+Each style draws its own handle: Windows 11 a round one with a dot of the
+accent colour in its middle, which reads as a hole showing the groove
+under it; Fusion, on Linux, a rounded square in the button colour, which
+is dark grey in a dark theme. A desktop's accent colour can also make the
+played part of the groove close to the violet of the marks (a pink one
+did on the development machine), so the end of the colour no longer
+shows where the handle is. On an almost empty bar both were easy to see,
+and in a light theme the handle's darker outline kept it apart.
+
+Four designs were drawn from the real slider among dense marks in a dark
+and a light palette: the style's handle, a red disc, the style's handle
+with a red ring, and a disc in the text colour. The maintainer chose the
+red disc:
+
+- **The handle is a disc in the playhead's red** (230, 30, 40),
+  `PLAYHEAD_COLOUR`, now defined with the seek bar and used by the
+  waveform. Red means the same in both places: where playback is. The red
+  is as large as the style's handle, and a 2-pixel edge in the
+  background's colour (`Base`), like the playhead's, keeps it apart from
+  marks of any colour and from the groove.
+- **A 2-pixel rim of darker red** (185, 39, 46) between the red and the
+  edge gives the flat disc some depth. Rims of 1 and 2 pixels were drawn
+  inside and outside the red, and one with a highlight. Inside, the rim
+  took a quarter of the bright red, and in a dark theme it merged with
+  the background, so the handle only looked smaller. Outside, the red
+  keeps its size and the handle grows by the rim; 1 pixel could hardly
+  be seen at the real size, 2 pixels could. The highlight made a glossy
+  bead, out of keeping with the rest of the window. Where the bar is too
+  low for the rim and the edge round a large handle, the disc is made
+  smaller to fit rather than cut off.
+- **With nothing open** (the bar disabled, no duration) the style still
+  draws its own handle, greyed with the bar: there is no position to show.
+- Tarkka draws the disc itself, so the style's hover and press effects on
+  the handle (the Windows 11 handle grows under the cursor) are gone. The
+  hover time above the bar still shows where the cursor is.
+- The disc in the text colour was the quieter choice, white in a dark
+  theme and black in a light one; a red that matches the playhead was
+  preferred, and a user's own colour is left for the theme idea above.

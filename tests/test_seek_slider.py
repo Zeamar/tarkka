@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+import pytest
 from PySide6.QtCore import QPoint, QRect, Qt
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import (
     QProxyStyle,
     QSlider,
@@ -11,7 +12,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from tarkka.ui.seek_slider import MIN_HEIGHT, SeekSlider
+from tarkka.ui.seek_slider import (
+    HANDLE_EDGE,
+    HANDLE_RIM,
+    HANDLE_RIM_COLOUR,
+    MIN_HEIGHT,
+    PLAYHEAD_COLOUR,
+    SeekSlider,
+)
 
 
 def make_slider(qtbot, duration: float = 100.0) -> SeekSlider:
@@ -160,3 +168,79 @@ def test_the_handle_is_drawn_over_the_marks(qtbot) -> None:
     image = slider.grab().toImage()
     assert image.pixelColor(handle.center()) != magenta
     assert image.pixelColor(slider.x_for_value(20_000), groove.center().y()) == magenta
+
+
+def close(colour: QColor, expected: QColor, tolerance: int = 40) -> bool:
+    pairs = zip(colour.getRgb()[:3], expected.getRgb()[:3], strict=True)
+    return all(abs(a - b) <= tolerance for a, b in pairs)
+
+
+@pytest.mark.parametrize("base", [QColor(255, 255, 255), QColor(45, 45, 45)])
+def test_the_handle_is_red_with_a_rim_and_an_edge_in_the_background_colour(qtbot, base) -> None:
+    """Red like the waveform's playhead, so that it is found among marks in any theme."""
+    slider = make_slider(qtbot)
+    palette = slider.palette()
+    palette.setColor(QPalette.ColorRole.Base, base)
+    slider.setPalette(palette)
+    slider.set_position(50.0)
+    slider.set_markers("test:", [48.0 + step / 10 for step in range(41)], QColor(170, 90, 230))
+    _option, _groove, handle = slider._geometry()
+    centre, radius = slider._handle_circle()
+    image = slider.grab().toImage()
+    y = int(centre.y())
+    assert image.pixelColor(handle.center()) == PLAYHEAD_COLOUR
+    # The red is as wide as the style's handle; rim and edge lie outside it.
+    assert image.pixelColor(handle.left() + 1, y) == PLAYHEAD_COLOUR
+    assert image.pixelColor(handle.right() - 1, y) == PLAYHEAD_COLOUR
+    rim = radius - HANDLE_EDGE / 2 - HANDLE_RIM / 2
+    for x in (centre.x() + rim, centre.x() - rim - 1):  # both sides
+        assert close(image.pixelColor(int(x), y), HANDLE_RIM_COLOUR, tolerance=15)
+    for x in (centre.x() + radius, centre.x() - radius - 1):
+        assert close(image.pixelColor(int(x), y), base)
+
+
+class BigHandleStyle(QProxyStyle):
+    """A handle almost as high as the bar."""
+
+    def __init__(self) -> None:
+        super().__init__(QStyleFactory.create("Fusion"))
+
+    def pixelMetric(self, metric, option=None, widget=None) -> int:
+        if metric in (
+            QStyle.PixelMetric.PM_SliderLength,
+            QStyle.PixelMetric.PM_SliderThickness,
+            QStyle.PixelMetric.PM_SliderControlThickness,
+        ):
+            return MIN_HEIGHT - 4
+        return super().pixelMetric(metric, option, widget)
+
+
+def test_a_handle_too_big_for_its_rim_keeps_the_whole_disc_in_the_bar(qtbot) -> None:
+    style = BigHandleStyle()
+    slider = make_slider(qtbot)
+    slider.setStyle(style)
+    slider.set_position(50.0)
+    _option, _groove, handle = slider._geometry()
+    assert handle.height() == MIN_HEIGHT - 4
+    centre, radius = slider._handle_circle()
+    top, bottom = centre.y() - radius, centre.y() + radius  # the middle of the edge
+    assert top - HANDLE_EDGE / 2 >= 0 and bottom + HANDLE_EDGE / 2 <= slider.height()
+    image = slider.grab().toImage()
+    column = [image.pixelColor(int(centre.x()), y) for y in range(image.height())]
+    base = slider.palette().color(QPalette.ColorRole.Base)
+    assert close(column[int(top) - 1], base) and close(column[int(bottom)], base)
+    assert sum(close(colour, HANDLE_RIM_COLOUR, tolerance=15) for colour in column) >= 2
+    assert column[int(centre.y())] == PLAYHEAD_COLOUR
+
+
+def test_with_nothing_open_the_style_draws_its_own_handle(qtbot) -> None:
+    slider = make_slider(qtbot, duration=0.0)
+    slider.setEnabled(False)
+    image = slider.grab().toImage()
+    reds = [
+        (x, y)
+        for x in range(image.width())
+        for y in range(image.height())
+        if close(image.pixelColor(x, y), PLAYHEAD_COLOUR, tolerance=60)
+    ]
+    assert reds == []
