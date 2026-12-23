@@ -37,7 +37,7 @@ DIALOG_HINT = (
     'inside longer words: "computer" finds "computers" and "microcomputer". Put an '
     'entry in double quotes to find it only as a whole word: "art" in quotes finds '
     '"art" but not "party". Alternatives joined with | count as one entry: '
-    '"anna" | "antaa".'
+    '"colour" | "color".'
 )
 
 

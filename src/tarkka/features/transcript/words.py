@@ -132,8 +132,8 @@ class WordListModel(QAbstractTableModel):
     def matched_form(self, entry: WordEntry) -> WordForm | None:
         """The form the filter found, when it is not the word the row shows.
 
-        The filter "kel" lists the group "hetken" for its form "hetkellä";
-        the row then names that form, so that it is clear why it is listed.
+        The filter "ing" lists the group "work" for its form "working"; the
+        row then names that form, so that it is clear why it is listed.
         """
         needle = self._filter
         if not needle or needle in entry.key:
