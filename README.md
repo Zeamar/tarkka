@@ -108,7 +108,7 @@ mouse controls, and where Tarkka keeps its files.
 
 ## Status
 
-Version 0.10: usable, with the features of phases 1–4 of the
+Version 0.11: usable, with the features of phases 1–4 of the
 [roadmap](docs/requirements.md) and the main ones of phase 5 (the
 equalizer, the clean-up filters, the waveform, speech recognition and text
 recognition of image subtitles). Version 1.0 follows once the program has
