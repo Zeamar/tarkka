@@ -61,6 +61,11 @@ as if it were public already; Git history is permanent.
 - The README is the front page for new users: highlights, download,
   getting started. Feature details and every shortcut go in
   `docs/user-guide.md`; source and release steps in `docs/development.md`.
+- Examples in the documentation, the changelog and the UI are English
+  words, so that every reader follows them. Use another language only
+  where the point is that language (Finnish endings, a model's missing
+  letters), and name it. Try word-list examples with the real stemmer.
+  Released changelog sections stay as published.
 - When a requirement is implemented, update its status in
   `docs/requirements.md` and add a line to `CHANGELOG.md` if users notice
   the change. The changelog's section becomes the release notes, so

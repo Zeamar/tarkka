@@ -6,7 +6,7 @@ cue (formatting removed, whitespace and line breaks collapsed). A substring
 match suits inflected languages: "talo" also finds "talossa" and "talojen".
 A query in double quotes is found only as a whole word: ``"art"`` finds
 "art" but not "party" (ADR 0040). A ``|`` separates alternatives:
-``"anna" | "antaa"`` finds the lines with either word.
+``"colour" | "color"`` finds the lines with either spelling.
 """
 
 from __future__ import annotations

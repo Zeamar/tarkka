@@ -42,13 +42,13 @@ download instructions.
   start once you stop. With **Scrub line by line** the list moves a whole
   line at a time, one line per wheel notch, and the line in the middle is
   always the one the video goes to.
-- **Subtitle search**: case-insensitive, matches inside words ("talo" finds
-  "talossa"), hits listed with the lines around them and marked on the seek
+- **Subtitle search**: case-insensitive, matches inside words ("light" finds
+  "daylight"), hits listed with the lines around them and marked on the seek
   bar; `F3`/`Shift+F3` jump between hits, starting 1.5 s early (adjustable)
   so you hear the lead-in. Search one track or all of them. Put a word in
   double quotes to find it only as a whole word: `"art"` finds "art" and
   "art's" but not "party". Separate alternatives with `|`:
-  `"anna" | "antaa"` finds the lines with either word.
+  `"colour" | "color"` finds the lines with either spelling.
 - **Watched words** (Subtitles → Watched words…): a list of words and
   phrases, one per line, that Tarkka looks for in every file you open, in
   all its text tracks, also in speech transcripts and recognised text once
@@ -81,32 +81,33 @@ download instructions.
   - Sort by count or alphabetically by clicking the column headers, and
     narrow the list with the filter field. The filter looks in every form
     of a group; a group listed for a form other than the one it shows names
-    that form after it: "kel" lists "hetken (hetkellä)". The line at the
+    that form after it: "ing" lists "work (working)". The line at the
     bottom gives the number of words, of different words, of those listed,
     and the language.
-  - Common words ("ja", "että", "the", and spoken forms such as "mä" and
-    "yeah") are hidden for the 17 languages that have a list (Snowball's
+  - Common words ("the", "and", and spoken forms such as "yeah" and
+    "gonna") are hidden for the 17 languages that have a list (Snowball's
     stop words). The language comes from the track's language tag; a track
     without one, or with a tag its words clearly do not match, takes the
-    language of its words ("Finnish (guessed)"). Right-click a word and
+    language of its words ("English (guessed)"). Right-click a word and
     choose **Hide this word** to hide it too, in every file; **Show common
     words** (the options menu or the right-click menu) lists everything,
     hidden words greyed, and **Show this word again** brings one back.
   - **Group word forms** (on by default) counts the inflected forms of a
-    word together, for the 35 languages Snowball stems: "tietokone",
-    "tietokoneen" and "tietokoneessa" are one row, with its forms in the
-    tooltip, and a click searches for exactly those forms
-    (`"tietokone" | "tietokoneen" | "tietokoneessa"`). The forms are joined
-    by rules for word endings, not by a dictionary, so now and then two
-    words share a row ("onni" and "onko") and forms whose stem changes
-    ("käsi", "käden") stay apart.
+    word together, for the 35 languages Snowball stems: "work", "works",
+    "worked" and "working" are one row, with its forms in the tooltip, and
+    a click searches for exactly those forms
+    (`"work" | "works" | "worked" | "working"`). The forms are joined by
+    rules for word endings, not by a dictionary, so now and then two words
+    share a row ("experience" and "experiment") and forms whose stem
+    changes ("mouse", "mice") stay apart.
   - **Add to watched words** (right-click) adds the word, or a group's
     forms joined with `|`, to the watched words, without quotes so that
     longer forms are found too in other files. A form that contains
-    another is left out: "tietokone" also finds "tietokoneessa".
+    another is left out: "work" also finds "working".
   - Words are runs of letters and digits, joined by a hyphen or an
-    apostrophe ("VIC-20", "don't"); an ending after a colon counts with its
-    word ("C64:llä" as "C64"), and one-letter words are left out. The words
+    apostrophe ("VIC-20", "don't"); an ending after a colon, which Finnish
+    adds to abbreviations and numbers, counts with its word ("C64:llä" as
+    "C64"), and one-letter words are left out. The words
     are counted only while the panel is on screen, not while it is a tab
     behind another.
 - Separate subtitle tracks for the screen and the panel (for example Finnish
@@ -228,9 +229,9 @@ searches it, and it can be shown on the video.
   beforehand, to have it at hand later.
 - **Accuracy.** Clear subtitles are read nearly without errors; in the
   tests, fewer than one line in a hundred had a slip, such as "00" for the
-  colloquial "oo", a small letter for a capital, or "|" for a dash. Some
-  characters are missing from some models (the Finnish one has no "å" and
-  no en dash, so a dialogue dash comes out as a hyphen).
+  colloquial Finnish "oo", a small letter for a capital, or "|" for a
+  dash. Some characters are missing from some models (the Finnish one has
+  no "å" and no en dash, so a dialogue dash comes out as a hyphen).
 - **Saving.** The text is kept with the subtitle cache, so the file opens
   with it next time. Save it as a subtitle file with **Save this track as
   SRT…** in the Transcript panel's options menu.
