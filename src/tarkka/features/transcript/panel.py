@@ -32,6 +32,11 @@ bar at the right edge; :meth:`TranscriptPanel.next_watched` and
 A track without lines to list, such as an image track, shows why, with a
 button for each action that features offer for it (recognising the text of
 image subtitles, ADR 0038). The options menu saves the panel's track as SRT.
+
+Editing (ADR 0041): a track that Tarkka recognised can be corrected once
+complete. A double-click on a line, or Edit line… in its right-click menu,
+opens the line in a dialog; Delete line removes it. The edits go through
+the :class:`SubtitleStore`, which keeps them for Undo and Redo.
 """
 
 from __future__ import annotations
@@ -40,8 +45,26 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QModelIndex, QObject, QPoint, QSignalBlocker, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QActionGroup, QIcon, QKeyEvent, QResizeEvent, QWheelEvent
+from PySide6.QtCore import (
+    QEvent,
+    QModelIndex,
+    QObject,
+    QPersistentModelIndex,
+    QPoint,
+    QSignalBlocker,
+    Qt,
+    QTimer,
+    Signal,
+)
+from PySide6.QtGui import (
+    QAction,
+    QActionGroup,
+    QIcon,
+    QKeyEvent,
+    QMouseEvent,
+    QResizeEvent,
+    QWheelEvent,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QAbstractSlider,
@@ -64,13 +87,16 @@ from PySide6.QtWidgets import (
 )
 
 from tarkka.core.player import Player
-from tarkka.core.subtitles.model import SubtitleTrack, TrackAction, TrackStatus
+from tarkka.core.subtitles.edits import with_line_text, without_lines
+from tarkka.core.subtitles.model import Cue, SubtitleTrack, TrackAction, TrackStatus
 from tarkka.core.subtitles.search import SearchHit, jump_target, next_hit, previous_hit, search
 from tarkka.core.subtitles.srt import format_srt
 from tarkka.core.subtitles.store import SubtitleStore
 from tarkka.core.subtitles.watch import WatchEntry, WatchHit, WordWatcher
+from tarkka.core.timefmt import needs_hours
 from tarkka.features.api import FeatureSettings
 from tarkka.features.transcript.delegates import CueDelegate, HitDelegate
+from tarkka.features.transcript.editing import LineDialog
 from tarkka.features.transcript.models import CueListModel, HitListModel, MarksRole
 from tarkka.features.transcript.watch import WatchRow
 
@@ -194,6 +220,32 @@ class _CueListView(_ListView):
     _last_height = 0
     #: True while a layout moves the scroll bar and puts it back (see updateGeometries).
     adjusting = False
+    #: A left double-click, with the row of the press that began it (see
+    #: mouseDoubleClickEvent).
+    line_double_clicked = Signal(int)
+    #: Where the last press landed.
+    _pressed: QPersistentModelIndex | None = None
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        self._pressed = QPersistentModelIndex(self.indexAt(event.position().toPoint()))
+        super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
+        # The first click jumped to its line and following centred it, which
+        # mostly moves it from under the pointer: the second press lands on
+        # another row. Qt takes that for a press of the other row, and its
+        # release for a click, a jump there. The double-click belongs to the
+        # line pressed first.
+        pressed = self._pressed
+        if (
+            event.button() == Qt.MouseButton.LeftButton
+            and pressed is not None
+            and pressed.isValid()
+        ):
+            event.accept()
+            self.line_double_clicked.emit(pressed.row())
+            return
+        super().mouseDoubleClickEvent(event)
 
     def room(self) -> tuple[int, int]:
         """Room above and below: enough to centre the first and the last line.
@@ -457,6 +509,7 @@ class TranscriptPanel(QWidget):
         self._cue_view.setModel(self._cue_model)
         self._cue_view.setItemDelegate(CueDelegate(self._cue_view))
         self._cue_view.viewport().installEventFilter(self)
+        self._cue_view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
 
         self._message = QLabel()
         self._message.setWordWrap(True)
@@ -583,6 +636,8 @@ class TranscriptPanel(QWidget):
         self._search_timer.timeout.connect(self._run_search)
         self._hit_view.clicked.connect(self._on_hit_clicked)
         self._cue_view.clicked.connect(self._on_cue_clicked)
+        self._cue_view.line_double_clicked.connect(self._on_line_double_clicked)
+        self._cue_view.customContextMenuRequested.connect(self._show_line_menu)
         self._cue_view.resized.connect(self._on_cue_view_resized)
         scroll_bar = self._cue_view.verticalScrollBar()
         scroll_bar.actionTriggered.connect(self._on_scroll_action)
@@ -697,14 +752,16 @@ class TranscriptPanel(QWidget):
         self._update_save_action()
         shown = track if not message else None
         if self._cue_model.track is shown and shown is not None:
-            if len(shown.cues) == self._cue_model.rowCount():
+            if self._cue_model.shows_all_cues():
                 return
             if self._cue_model.show_added_cues():
                 self._follow(self._player.position)
                 return
-        if self._cue_model.track is not shown or (
-            shown is not None and len(shown.cues) != self._cue_model.rowCount()
-        ):
+            # Edited (ADR 0041), or lines came out of order: the list keeps its place.
+            self._cue_model.show_changed_cues()
+            self._follow(self._player.position, force=True)
+            return
+        if self._cue_model.track is not shown:
             self._cue_model.set_track(shown)
             self._last_focus_row = None
             self._scrub_timer.stop()
@@ -956,6 +1013,69 @@ class TranscriptPanel(QWidget):
         self._search.clearFocus()  # let Space and the other shortcuts reach the player
         self._jump(self._cue_model.cue(index.row()).start)
 
+    # -- editing (ADR 0041) ------------------------------------------------------------
+
+    def edit_line(self, row: int) -> None:
+        """Correct a line of the panel's track in a dialog; an emptied text deletes it."""
+        found = self._editable_line(row)
+        if found is None:
+            return
+        track, cue = found
+        text = self.ask_line_text(cue)
+        if text is None or self._editable_line(row) != (track, cue):
+            return  # cancelled, or the track changed meanwhile
+        index = _index_of(track.cues, cue)
+        cues = with_line_text(track.cues, index, text)
+        label = "Delete line" if len(cues) < len(track.cues) else "Edit line"
+        self._store.edit_track(track.key, cues, label)
+
+    def delete_line(self, row: int) -> None:
+        """Delete a line of the panel's track."""
+        found = self._editable_line(row)
+        if found is not None:
+            track, cue = found
+            cues = without_lines(track.cues, [_index_of(track.cues, cue)])
+            self._store.edit_track(track.key, cues, "Delete line")
+
+    def ask_line_text(self, cue: Cue) -> str | None:
+        """Ask for a line's new text; None when cancelled (a method, so tests can answer it)."""
+        track = self.track
+        show_hours = track is not None and bool(track.cues) and needs_hours(track.cues[-1].end)
+        dialog = LineDialog(cue, show_hours=show_hours, parent=self)
+        try:
+            return dialog.text if dialog.exec() == QDialog.DialogCode.Accepted else None
+        finally:
+            dialog.deleteLater()
+
+    def _editable_line(self, row: int) -> tuple[SubtitleTrack, Cue] | None:
+        """The panel's track and the cue of a row, if the track can be edited now."""
+        track = self.track
+        if track is None or not track.editable or self._cue_model.track is not track:
+            return None
+        if not 0 <= row < self._cue_model.rowCount():
+            return None
+        cue = self._cue_model.cue(row)
+        if _index_of(track.cues, cue) < 0:
+            return None
+        return track, cue
+
+    def _on_line_double_clicked(self, row: int) -> None:
+        # The first click has jumped to the line; the dialog opens once the
+        # mouse events are done.
+        if self._editable_line(row) is not None:
+            QTimer.singleShot(0, lambda: self.edit_line(row))
+
+    def _show_line_menu(self, pos: QPoint) -> None:
+        index = self._cue_view.indexAt(pos)
+        if not index.isValid() or self._editable_line(index.row()) is None:
+            return
+        row = index.row()
+        menu = QMenu(self)
+        menu.addAction("Edit line…", lambda: self.edit_line(row))
+        menu.addAction("Delete line", lambda: self.delete_line(row))
+        menu.exec(self._cue_view.viewport().mapToGlobal(pos))
+        menu.deleteLater()
+
     def _on_hit_clicked(self, index: QModelIndex) -> None:
         if not index.isValid() or index.row() >= self._hit_model.listed_count:
             return  # nothing, or the "more hits not listed" note
@@ -1096,6 +1216,11 @@ class TranscriptPanel(QWidget):
         self._hit_label.setToolTip(
             f"Showing the first {listed} of {total} hits" if total > listed else ""
         )
+
+
+def _index_of(cues: Sequence[Cue], cue: Cue) -> int:
+    """The index of this very cue in a list, or -1."""
+    return next((index for index, other in enumerate(cues) if other is cue), -1)
 
 
 def _combo_text(track: SubtitleTrack) -> str:

@@ -699,6 +699,23 @@ features: SubtitleStore.add_track()   ┘                          │          
   `~/.cache/tarkka/subtitles/`, keyed by the file's size, modification time
   and a hash of its first and last megabyte, limited to 100 MB with least
   recently used entries removed first.
+- Editing recognised text ([ADR 0041](decisions/0041-editing-recognised-text.md)):
+  the feature that makes a track lets it be edited with
+  `SubtitleTrack.allow_editing()`, giving the recognised cues and a
+  callback that names the track and keeps its edits. `SubtitleStore.edit_track()`
+  gives an editable track (allowed, complete) a new cue list made by
+  `core/subtitles/edits.py` (`with_line_text()`, `without_lines()`, which
+  keep the untouched cues as they are), records the step in an
+  `EditHistory` for `undo()` and `redo()`, and reports it as any change.
+  The history is cleared when another file opens and drops the steps of a
+  track that is replaced or removed. The speech and text recognition
+  services keep edited tracks, with their recognised cues, in the data
+  folder (`edits/`, named by `content_key()`, the content fingerprint that
+  bookmarks use), saved in order by an `OrderedWriter` (one worker
+  thread), and open a file with an edited track before a cached one. The
+  Transcript panel's `CueListModel.show_changed_cues()` updates only the
+  rows whose cues changed, compared by identity, so the list keeps its
+  place.
 - Search (`core/subtitles/search.py`) is a case-insensitive substring match
   over plain text, with whitespace and line breaks collapsed and case folded
   (`text.NormalisedText` maps matches back for highlighting). A query in

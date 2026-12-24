@@ -11,6 +11,12 @@ shows that download as its activity. A finished track is kept in the
 :class:`~tarkka.core.ocr.cache.RecognisedTextCache` and comes back when the
 file is opened again; a stopped one keeps its subtitles until another file
 is opened.
+
+A finished or stopped track can be edited (ADR 0041). The service keeps
+the edited tracks in the data folder with an ``edits``
+:class:`~tarkka.core.ocr.cache.RecognisedTextCache`, and opens a file with
+them rather than with the recognised ones; recognising a track again
+deletes its edits.
 """
 
 from __future__ import annotations
@@ -19,7 +25,8 @@ import contextlib
 import logging
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
@@ -31,6 +38,7 @@ from tarkka.core.ocr.manager import TextModelManager
 from tarkka.core.ocr.recognition import RecognitionError, canvas_size, has_ocr, recognise
 from tarkka.core.player import Player
 from tarkka.core.subtitles.cache import cache_key
+from tarkka.core.subtitles.edits import OrderedWriter, content_key
 from tarkka.core.subtitles.ffmpeg import Cancelled, CancelToken, FfmpegTools
 from tarkka.core.subtitles.model import Cue, SubtitleTrack, TrackKind, TrackStatus
 from tarkka.core.subtitles.store import SubtitleStore
@@ -116,6 +124,7 @@ class TextRecognitionService(QObject):
         *,
         tools: FfmpegTools | Literal["auto"] | None = "auto",
         cache: RecognisedTextCache | None = None,
+        edits: RecognisedTextCache | None = None,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
@@ -124,6 +133,11 @@ class TextRecognitionService(QObject):
         self._manager = manager
         self._tools = FfmpegTools.find() if tools == "auto" else tools
         self._cache = cache
+        #: Where edited tracks are kept; None keeps them only while the file is open.
+        self._edits = edits
+        self._writer = OrderedWriter("tarkka-ocr-edits")
+        #: What is kept with each finished track's edits (no cues): track key → track.
+        self._kept: dict[str, RecognisedTrack] = {}
         self._available: bool | None = None if self._tools is not None else False
         self._generation = 0
         self._token: CancelToken | None = None
@@ -160,6 +174,11 @@ class TextRecognitionService(QObject):
     def manager(self) -> TextModelManager:
         return self._manager
 
+    def edited(self, image_key: str) -> bool:
+        """Whether the text recognised from an image track has been edited."""
+        track = self._subtitles.track(recognised_key(image_key))
+        return track is not None and track.edited
+
     def image_tracks(self) -> list[SubtitleTrack]:
         """The current media's image tracks whose text can be recognised."""
         return [track for track in self._subtitles.tracks if can_recognise(track)]
@@ -182,6 +201,10 @@ class TextRecognitionService(QObject):
         )  # fmt: skip
         self._offset = self._player.start_time
         self._started = time.monotonic()
+        # The new text replaces the edited text too (ADR 0041).
+        self._kept.pop(job.key, None)
+        if self._edits is not None:
+            self._writer.submit(partial(_delete_edits, self._edits, path, job.stream_index))
         # Replaces earlier text in its place, and asks for it to be shown:
         # it is what the user is waiting for, and the panel shows its
         # progress and Stop button.
@@ -212,7 +235,7 @@ class TextRecognitionService(QObject):
         track = self._subtitles.track(job.key)
         if track is not None:
             if track.cues:
-                self._finish_track(track, job, ", stopped")
+                self._finish_track(track, job, stopped=True)
             else:
                 self._subtitles.remove_track(job.key)
         self.changed.emit()
@@ -222,13 +245,14 @@ class TextRecognitionService(QObject):
         for thread in self._threads:
             thread.join(SHUTDOWN_WAIT_S)
         self._threads = []
+        self._writer.flush(SHUTDOWN_WAIT_S)
 
     # -- player events -----------------------------------------------------------
 
     @Slot(str)
     def _on_file_loaded(self, path: str) -> None:
         self._forget_job()
-        if self._cache is not None:
+        if self._cache is not None or self._edits is not None:
             self._spawn(self._load_cached, self._generation, Path(path))
 
     @Slot()
@@ -243,6 +267,7 @@ class TextRecognitionService(QObject):
         self._cancel()
         self._generation += 1
         self._job = None
+        self._kept = {}
         if job is not None:
             self.changed.emit()
 
@@ -303,12 +328,17 @@ class TextRecognitionService(QObject):
         self._post(-1, "available", has_ocr(tools))
 
     def _load_cached(self, generation: int, path: Path) -> None:
-        assert self._cache is not None
+        """Post the media's recognised tracks: edited ones (ADR 0041) before cached ones."""
+        cache, edits = self._cache, self._edits
         try:
-            tracks = self._cache.load(cache_key(path))
+            edited = edits.load(content_key(path)) if edits is not None else []
+            cached = cache.load(cache_key(path)) if cache is not None else []
         except OSError:
             return
+        streams = {track.stream_index for track in edited}
+        tracks = edited + [track for track in cached if track.stream_index not in streams]
         if tracks:
+            tracks.sort(key=lambda track: track.stream_index)
             self._post(generation, "cached", tracks)
 
     def _recognise(
@@ -406,7 +436,7 @@ class TextRecognitionService(QObject):
             self._token = None
             self._job = None
             if track.cues:
-                self._finish_track(track, job, ", stopped")
+                self._finish_track(track, job, stopped=True)
             else:
                 self._subtitles.remove_track(job.key)
             self.changed.emit()
@@ -426,7 +456,7 @@ class TextRecognitionService(QObject):
                 self.changed.emit()
                 self.finished.emit(elapsed, 0)
                 return
-            self._finish_track(track, job, "")
+            self._finish_track(track, job, stopped=False)
             path = self._subtitles.media_path
             if self._cache is not None and path is not None:
                 recognised = RecognisedTrack(
@@ -443,11 +473,18 @@ class TextRecognitionService(QObject):
             if self._subtitles.track(key) is not None:
                 continue
             track = SubtitleTrack(
-                key=key, kind=TrackKind.GENERATED, title=recognised_title(cached.title),
+                key=key, kind=TrackKind.GENERATED,
                 language=recognised_language(cached.tag, cached.language),
                 status=TrackStatus.READY,
             )  # fmt: skip
             track.set_cues(cue.shifted(-offset) for cue in cached.cues)
+            recognised = cached.recognised
+            track.allow_editing(
+                self._on_edit,
+                None if recognised is None else (cue.shifted(-offset) for cue in recognised),
+            )
+            kept = self._kept[key] = replace(cached, cues=[], recognised=None)
+            track.title = recognised_title(kept.title, _notes(kept.stopped, track.edited))
             self._subtitles.add_track(track)
 
     def _set_progress(self, job: _Job, fraction: float) -> None:
@@ -463,14 +500,59 @@ class TextRecognitionService(QObject):
             return f"Downloading the {language_name(job.language)} model"
         return ACTIVITY
 
-    def _finish_track(self, track: SubtitleTrack, job: _Job, note: str) -> None:
-        track.title = recognised_title(job.title, note)
+    def _finish_track(self, track: SubtitleTrack, job: _Job, *, stopped: bool) -> None:
+        """The track is complete, or as complete as it gets: it can be edited now."""
+        track.title = recognised_title(job.title, _notes(stopped, False))
         track.activity = ""
         track.progress = None
         track.stop = None
+        self._kept[job.key] = RecognisedTrack(
+            job.stream_index, job.language, [], tag=job.tag, title=job.title, stopped=stopped
+        )
+        track.allow_editing(self._on_edit)
         self._subtitles.track_changed(job.key)
+
+    def _on_edit(self, track: SubtitleTrack) -> None:
+        """Name the edited track, and keep its edits, or forget them when none are left."""
+        kept = self._kept.get(track.key)
+        if kept is None:
+            return
+        edited = track.edited
+        track.title = recognised_title(kept.title, _notes(kept.stopped, edited))
+        path = self._subtitles.media_path
+        if self._edits is None or path is None:
+            return
+        if edited:
+            offset = self._player.start_time
+            saved = replace(
+                kept,
+                cues=[cue.shifted(offset) for cue in track.cues],
+                recognised=[cue.shifted(offset) for cue in track.recognised],
+            )
+            self._writer.submit(partial(_save_edits, self._edits, path, saved))
+        else:
+            self._writer.submit(partial(_delete_edits, self._edits, path, kept.stream_index))
 
     def _cancel(self) -> None:
         if self._token is not None:
             self._token.cancel()
             self._token = None
+
+
+def _save_edits(edits: RecognisedTextCache, path: Path, track: RecognisedTrack) -> None:
+    try:
+        edits.save(content_key(path), track)
+    except OSError as exc:
+        log.warning("Could not save the edited text: %s", exc)
+
+
+def _delete_edits(edits: RecognisedTextCache, path: Path, stream_index: int) -> None:
+    try:
+        edits.delete(content_key(path), stream_index)
+    except OSError as exc:
+        log.warning("Could not remove the edited text: %s", exc)
+
+
+def _notes(stopped: bool, edited: bool) -> str:
+    """The notes after a recognised track's title: ", stopped", ", edited" or both."""
+    return (", stopped" if stopped else "") + (", edited" if edited else "")

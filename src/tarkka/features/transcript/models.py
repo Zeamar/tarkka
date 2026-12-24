@@ -33,6 +33,9 @@ class CueListModel(QAbstractListModel):
         super().__init__(parent)
         self._track: SubtitleTrack | None = None
         self._cues: list[Cue] = []
+        #: The track's cue list the rows were last taken from. A track that
+        #: grows extends this list; an edit gives the track a new one.
+        self._source: list[Cue] = []
         self._current: int | None = None
         self._previous: int | None = None
         self._hit_rows: frozenset[int] = frozenset()
@@ -57,7 +60,8 @@ class CueListModel(QAbstractListModel):
         """Show this track's cues (call again after its cues changed)."""
         self.beginResetModel()
         self._track = track
-        self._cues = list(track.cues) if track is not None else []
+        self._source = track.cues if track is not None else []
+        self._cues = list(self._source)
         self._current = None
         self._previous = None
         self._hit_rows = frozenset()
@@ -65,10 +69,17 @@ class CueListModel(QAbstractListModel):
         self._show_hours = bool(self._cues) and needs_hours(self._cues[-1].end)
         self.endResetModel()
 
+    def shows_all_cues(self) -> bool:
+        """Whether the rows are the track's cues as they are now."""
+        track = self._track
+        return (
+            track is not None and track.cues is self._source and len(track.cues) == len(self._cues)
+        )
+
     def show_added_cues(self) -> bool:
         """Add the cues the track got at its end since it was set; False if it changed otherwise."""
         track = self._track
-        if track is None or len(track.cues) < len(self._cues):
+        if track is None or track.cues is not self._source or len(track.cues) < len(self._cues):
             return False
         if self._cues and track.cues[len(self._cues) - 1] is not self._cues[-1]:
             return False
@@ -81,6 +92,45 @@ class CueListModel(QAbstractListModel):
                 self._show_hours = True
                 self.dataChanged.emit(self.index(0), self.index(last))
         return True
+
+    def show_changed_cues(self) -> None:
+        """Show the track's cues after they were replaced, as by an edit (ADR 0041).
+
+        Rows before and after the changed ones stay, so the list keeps its
+        place: the cues that differ are updated, removed or inserted.
+        """
+        track = self._track
+        if track is None:
+            return
+        old, new = self._cues, track.cues
+        limit = min(len(old), len(new))
+        first = 0
+        while first < limit and old[first] is new[first]:
+            first += 1
+        kept_end = 0
+        while kept_end < limit - first and old[-1 - kept_end] is new[-1 - kept_end]:
+            kept_end += 1
+        removed, added = len(old) - first - kept_end, len(new) - first - kept_end
+        # The rows move: the playing row is marked again by whoever follows playback.
+        self._current = self._previous = None
+        if removed == added:
+            self._cues[first : first + removed] = new[first : first + added]
+            if removed:
+                self.dataChanged.emit(self.index(first), self.index(first + removed - 1))
+        else:
+            if removed:
+                self.beginRemoveRows(QModelIndex(), first, first + removed - 1)
+                del self._cues[first : first + removed]
+                self.endRemoveRows()
+            if added:
+                self.beginInsertRows(QModelIndex(), first, first + added - 1)
+                self._cues[first:first] = new[first : first + added]
+                self.endInsertRows()
+        self._source = new
+        show_hours = bool(self._cues) and needs_hours(self._cues[-1].end)
+        if show_hours != self._show_hours and self._cues:
+            self._show_hours = show_hours
+            self.dataChanged.emit(self.index(0), self.index(len(self._cues) - 1))
 
     def set_current_row(self, row: int | None, *, previous: int | None = None) -> None:
         """Mark the playing row, or between lines (``row`` None) the ``previous`` one."""

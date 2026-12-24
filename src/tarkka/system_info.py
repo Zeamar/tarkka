@@ -26,6 +26,7 @@ from tarkka.core.loudness.cache import default_cache_dir as default_loudness_cac
 from tarkka.core.speech.models import default_models_dir
 from tarkka.core.speech.recognition import has_whisper
 from tarkka.core.subtitles.cache import default_cache_dir
+from tarkka.core.subtitles.edits import default_edits_dir
 from tarkka.core.subtitles.ffmpeg import FfmpegTools
 from tarkka.diagnostics import CRASH_FILE_NAME, LOG_FILE_NAME, default_log_dir
 from tarkka.features.screenshot.feature import default_folder as default_screenshot_folder
@@ -76,6 +77,7 @@ def collect() -> tuple[list[tuple[str, str]], bool]:
         ("Subtitle cache", str(default_cache_dir())),
         ("Waveform cache", str(default_loudness_cache_dir())),
         ("Bookmarks fallback", str(default_data_dir())),
+        ("Edited text", str(default_edits_dir())),
         ("Speech models", str(default_models_dir())),
         ("Screenshots (default)", str(default_screenshot_folder())),
         ("Settings", QSettings().fileName()),

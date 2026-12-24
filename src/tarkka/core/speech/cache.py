@@ -11,6 +11,10 @@ stored: the last one made for the file, and the last translation, with the
 audio stream, spoken language and model each was made with. Times are the
 file's own timestamps.
 
+The edited transcripts (ADR 0041) are kept in the same format, by another
+:class:`TranscriptCache` in the data folder, with the recognised lines
+beside the edited ones.
+
 Methods block on disk access and are meant to run in a worker thread.
 """
 
@@ -47,6 +51,12 @@ class Transcript:
     cues: list[Cue]
     #: Translated into English; :attr:`language` is still the spoken language.
     translated: bool = False
+    #: The lines as recognised, when :attr:`cues` holds the user's edits
+    #: (ADR 0041); None for a transcript as recognised.
+    recognised: list[Cue] | None = None
+    #: Recognition was stopped before the end of the audio. Only an edited
+    #: transcript is kept stopped.
+    stopped: bool = False
 
 
 class TranscriptCache:
@@ -66,10 +76,12 @@ class TranscriptCache:
         if not isinstance(data, dict) or data.get("version") != FORMAT_VERSION:
             return None
         try:
+            recognised = data.get("recognised")
             transcript = Transcript(
                 int(data["stream"]), str(data["language"]), str(data["model"]),
-                [Cue(float(s), float(e), str(text), str(text)) for s, e, text in data["cues"]],
-                translated,
+                _cues(data["cues"]), translated,
+                recognised=_cues(recognised) if recognised is not None else None,
+                stopped=bool(data.get("stopped", False)),
             )  # fmt: skip
         except (KeyError, TypeError, ValueError) as exc:
             log.warning("Ignoring damaged transcript %s: %s", path.name, exc)
@@ -90,8 +102,12 @@ class TranscriptCache:
             "language": transcript.language,
             "model": transcript.model,
             "translated": transcript.translated,
-            "cues": [[cue.start, cue.end, cue.text] for cue in transcript.cues],
+            "cues": _rows(transcript.cues),
         }
+        if transcript.recognised is not None:
+            data["recognised"] = _rows(transcript.recognised)
+        if transcript.stopped:
+            data["stopped"] = True
         try:
             self.directory.mkdir(parents=True, exist_ok=True)
             fd, temporary = tempfile.mkstemp(dir=self.directory, suffix=".tmp")
@@ -105,5 +121,21 @@ class TranscriptCache:
         except OSError as exc:
             log.warning("Could not save the transcript: %s", exc)
 
+    def delete(self, key: str, *, translated: bool = False) -> None:
+        """Remove the transcript of a media file, or its translation. Errors are logged only."""
+        try:
+            self._entry(key, translated).unlink(missing_ok=True)
+        except OSError as exc:
+            log.warning("Could not remove the transcript: %s", exc)
+
     def _entry(self, key: str, translated: bool) -> Path:
         return self.directory / f"{key}{TRANSLATED_SUFFIX if translated else SUFFIX}"
+
+
+def _cues(rows: list) -> list[Cue]:
+    """Cues from ``[start, end, text]`` rows; the text is plain."""
+    return [Cue(float(start), float(end), str(text), str(text)) for start, end, text in rows]
+
+
+def _rows(cues: list[Cue]) -> list[list]:
+    return [[cue.start, cue.end, cue.text] for cue in cues]
