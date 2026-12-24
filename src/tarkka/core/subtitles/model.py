@@ -43,6 +43,11 @@ class Cue:
         return Cue(self.start + offset, self.end + offset, self.text, self.plain)
 
 
+def tidy_cues(cues: Iterable[Cue]) -> list[Cue]:
+    """The cues with visible text, sorted by time, as a track keeps them."""
+    return sorted((cue for cue in cues if cue.plain), key=lambda cue: (cue.start, cue.end))
+
+
 def merge_repeats(cues: Iterable[Cue]) -> list[Cue]:
     """The cues sorted by time, with back-to-back cues of the same text joined.
 
@@ -130,6 +135,12 @@ class SubtitleTrack:
     stop: Callable[[], None] | None = field(default=None, repr=False)
     #: Engine track id of the same track, for choosing what is shown on screen.
     engine_id: int | None = None
+    #: Keeps the user's edits (ADR 0041): called with the track after each
+    #: edit by the feature that made it, which saves them. None when the
+    #: track cannot be edited; see :meth:`allow_editing`.
+    on_edit: Callable[[SubtitleTrack], None] | None = field(default=None, repr=False)
+    #: The cues as recognised, before the user's edits.
+    recognised: list[Cue] = field(default_factory=list, repr=False)
     cues: list[Cue] = field(default_factory=list)
     _starts: list[float] = field(default_factory=list, repr=False)
     _folded: list[NormalisedText] | None = field(default=None, repr=False)
@@ -142,7 +153,7 @@ class SubtitleTrack:
 
     def set_cues(self, cues: Iterable[Cue]) -> None:
         """Replace the cues. Cues without visible text are dropped."""
-        kept = sorted((cue for cue in cues if cue.plain), key=lambda cue: (cue.start, cue.end))
+        kept = tidy_cues(cues)
         self.cues = kept
         self._starts = [cue.start for cue in kept]
         self._folded = None
@@ -157,6 +168,29 @@ class SubtitleTrack:
         self.cues.extend(added)
         self._starts.extend(cue.start for cue in added)
         self._folded = None
+
+    # -- editing (ADR 0041) ----------------------------------------------------
+
+    def allow_editing(
+        self, on_edit: Callable[[SubtitleTrack], None], recognised: Iterable[Cue] | None = None
+    ) -> None:
+        """Let the user edit the track; ``on_edit`` keeps the edits (see :attr:`on_edit`).
+
+        ``recognised`` are the cues as recognised, when the track's cues
+        already hold earlier edits; by default the cues it has.
+        """
+        self.on_edit = on_edit
+        self.recognised = tidy_cues(recognised) if recognised is not None else list(self.cues)
+
+    @property
+    def editable(self) -> bool:
+        """Whether the user can edit the track now: allowed, and not still growing."""
+        return self.on_edit is not None and self.status is TrackStatus.READY and not self.activity
+
+    @property
+    def edited(self) -> bool:
+        """Whether the cues differ from the recognised ones."""
+        return self.on_edit is not None and self.cues != self.recognised
 
     @property
     def searchable(self) -> bool:

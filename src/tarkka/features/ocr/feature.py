@@ -20,6 +20,7 @@ from tarkka.core.ocr.languages import LANGUAGES
 from tarkka.core.ocr.manager import TextModelManager
 from tarkka.core.ocr.models import TextModelStore
 from tarkka.core.ocr.service import TextRecognitionService, can_recognise
+from tarkka.core.subtitles.edits import default_edits_dir
 from tarkka.core.subtitles.ffmpeg import FfmpegTools
 from tarkka.core.subtitles.model import TrackAction
 from tarkka.core.timefmt import format_elapsed
@@ -53,10 +54,13 @@ class TextRecognitionFeature(Feature):
         tools: FfmpegTools | Literal["auto"] | None = "auto",
         models: TextModelStore | None = None,
         cache: RecognisedTextCache | Literal["default"] | None = "default",
+        edits: RecognisedTextCache | Literal["default"] | None = "default",
     ) -> None:
         self._tools = tools
         self._models = models
         self._cache = cache
+        #: Where edited tracks are kept (ADR 0041).
+        self._edits = edits
         self._context: FeatureContext | None = None
         self.manager: TextModelManager | None = None
         self.service: TextRecognitionService | None = None
@@ -66,8 +70,11 @@ class TextRecognitionFeature(Feature):
         self._context = context
         self.manager = manager = TextModelManager(self._models)
         cache = RecognisedTextCache() if self._cache == "default" else self._cache
+        edits = (
+            RecognisedTextCache(default_edits_dir()) if self._edits == "default" else self._edits
+        )
         self.service = service = TextRecognitionService(
-            context.player, context.subtitles, manager, tools=self._tools, cache=cache
+            context.player, context.subtitles, manager, tools=self._tools, cache=cache, edits=edits
         )
         self.recognise_action = context.add_action(
             "Recognise te&xt in image subtitles…", self.open_recognise_dialog, menu="Subtitles"
@@ -124,10 +131,23 @@ class TextRecognitionFeature(Feature):
         dialog = self.make_recognise_dialog(tracks, manager, image_key, last)
         if dialog.exec() != QDialog.DialogCode.Accepted or not dialog.language:
             return
+        if service.edited(dialog.image_key) and not self.confirm_replacing_edits():
+            return
         if dialog.language in LANGUAGES:
             context.settings.set_value(KEY_LANGUAGE, dialog.language)
         service.start(dialog.image_key, dialog.language)
         context.show_message("Recognising text: the lines appear in the Transcript panel")
+
+    def confirm_replacing_edits(self) -> bool:
+        """Ask before a new recognition replaces edited text (ADR 0041)."""
+        assert self._context is not None
+        answer = QMessageBox.question(
+            self._context.parent_widget,
+            TITLE,
+            "The text recognised from this track has been edited. Recognising it again "
+            "replaces the text, and the edits are lost.\n\nRecognise again?",
+        )
+        return answer == QMessageBox.StandardButton.Yes
 
     def make_recognise_dialog(
         self, tracks: list, manager: TextModelManager, image_key: str, last_language: str

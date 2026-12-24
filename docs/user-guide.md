@@ -196,7 +196,7 @@ like subtitles. It runs on your own computer with OpenAI's Whisper models
   words and names, especially in slang or overlapping speech, and now and
   then writes a line that nobody said (a "Thank you." on music, a sentence
   twice). Use the transcript to find and follow speech, not as an exact
-  record.
+  record, or correct it ([below](#correcting-recognised-text)).
 - Running from source, recognition needs an FFmpeg built with whisper.cpp
   (FFmpeg 8 or newer with `--enable-whisper`); the release packages have
   one. Media inside archives (ZIP, RAR, 7z, ISO) cannot be recognised.
@@ -240,6 +240,34 @@ searches it, and it can be shown on the video.
   are not recognised. Running from source, recognition needs an FFmpeg
   built with Tesseract (`--enable-libtesseract`); the release packages
   have one.
+
+## Correcting recognised text
+
+The text Tarkka recognises can be corrected in the Transcript panel: speech
+transcripts, their translations and text recognised in image subtitles,
+each on its own. The file's own subtitles cannot be edited; use a subtitle
+editor such as Subtitle Edit or Aegisub for those, and for timing.
+
+- **A line.** Double-click a line, or right-click it and choose **Edit
+  line…**, to correct its text; `Ctrl+Enter` or OK keeps it. The first
+  click still jumps to the line. Emptying the text deletes the line, as
+  **Delete line** in the right-click menu does.
+- **Undo.** Subtitles → Undo (`Ctrl+Z`) takes back the last edit, and Redo
+  (`Ctrl+Shift+Z` or `Ctrl+Y`) makes it again; the menu says what they
+  would do, such as "Undo delete line". They work until another file is
+  opened. In the search field the keys undo typing instead.
+- An edited track says so in its name, "Speech (English, edited)", and its
+  corrected text is what is searched, marked, counted in the Words panel,
+  shown on the video and saved as SRT.
+- A track can be edited once its recognition has finished or been stopped.
+  Recognising it again replaces it: Tarkka asks first, since the edits
+  are lost.
+- Edits are kept in `~/.local/share/tarkka/edits/`
+  (`%LOCALAPPDATA%\tarkka\edits` on Windows), not in the cache, and the
+  file opens with them next time,
+  also after it has been copied or moved. Editing the file itself (for
+  example writing new tags into it) loses them, as it loses the cached
+  text; save the corrected track as SRT to keep it with the video.
 
 ## Zoom and picture
 
@@ -401,6 +429,7 @@ while the list is open.
 | `Ctrl+F` | Search subtitles |
 | `F3` / `Shift+F3` | Next / previous search hit |
 | `Ctrl+F3` / `Ctrl+Shift+F3` | Next / previous watched word |
+| `Ctrl+Z` / `Ctrl+Shift+Z`, `Ctrl+Y` | Undo / redo an edit of recognised text |
 | `+` / `-` | Zoom in / out |
 | `0` | Fit the whole frame (reset zoom) |
 | `1` | Actual size, 1:1 (shows the resolution) |
@@ -467,6 +496,9 @@ log files.
 - **Subtitle cache.** Text extracted from videos, finished speech
   transcripts and text recognised from image subtitles are kept in
   `~/.cache/tarkka/subtitles/` (at most 100 MB). It is safe to delete.
+- **Edited text.** Corrections to recognised text are kept in
+  `~/.local/share/tarkka/edits/`, in files named by the media file's
+  content. Deleting them drops the corrections.
 - **Speech models** are in `~/.local/share/tarkka/models/`
   (`%LOCALAPPDATA%\tarkka\models` on Windows), and **text recognition
   models** in its `tessdata` folder. Subtitles → Speech models… and Text

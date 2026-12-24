@@ -6,6 +6,15 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Recognised text can be corrected: speech transcripts, their
+  translations and text recognised in image subtitles. Double-click a line
+  in the Transcript panel, or right-click it, to edit or delete it;
+  Subtitles → Undo (`Ctrl+Z`) and Redo take edits back and make them
+  again. Tarkka keeps the edits for next time, and the corrected text is
+  what is searched, shown on the video and saved as SRT.
+
 ### Changed
 
 - The seek bar's handle is a red disc, like the waveform's playhead, with

@@ -20,6 +20,7 @@ from tarkka.core.speech.cache import TranscriptCache
 from tarkka.core.speech.manager import ModelManager
 from tarkka.core.speech.models import ModelStore
 from tarkka.core.speech.service import SpeechService
+from tarkka.core.subtitles.edits import default_edits_dir
 from tarkka.core.subtitles.ffmpeg import FfmpegTools
 from tarkka.core.subtitles.model import SubtitleTrack
 from tarkka.core.subtitles.srt import format_srt
@@ -56,10 +57,13 @@ class SpeechFeature(Feature):
         tools: FfmpegTools | Literal["auto"] | None = "auto",
         models: ModelStore | None = None,
         cache: TranscriptCache | Literal["default"] | None = "default",
+        edits: TranscriptCache | Literal["default"] | None = "default",
     ) -> None:
         self._tools = tools
         self._models = models
         self._cache = cache
+        #: Where edited transcripts are kept (ADR 0041).
+        self._edits = edits
         self._context: FeatureContext | None = None
         self.manager: ModelManager | None = None
         self.service: SpeechService | None = None
@@ -69,9 +73,11 @@ class SpeechFeature(Feature):
         self._context = context
         self.manager = manager = ModelManager(self._models)
         cache = TranscriptCache() if self._cache == "default" else self._cache
+        edits = TranscriptCache(default_edits_dir()) if self._edits == "default" else self._edits
         self.service = service = SpeechService(
-            context.player, context.subtitles, tools=self._tools, models=manager.store, cache=cache
-        )
+            context.player, context.subtitles, tools=self._tools, models=manager.store,
+            cache=cache, edits=edits,
+        )  # fmt: skip
         self.recognise_action = context.add_action(
             "&Recognise speech…", self.open_recognise_dialog, menu="Subtitles"
         )
@@ -130,6 +136,8 @@ class SpeechFeature(Feature):
         )  # fmt: skip
         if dialog.exec() != QDialog.DialogCode.Accepted or dialog.model is None:
             return
+        if service.edited(dialog.translate) and not self.confirm_replacing_edits(dialog.translate):
+            return
         context.settings.set_value(KEY_MODEL, dialog.model.id)
         gpu = dialog.gpu_device
         if service.gpu.supported:
@@ -142,6 +150,18 @@ class SpeechFeature(Feature):
         what = "Translating speech into English" if dialog.translate else "Recognising speech"
         where = f" on {gpu.name}" if gpu is not None else ""
         context.show_message(f"{what}{where}: the lines appear in the Transcript panel")
+
+    def confirm_replacing_edits(self, translated: bool) -> bool:
+        """Ask before a new recognition replaces an edited transcript (ADR 0041)."""
+        assert self._context is not None
+        what = "translation" if translated else "transcript"
+        answer = QMessageBox.question(
+            self._context.parent_widget,
+            TITLE,
+            f"The {what} of this file has been edited. Recognising the speech again "
+            f"replaces it, and the edits are lost.\n\nRecognise again?",
+        )
+        return answer == QMessageBox.StandardButton.Yes
 
     def open_models_window(self, over: QWidget | None = None) -> None:
         """Show the Speech models window; over a modal dialog, as a modal window on top of it.

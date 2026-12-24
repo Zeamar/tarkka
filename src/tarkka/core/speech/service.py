@@ -14,6 +14,11 @@ translation is a track of its own, beside the transcript in the spoken
 language, and kept in the cache apart from it, so that neither replaces
 the other.
 
+A finished or stopped transcript can be edited (ADR 0041). The service
+keeps the edited transcript in the data folder with an ``edits``
+:class:`~tarkka.core.speech.cache.TranscriptCache`, and opens a file with
+it rather than with the recognised one; recognising again deletes it.
+
 Recognition can run on a graphics card (ADR 0037). :class:`GpuDevices`
 finds the cards once, when first asked. A run that fails on the card is run
 again on the processor: :attr:`SpeechService.fell_back` says so at once, and
@@ -28,6 +33,8 @@ import contextlib
 import logging
 import threading
 import time
+from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
@@ -48,6 +55,7 @@ from tarkka.core.speech.recognition import (
     vulkan_backend,
 )
 from tarkka.core.subtitles.cache import cache_key
+from tarkka.core.subtitles.edits import OrderedWriter, content_key
 from tarkka.core.subtitles.ffmpeg import Cancelled, CancelToken, FfmpegTools
 from tarkka.core.subtitles.model import Cue, SubtitleTrack, TrackKind, TrackStatus
 from tarkka.core.subtitles.store import SubtitleStore
@@ -152,6 +160,7 @@ class SpeechService(QObject):
         tools: FfmpegTools | Literal["auto"] | None = "auto",
         models: ModelStore | None = None,
         cache: TranscriptCache | None = None,
+        edits: TranscriptCache | None = None,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
@@ -160,6 +169,11 @@ class SpeechService(QObject):
         self._tools = FfmpegTools.find() if tools == "auto" else tools
         self._models = models if models is not None else ModelStore()
         self._cache = cache
+        #: Where edited transcripts are kept; None keeps them only while the file is open.
+        self._edits = edits
+        self._writer = OrderedWriter("tarkka-speech-edits")
+        #: What is kept with each finished track's edits (no cues): track key → transcript.
+        self._kept: dict[str, Transcript] = {}
         self._available: bool | None = None if self._tools is not None else False
         self._generation = 0
         self._token: CancelToken | None = None
@@ -203,6 +217,11 @@ class SpeechService(QObject):
         """The transcript and the translation of the current media, those there are."""
         return [track for track in (self.track(False), self.track(True)) if track is not None]
 
+    def edited(self, translated: bool = False) -> bool:
+        """Whether the transcript of the current media, or its translation, has been edited."""
+        track = self.track(translated)
+        return track is not None and track.edited
+
     def start(
         self,
         stream_index: int,
@@ -233,6 +252,10 @@ class SpeechService(QObject):
         self._offset = self._player.start_time
         self._lines = []
         key = track_key(translate)
+        # A new transcript replaces the edited one too (ADR 0041).
+        self._kept.pop(key, None)
+        if self._edits is not None:
+            self._writer.submit(partial(_delete_edits, self._edits, path, translate))
         self._job = {
             "stream": stream_index, "language": language, "model": model.id,
             "model_title": model.title, "device": gpu.name if gpu is not None else None,
@@ -272,7 +295,7 @@ class SpeechService(QObject):
         track = self._job_track()
         if track is not None:
             if track.cues:
-                self._finish_track(track, ", stopped")
+                self._finish_track(track, stopped=True)
             else:
                 self._subtitles.remove_track(track.key)
         self.changed.emit()
@@ -282,6 +305,7 @@ class SpeechService(QObject):
         for thread in self._threads:
             thread.join(SHUTDOWN_WAIT_S)
         self._threads = []
+        self._writer.flush(SHUTDOWN_WAIT_S)
         self.gpu.shutdown()
 
     # -- player events -----------------------------------------------------------
@@ -291,7 +315,8 @@ class SpeechService(QObject):
         was_running = self.running
         self._cancel()
         self._generation += 1
-        if self._cache is not None:
+        self._kept = {}
+        if self._cache is not None or self._edits is not None:
             self._spawn(self._load_cached, self._generation, Path(path))
         if was_running:
             self.changed.emit()
@@ -301,6 +326,7 @@ class SpeechService(QObject):
         was_running = self.running
         self._cancel()
         self._generation += 1
+        self._kept = {}
         if was_running:
             self.changed.emit()
 
@@ -320,13 +346,17 @@ class SpeechService(QObject):
         self._post(-1, "available", has_whisper(tools))
 
     def _load_cached(self, generation: int, path: Path) -> None:
-        assert self._cache is not None
+        """Post the media's transcripts: edited ones (ADR 0041) before those in the cache."""
+        cache, edits = self._cache, self._edits
         try:
-            key = cache_key(path)
-            transcripts = [self._cache.load(key, translated=t) for t in (False, True)]
+            edited_key = content_key(path) if edits is not None else ""
+            cached_key = cache_key(path) if cache is not None else ""
         except OSError:
             return
-        for transcript in transcripts:
+        for translated in (False, True):
+            transcript = edits.load(edited_key, translated=translated) if edits else None
+            if transcript is None and cache is not None:
+                transcript = cache.load(cached_key, translated=translated)
             if transcript is not None:
                 self._post(generation, "cached", transcript)
 
@@ -423,7 +453,7 @@ class SpeechService(QObject):
         elif kind == "failed":
             self._token = None
             if track.cues:
-                self._finish_track(track, ", stopped")
+                self._finish_track(track, stopped=True)
             else:
                 self._subtitles.remove_track(track.key)
             self.changed.emit()
@@ -435,7 +465,7 @@ class SpeechService(QObject):
                 "Speech recognised in %.1f s with the %s model on %s",
                 elapsed, self._job["model_title"], _device_text(self._job["device"]),
             )  # fmt: skip
-            self._finish_track(track, "")
+            self._finish_track(track, stopped=False)
             path = self._subtitles.media_path
             if self._cache is not None and path is not None:
                 cues = [Cue(line.start, line.end, line.text, line.text) for line in self._lines]
@@ -468,24 +498,62 @@ class SpeechService(QObject):
         offset = self._player.start_time
         track = SubtitleTrack(
             key=key, kind=TrackKind.GENERATED,
-            title=_title(transcript.language, translated=transcript.translated),
             language=TRANSLATION_LANGUAGE if transcript.translated else "",
             status=TrackStatus.READY,
         )  # fmt: skip
         track.set_cues(cue.shifted(-offset) for cue in transcript.cues)
+        recognised = transcript.recognised
+        track.allow_editing(
+            self._on_edit,
+            None if recognised is None else (cue.shifted(-offset) for cue in recognised),
+        )
+        kept = self._kept[key] = replace(transcript, cues=[], recognised=None)
+        track.title = _title(
+            kept.language, _notes(kept.stopped, track.edited), translated=kept.translated
+        )
         self._subtitles.add_track(track)
 
     def _job_track(self) -> SubtitleTrack | None:
         """The track of the recognition that runs or ran last."""
         return self._subtitles.track(self._job["key"]) if self._job else None
 
-    def _finish_track(self, track: SubtitleTrack, note: str) -> None:
-        language = self._job.get("language") or self._detected_language()
-        track.title = _title(language, note, translated=self._job["translate"])
+    def _finish_track(self, track: SubtitleTrack, *, stopped: bool) -> None:
+        """The track is complete, or as complete as it gets: it can be edited now."""
+        job = self._job
+        language = job.get("language") or self._detected_language()
+        track.title = _title(language, _notes(stopped, False), translated=job["translate"])
         track.activity = ""
         track.progress = None
         track.stop = None
+        self._kept[track.key] = Transcript(
+            job["stream"], language, job["model"], [], translated=job["translate"],
+            stopped=stopped,
+        )  # fmt: skip
+        track.allow_editing(self._on_edit)
         self._subtitles.track_changed(track.key)
+
+    def _on_edit(self, track: SubtitleTrack) -> None:
+        """Name the edited track, and keep its edits, or forget them when none are left."""
+        kept = self._kept.get(track.key)
+        if kept is None:
+            return
+        edited = track.edited
+        track.title = _title(
+            kept.language, _notes(kept.stopped, edited), translated=kept.translated
+        )
+        path = self._subtitles.media_path
+        if self._edits is None or path is None:
+            return
+        if edited:
+            offset = self._player.start_time
+            transcript = replace(
+                kept,
+                cues=[cue.shifted(offset) for cue in track.cues],
+                recognised=[cue.shifted(offset) for cue in track.recognised],
+            )
+            self._writer.submit(partial(_save_edits, self._edits, path, transcript))
+        else:
+            self._writer.submit(partial(_delete_edits, self._edits, path, kept.translated))
 
     def _detected_language(self) -> str:
         return next((line.language for line in self._lines if line.language), "")
@@ -494,6 +562,25 @@ class SpeechService(QObject):
         if self._token is not None:
             self._token.cancel()
             self._token = None
+
+
+def _save_edits(edits: TranscriptCache, path: Path, transcript: Transcript) -> None:
+    try:
+        edits.save(content_key(path), transcript)
+    except OSError as exc:
+        log.warning("Could not save the edited transcript: %s", exc)
+
+
+def _delete_edits(edits: TranscriptCache, path: Path, translated: bool) -> None:
+    try:
+        edits.delete(content_key(path), translated=translated)
+    except OSError as exc:
+        log.warning("Could not remove the edited transcript: %s", exc)
+
+
+def _notes(stopped: bool, edited: bool) -> str:
+    """The notes after a transcript's language: ", stopped", ", edited" or both."""
+    return (", stopped" if stopped else "") + (", edited" if edited else "")
 
 
 def _device_text(device: str | None) -> str:

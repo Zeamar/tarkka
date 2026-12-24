@@ -18,6 +18,11 @@ Threading: workers never touch the tracks. They post results through the
 internal ``_job_event`` signal, which is queued to the GUI thread, where the
 tracks are updated and the public signals emitted. Results that belong to a
 previously opened file are recognised by a generation number and dropped.
+
+Editing (ADR 0041): tracks that their feature allows to be edited are
+changed with :meth:`SubtitleStore.edit_track`, which reports the change as
+any other and keeps the edit for :meth:`~SubtitleStore.undo` and
+:meth:`~SubtitleStore.redo` until another file is opened.
 """
 
 from __future__ import annotations
@@ -33,6 +38,7 @@ from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
 
 from tarkka.core.player import Player, SubtitleTrackInfo
 from tarkka.core.subtitles.cache import CachedStream, SubtitleCache, cache_key
+from tarkka.core.subtitles.edits import EditHistory, EditStep
 from tarkka.core.subtitles.ffmpeg import (
     Cancelled,
     CancelToken,
@@ -47,6 +53,7 @@ from tarkka.core.subtitles.model import (
     TrackKind,
     TrackStatus,
     merge_repeats,
+    tidy_cues,
 )
 from tarkka.core.subtitles.srt import decode_subtitle_bytes, format_srt, parse_srt
 
@@ -84,6 +91,8 @@ class SubtitleStore(QObject):
     #: A feature asks for a track to be shown, such as one it has just started
     #: making; the transcript panel switches to it. Argument: track key.
     track_requested = Signal(str)
+    #: What Undo and Redo would do changed (ADR 0041).
+    history_changed = Signal()
 
     #: Internal: (generation, kind, payload) posted by worker threads.
     _job_event = Signal(int, str, object)
@@ -112,6 +121,7 @@ class SubtitleStore(QObject):
         self._threads: list[threading.Thread] = []
         self._shut_down = False
         self._actions: list[TrackAction] = []
+        self._history = EditHistory()
         #: Generated tracks given to the player: key → (title, SRT text).
         self._on_screen: dict[str, tuple[str, str]] = {}
         #: Generated tracks that were shown on screen when their cues were
@@ -183,7 +193,10 @@ class SubtitleStore(QObject):
         If the earlier one was on screen, the new one is shown there once it
         has cues, unless another track is chosen meanwhile.
         """
+        replaced = self._tracks.get(track.key)
         self._tracks[track.key] = track
+        if replaced is not None and replaced is not track:
+            self._forget_edits(replaced)
         self._link_engine_ids()
         self.tracks_changed.emit()
         if track.kind is TrackKind.GENERATED:
@@ -208,9 +221,75 @@ class SubtitleStore(QObject):
 
     def remove_track(self, key: str) -> None:
         """Remove a track a feature created."""
-        if self._tracks.pop(key, None) is not None:
+        removed = self._tracks.pop(key, None)
+        if removed is not None:
+            self._forget_edits(removed)
             self.tracks_changed.emit()
             self._schedule_screen_update(now=True)
+
+    # -- editing (ADR 0041) --------------------------------------------------------
+
+    def edit_track(self, key: str, cues: Iterable[Cue], label: str) -> bool:
+        """Give an editable track new cues, as an edit that can be undone.
+
+        ``label`` says what the edit did ("Edit line"). False when the track
+        cannot be edited now or nothing changed.
+        """
+        track = self._tracks.get(key)
+        if track is None or not track.editable:
+            return False
+        before = track.cues
+        after = tidy_cues(cues)
+        if after == before:
+            return False
+        self._history.push(EditStep(track, label, before, after))
+        self._set_edited_cues(track, after)
+        return True
+
+    @property
+    def can_undo(self) -> bool:
+        return self._history.can_undo
+
+    @property
+    def can_redo(self) -> bool:
+        return self._history.can_redo
+
+    @property
+    def undo_label(self) -> str:
+        """What Undo would take back ("Edit line"), or ""."""
+        return self._history.undo_label
+
+    @property
+    def redo_label(self) -> str:
+        """What Redo would make again, or ""."""
+        return self._history.redo_label
+
+    def undo(self) -> None:
+        """Take back the last edit, of whichever track."""
+        step = self._history.undo()
+        if step is not None:
+            self._set_edited_cues(step.track, step.before)
+
+    def redo(self) -> None:
+        """Make the last edit taken back again."""
+        step = self._history.redo()
+        if step is not None:
+            self._set_edited_cues(step.track, step.after)
+
+    def _set_edited_cues(self, track: SubtitleTrack, cues: list[Cue]) -> None:
+        track.set_cues(cues)
+        if track.on_edit is not None:
+            track.on_edit(track)  # the feature keeps the edits and names the track
+        self.track_changed(track.key)
+        self.history_changed.emit()
+
+    def _forget_edits(self, track: SubtitleTrack) -> None:
+        if self._history.forget(track):
+            self.history_changed.emit()
+
+    def _clear_edits(self) -> None:
+        if self._history.clear():
+            self.history_changed.emit()
 
     def set_track_cues(
         self, key: str, cues: Iterable[Cue], status: TrackStatus = TrackStatus.READY
@@ -254,6 +333,7 @@ class SubtitleStore(QObject):
         self._media_path = Path(path)
         self._time_offset = self._player.start_time
         self._tracks = {}
+        self._clear_edits()
         self._problem = ""
         self._engine_tracks = self._player.subtitle_tracks
         self._start_embedded_job()
@@ -272,6 +352,7 @@ class SubtitleStore(QObject):
         self._media_path = None
         self._time_offset = 0.0
         self._tracks = {}
+        self._clear_edits()
         self._problem = ""
         self._engine_tracks = []
         self.tracks_changed.emit()

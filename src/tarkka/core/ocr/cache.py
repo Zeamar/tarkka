@@ -8,6 +8,10 @@ recognition of each track, with the language model it was made with and
 the image track's language tag and title. The subtitle cache's size limit
 covers these files too. Times are the file's own timestamps.
 
+The edited tracks (ADR 0041) are kept in the same format, by another
+:class:`RecognisedTextCache` in the data folder, with the recognised
+subtitles beside the edited ones.
+
 Methods block on disk access and are meant to run in a worker thread.
 """
 
@@ -41,6 +45,11 @@ class RecognisedTrack:
     #: The image track's language tag and title, which the recognised track takes.
     tag: str = ""
     title: str = ""
+    #: The subtitles as recognised, when :attr:`cues` holds the user's edits
+    #: (ADR 0041); None for text as recognised.
+    recognised: list[Cue] | None = None
+    #: Recognition was stopped before the end. Only an edited track is kept stopped.
+    stopped: bool = False
 
 
 class RecognisedTextCache:
@@ -74,17 +83,27 @@ class RecognisedTextCache:
         Errors are logged only.
         """
         kept = [old for old in self.load(key) if old.stream_index != track.stream_index]
+        self._write(key, [*kept, track])
+
+    def delete(self, key: str, stream_index: int) -> None:
+        """Remove the text of one stream, and the file with its last one. Errors are logged only."""
+        tracks = self.load(key)
+        kept = [old for old in tracks if old.stream_index != stream_index]
+        if len(kept) == len(tracks):
+            return
+        if kept:
+            self._write(key, kept)
+            return
+        try:
+            self._entry(key).unlink(missing_ok=True)
+        except OSError as exc:
+            log.warning("Could not remove the recognised text: %s", exc)
+
+    def _write(self, key: str, tracks: list[RecognisedTrack]) -> None:
         data = {
             "version": FORMAT_VERSION,
             "tracks": [
-                {
-                    "stream": entry.stream_index,
-                    "language": entry.language,
-                    "tag": entry.tag,
-                    "title": entry.title,
-                    "cues": [[cue.start, cue.end, cue.text] for cue in entry.cues],
-                }
-                for entry in sorted([*kept, track], key=lambda entry: entry.stream_index)
+                _entry_data(entry) for entry in sorted(tracks, key=lambda entry: entry.stream_index)
             ],
         }
         try:
@@ -104,9 +123,35 @@ class RecognisedTextCache:
         return self.directory / f"{key}{SUFFIX}"
 
 
+def _entry_data(track: RecognisedTrack) -> dict:
+    data = {
+        "stream": track.stream_index,
+        "language": track.language,
+        "tag": track.tag,
+        "title": track.title,
+        "cues": _rows(track.cues),
+    }
+    if track.recognised is not None:
+        data["recognised"] = _rows(track.recognised)
+    if track.stopped:
+        data["stopped"] = True
+    return data
+
+
 def _track(entry: dict) -> RecognisedTrack:
-    cues = [Cue(float(s), float(e), str(text), str(text)) for s, e, text in entry["cues"]]
+    recognised = entry.get("recognised")
     return RecognisedTrack(
-        int(entry["stream"]), str(entry["language"]), cues,
+        int(entry["stream"]), str(entry["language"]), _cues(entry["cues"]),
         tag=str(entry.get("tag", "")), title=str(entry.get("title", "")),
+        recognised=_cues(recognised) if recognised is not None else None,
+        stopped=bool(entry.get("stopped", False)),
     )  # fmt: skip
+
+
+def _cues(rows: list) -> list[Cue]:
+    """Cues from ``[start, end, text]`` rows; the text is plain."""
+    return [Cue(float(start), float(end), str(text), str(text)) for start, end, text in rows]
+
+
+def _rows(cues: list[Cue]) -> list[list]:
+    return [[cue.start, cue.end, cue.text] for cue in cues]
