@@ -24,15 +24,18 @@ from tarkka.core.subtitles.edits import (
     EditStep,
     OrderedWriter,
     content_key,
+    matched_case,
     with_line_text,
+    with_spans_replaced,
     without_lines,
 )
 from tarkka.core.subtitles.model import Cue, SubtitleTrack, TrackKind, TrackStatus
-from tarkka.core.subtitles.search import jump_target
+from tarkka.core.subtitles.search import jump_target, query_text, search
 from tarkka.core.subtitles.store import SubtitleStore
 from tarkka.features import builtin_features
 from tarkka.features.api import FeatureSettings
 from tarkka.features.transcript import TranscriptFeature
+from tarkka.features.transcript.editing import ReplaceDialog
 from tarkka.features.transcript.panel import TranscriptPanel
 from tarkka.ui.main_window import MainWindow
 from tests.fakes import FakePlayer, fake_whisper_ffmpeg, runs_fake_ffmpeg
@@ -61,6 +64,60 @@ def test_a_line_gets_new_text_and_an_emptied_text_deletes_it() -> None:
     assert with_line_text(cues, 0, "<i>One</i>")[0].plain == "<i>One</i>"
     assert _texts(with_line_text(cues, 1, " \n ")) == ["One", "Three"]
     assert _texts(without_lines(cues, [0, 2])) == ["Too"]
+
+
+def test_hits_are_replaced_as_typed_and_a_line_left_empty_is_deleted() -> None:
+    track = SubtitleTrack("speech", TrackKind.GENERATED, status=TrackStatus.READY)
+    texts = ["I told Sean that", "sean", "Seanna came", "Sean, Sean\nand SEAN."]
+    track.set_cues(_cue(index, text) for index, text in enumerate(texts))
+
+    def replaced(query: str, text: str) -> list[Cue]:
+        spans = {hit.cue_index: hit.spans for hit in search([track], query)}
+        return with_spans_replaced(track.cues, spans, text)
+
+    shaun = replaced('"Sean"', "Shaun")
+    assert _texts(shaun) == [
+        "I told Shaun that",
+        "Shaun",
+        "Seanna came",
+        "Shaun, Shaun\nand Shaun.",
+    ]
+    assert shaun[2] is track.cues[2]  # untouched
+    # The doubled space is joined, and the line left empty is deleted.
+    assert _texts(replaced('"sean"', "")) == ["I told that", "Seanna came", ",\nand ."]
+    assert _texts(replaced("anna | ann", "")) == [*texts[:2], "Se came", *texts[3:]]
+    assert query_text('"Sean" | "Shawn"') == "Sean" and query_text(" “Sean” ") == "Sean"
+    assert query_text("Sea") == "Sea"
+
+
+def test_a_replacement_can_take_the_capitals_of_each_hit() -> None:
+    assert matched_case("Sean", "shaun") == "Shaun"  # a sentence's first word
+    assert matched_case("sean", "shaun") == "shaun"
+    assert matched_case("SEAN", "shaun") == "SHAUN"  # a track in capitals
+    assert matched_case("sean", "Shaun") == "Shaun"  # a name keeps its capital
+    assert matched_case("Sean", "mcDonald") == "McDonald"  # the rest as typed
+    assert matched_case("I", "we") == "We" and matched_case("Sean", "'shaun") == "'Shaun"
+    assert matched_case("Sean", "42") == "42" and matched_case("ÄLÄ", "älä") == "ÄLÄ"
+    cues = [_cue(0, "Sean is late"), _cue(1, "Ask sean"), _cue(2, "SEAN!")]
+    spans = {0: [(0, 4)], 1: [(4, 8)], 2: [(0, 4)]}
+    assert _texts(with_spans_replaced(cues, spans, "shaun", match_case=True)) == [
+        "Shaun is late",
+        "Ask shaun",
+        "SHAUN!",
+    ]
+    assert _texts(with_spans_replaced(cues, spans, "shaun")) == [
+        "shaun is late",
+        "Ask shaun",
+        "shaun!",
+    ]
+
+
+def test_the_replace_dialog_matches_the_capitals_unless_told_not_to(qtbot) -> None:
+    dialog = ReplaceDialog("Speech (English)", 4, 3, "Sean")
+    qtbot.addWidget(dialog)
+    assert dialog.text == "Sean" and dialog.match_case
+    dialog._match_case.setChecked(False)
+    assert not dialog.match_case
 
 
 def test_the_history_undoes_and_redoes_in_order_and_forgets_a_track() -> None:
@@ -456,6 +513,80 @@ def test_a_double_click_opens_the_line_pressed_first_though_the_list_centres_it(
     assert player.position == pytest.approx(jump_target(track.cues[4].start, panel._pre_roll))
 
 
+def _sean_tracks(subtitles: SubtitleStore) -> SubtitleTrack:
+    """An editable speech track and a file's track, both with "Sean" in them."""
+    track, _named = _recognised_track()
+    texts = ["Sean is late", "Ask sean", "Seanna", "Sean and Sean"]
+    track.set_cues(_cue(index * 2, text) for index, text in enumerate(texts))
+    track.allow_editing(lambda _track: None)
+    other = SubtitleTrack("stream:2", TrackKind.EMBEDDED, status=TrackStatus.READY)
+    other.set_cues([_cue(0, "Sean")])
+    subtitles.add_track(track)
+    subtitles.add_track(other)
+    return track
+
+
+def test_hits_of_the_panels_track_are_replaced_and_deleted_one_step_each(
+    qtbot, player, subtitles, panel, monkeypatch
+) -> None:
+    player.finish_loading(Path("film.mkv"))
+    track = _sean_tracks(subtitles)
+    other = subtitles.track("stream:2")
+    panel.select_track("speech")
+    panel.set_search_all_tracks(True)  # the hits elsewhere stay as they are
+    panel.set_query('"sean"')
+    assert panel.can_edit_hits() and len(panel.hits) == 4
+    asked: list[tuple[str, int, int, str]] = []
+
+    def ask(track: SubtitleTrack, hits: int, lines: int, text: str) -> tuple[str, bool]:
+        asked.append((track.key, hits, lines, text))
+        return "shaun", True  # with each hit's capitals
+
+    monkeypatch.setattr(panel, "ask_replacement", ask)
+    panel.replace_hits()
+    assert asked == [("speech", 4, 3, "sean")]
+    assert _texts(track.cues) == ["Shaun is late", "Ask shaun", "Seanna", "Shaun and Shaun"]
+    assert _texts(other.cues) == ["Sean"] and subtitles.undo_label == "Replace hits"
+    assert not panel.can_edit_hits()  # the search found only the other track's line now
+
+    subtitles.undo()
+    answers = iter([False, True])
+    monkeypatch.setattr(panel, "confirm_deleting_lines", lambda track, lines: next(answers))
+    panel.delete_lines_with_hits()  # declined
+    assert len(track.cues) == 4
+    panel.delete_lines_with_hits()
+    assert _texts(track.cues) == ["Seanna"] and subtitles.undo_label == "Delete lines with hits"
+    subtitles.undo()
+    assert len(track.cues) == 4
+
+    track.activity = "Recognising speech"  # no longer complete: nothing is offered
+    subtitles.track_changed("speech")
+    panel.replace_hits()
+    assert len(asked) == 1 and not panel.can_edit_hits()
+
+
+def test_restoring_takes_back_every_edit_as_one_step(qtbot, player, subtitles, panel, monkeypatch):
+    player.finish_loading(Path("film.mkv"))
+    track, named = _recognised_track()
+    subtitles.add_track(track)
+    panel.select_track("speech")
+    assert not panel.can_restore()
+    panel.delete_line(0)
+    monkeypatch.setattr(panel, "ask_line_text", lambda cue: "Changed")
+    panel.edit_line(0)
+    assert panel.can_restore() and named[-1] == "Speech (edited)"
+    answers = iter([False, True])
+    monkeypatch.setattr(panel, "confirm_restoring", lambda track: next(answers))
+    panel.restore_recognised_text()  # declined
+    assert track.edited
+    panel.restore_recognised_text()
+    assert _texts(track.cues) == ["Line 0", "Line 1", "Line 2", "Line 3"]
+    assert not track.edited and named[-1] == "Speech" and not panel.can_restore()
+    assert subtitles.undo_label == "Restore recognised text"
+    subtitles.undo()
+    assert _texts(track.cues) == ["Changed", "Line 2", "Line 3"]
+
+
 # -- Undo and Redo in the window ------------------------------------------------------
 
 
@@ -493,7 +624,7 @@ def test_undo_and_redo_keys_take_edits_back_but_not_in_the_search_field(qtbot, w
     qtbot.waitUntil(lambda: window.isActiveWindow())
     qtbot.keyClick(window, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
     assert len(track.cues) == 4 and feature.redo_action is not None
-    assert feature.redo_action.text() == "&Redo delete line"
+    assert feature.redo_action.text() == "R&edo delete line"
     qtbot.keyClick(window, Qt.Key.Key_Y, Qt.KeyboardModifier.ControlModifier)
     assert len(track.cues) == 3
 
@@ -503,3 +634,27 @@ def test_undo_and_redo_keys_take_edits_back_but_not_in_the_search_field(qtbot, w
     qtbot.keyClicks(search, "Line")
     qtbot.keyClick(search, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
     assert search.text() == "" and len(track.cues) == 3  # the field's typing was undone
+
+
+def test_ctrl_h_replaces_the_hits_typed_in_the_search_field(qtbot, window, monkeypatch) -> None:
+    (feature,) = [f for f in window.features if isinstance(f, TranscriptFeature)]
+    panel = feature.panel
+    assert panel is not None and feature.replace_action is not None
+    assert feature.delete_hits_action is not None
+    window.player.finish_loading(Path("film.mkv"))
+    track = _sean_tracks(window.subtitles)
+    panel.select_track("speech")
+    assert not feature.replace_action.isEnabled()
+    monkeypatch.setattr(panel, "ask_replacement", lambda track, hits, lines, text: ("Shaun", False))
+
+    window.activateWindow()
+    qtbot.waitUntil(lambda: window.isActiveWindow())
+    search = panel._search
+    search.setFocus()
+    qtbot.waitUntil(search.hasFocus)
+    qtbot.keyClicks(search, '"Sean"')
+    qtbot.waitUntil(feature.replace_action.isEnabled)  # searched after a pause in the typing
+    assert feature.delete_hits_action.isEnabled()
+    qtbot.keyClick(search, Qt.Key.Key_H, Qt.KeyboardModifier.ControlModifier)
+    assert _texts(track.cues) == ["Shaun is late", "Ask Shaun", "Seanna", "Shaun and Shaun"]
+    assert search.text() == '"Sean"' and not feature.replace_action.isEnabled()

@@ -87,16 +87,23 @@ from PySide6.QtWidgets import (
 )
 
 from tarkka.core.player import Player
-from tarkka.core.subtitles.edits import with_line_text, without_lines
+from tarkka.core.subtitles.edits import with_line_text, with_spans_replaced, without_lines
 from tarkka.core.subtitles.model import Cue, SubtitleTrack, TrackAction, TrackStatus
-from tarkka.core.subtitles.search import SearchHit, jump_target, next_hit, previous_hit, search
+from tarkka.core.subtitles.search import (
+    SearchHit,
+    jump_target,
+    next_hit,
+    previous_hit,
+    query_text,
+    search,
+)
 from tarkka.core.subtitles.srt import format_srt
 from tarkka.core.subtitles.store import SubtitleStore
 from tarkka.core.subtitles.watch import WatchEntry, WatchHit, WordWatcher
 from tarkka.core.timefmt import needs_hours
 from tarkka.features.api import FeatureSettings
 from tarkka.features.transcript.delegates import CueDelegate, HitDelegate
-from tarkka.features.transcript.editing import LineDialog
+from tarkka.features.transcript.editing import LineDialog, ReplaceDialog
 from tarkka.features.transcript.models import CueListModel, HitListModel, MarksRole
 from tarkka.features.transcript.watch import WatchRow
 
@@ -454,6 +461,7 @@ class TranscriptPanel(QWidget):
     def _update_save_action(self) -> None:
         track = self.track
         self._save_action.setEnabled(track is not None and _savable(track))
+        self._restore_action.setEnabled(self.can_restore())
 
     def shutdown(self) -> None:
         self._settings.set_value(KEY_SPLITTER, self._splitter.saveState())
@@ -503,6 +511,7 @@ class TranscriptPanel(QWidget):
         self._hit_view = _ListView()
         self._hit_view.setModel(self._hit_model)
         self._hit_view.setItemDelegate(HitDelegate(self._hit_view))
+        self._hit_view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
 
         self._cue_model = CueListModel(self)
         self._cue_view = _CueListView()
@@ -618,6 +627,9 @@ class TranscriptPanel(QWidget):
         self._save_action = menu.addAction("Save this track as SRT…")
         self._save_action.setToolTip("Save the lines of the track shown here as a SubRip file")
         self._save_action.triggered.connect(self.save_track)
+        self._restore_action = menu.addAction("Restore the recognised text…")
+        self._restore_action.setToolTip("Take back every edit of the track shown here")
+        self._restore_action.triggered.connect(self.restore_recognised_text)
         menu.aboutToShow.connect(self._update_save_action)
         self._update_save_action()
         return menu
@@ -638,6 +650,7 @@ class TranscriptPanel(QWidget):
         self._cue_view.clicked.connect(self._on_cue_clicked)
         self._cue_view.line_double_clicked.connect(self._on_line_double_clicked)
         self._cue_view.customContextMenuRequested.connect(self._show_line_menu)
+        self._hit_view.customContextMenuRequested.connect(self._show_hit_menu)
         self._cue_view.resized.connect(self._on_cue_view_resized)
         scroll_bar = self._cue_view.verticalScrollBar()
         scroll_bar.actionTriggered.connect(self._on_scroll_action)
@@ -1073,8 +1086,127 @@ class TranscriptPanel(QWidget):
         menu = QMenu(self)
         menu.addAction("Edit line…", lambda: self.edit_line(row))
         menu.addAction("Delete line", lambda: self.delete_line(row))
+        if self.can_edit_hits():
+            menu.addSeparator()
+            self._add_hit_actions(menu)
         menu.exec(self._cue_view.viewport().mapToGlobal(pos))
         menu.deleteLater()
+
+    def _show_hit_menu(self, pos: QPoint) -> None:
+        if not self.can_edit_hits():
+            return
+        menu = QMenu(self)
+        self._add_hit_actions(menu)
+        menu.exec(self._hit_view.viewport().mapToGlobal(pos))
+        menu.deleteLater()
+
+    def _add_hit_actions(self, menu: QMenu) -> None:
+        menu.addAction("Replace hits…", self.replace_hits)
+        menu.addAction("Delete lines with hits", self.delete_lines_with_hits)
+
+    # -- editing through the search, and restoring (ADR 0041) --------------------------
+
+    def can_edit_hits(self) -> bool:
+        """Whether the panel's track can be edited now and the search has hits in it."""
+        track = self.track
+        return (
+            track is not None
+            and track.editable
+            and self._cue_model.track is track
+            and any(hit.track is track for hit in self._hits)
+        )
+
+    def replace_hits(self) -> None:
+        """Replace the search hits in the panel's track with a text the user types."""
+        found = self._editable_hits()
+        if found is None:
+            return
+        track, hits = found
+        cues = track.cues
+        count = sum(len(hit.spans) for hit in hits)
+        answer = self.ask_replacement(track, count, len(hits), query_text(self._search.text()))
+        if answer is None or self.track is not track or track.cues is not cues:
+            return  # cancelled, or the track changed meanwhile
+        if not track.editable:
+            return
+        text, match_case = answer
+        spans = {hit.cue_index: hit.spans for hit in hits}
+        replaced = with_spans_replaced(cues, spans, text, match_case=match_case)
+        self._store.edit_track(track.key, replaced, "Replace hits")
+
+    def delete_lines_with_hits(self) -> None:
+        """Delete the lines of the panel's track that have search hits, after a question."""
+        found = self._editable_hits()
+        if found is None:
+            return
+        track, hits = found
+        cues = track.cues
+        if not self.confirm_deleting_lines(track, len(hits)):
+            return
+        if self.track is not track or track.cues is not cues or not track.editable:
+            return
+        lines = without_lines(cues, [hit.cue_index for hit in hits])
+        self._store.edit_track(track.key, lines, "Delete lines with hits")
+
+    def can_restore(self) -> bool:
+        """Whether the panel's track has been edited and can be edited now."""
+        track = self.track
+        return track is not None and track.editable and track.edited
+
+    def restore_recognised_text(self) -> None:
+        """Take back every edit of the panel's track, after a question; Undo brings them back."""
+        track = self.track
+        if track is None or not self.can_restore() or not self.confirm_restoring(track):
+            return
+        if self.track is track and track.editable:
+            self._store.edit_track(track.key, track.recognised, "Restore recognised text")
+
+    def ask_replacement(
+        self, track: SubtitleTrack, hits: int, lines: int, text: str
+    ) -> tuple[str, bool] | None:
+        """Ask for the text that replaces the hits, and whether it matches their capitals.
+
+        None when cancelled. A method, so tests can answer it.
+        """
+        dialog = ReplaceDialog(track.title or track.key, hits, lines, text, parent=self)
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return None
+            return dialog.text, dialog.match_case
+        finally:
+            dialog.deleteLater()
+
+    def confirm_deleting_lines(self, track: SubtitleTrack, lines: int) -> bool:
+        """Ask before deleting the lines with hits (replaceable in tests)."""
+        which = "the line" if lines == 1 else f"the {lines} lines"
+        answer = QMessageBox.question(
+            self,
+            "Delete lines with hits",
+            f"Delete {which} of {track.title or track.key} that have hits?\n\n"
+            "Undo (Ctrl+Z) brings them back while this file is open.",
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def confirm_restoring(self, track: SubtitleTrack) -> bool:
+        """Ask before taking back every edit of a track (replaceable in tests)."""
+        answer = QMessageBox.question(
+            self,
+            "Restore the recognised text",
+            f"Take back every edit of {track.title or track.key}, also those made "
+            "before, and show the text as it was recognised?\n\n"
+            "Undo (Ctrl+Z) brings the edits back while this file is open.",
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def _editable_hits(self) -> tuple[SubtitleTrack, list[SearchHit]] | None:
+        """The panel's track and the search's hits in it, if it can be edited now."""
+        if self._search_timer.isActive():
+            self._run_search()  # the query changed and is still waiting to be searched
+        if not self.can_edit_hits():
+            return None
+        track = self.track
+        assert track is not None
+        return track, [hit for hit in self._hits if hit.track is track]
 
     def _on_hit_clicked(self, index: QModelIndex) -> None:
         if not index.isValid() or index.row() >= self._hit_model.listed_count:

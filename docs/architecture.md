@@ -704,8 +704,10 @@ features: SubtitleStore.add_track()   ┘                          │          
   `SubtitleTrack.allow_editing()`, giving the recognised cues and a
   callback that names the track and keeps its edits. `SubtitleStore.edit_track()`
   gives an editable track (allowed, complete) a new cue list made by
-  `core/subtitles/edits.py` (`with_line_text()`, `without_lines()`, which
-  keep the untouched cues as they are), records the step in an
+  `core/subtitles/edits.py` (`with_line_text()`, `with_spans_replaced()`
+  for the search hits' spans, optionally with each hit's capitals
+  (`matched_case()`), `without_lines()`; all keep the untouched
+  cues as they are), records the step in an
   `EditHistory` for `undo()` and `redo()`, and reports it as any change.
   The history is cleared when another file opens and drops the steps of a
   track that is replaced or removed. The speech and text recognition
@@ -715,7 +717,9 @@ features: SubtitleStore.add_track()   ┘                          │          
   thread), and open a file with an edited track before a cached one. The
   Transcript panel's `CueListModel.show_changed_cues()` updates only the
   rows whose cues changed, compared by identity, so the list keeps its
-  place.
+  place. Replacing and deleting the hits act on the panel's track only,
+  with the hits of its last search; restoring is an edit back to the
+  track's recognised cues, so Undo takes it back too.
 - Search (`core/subtitles/search.py`) is a case-insensitive substring match
   over plain text, with whitespace and line breaks collapsed and case folded
   (`text.NormalisedText` maps matches back for highlighting). A query in

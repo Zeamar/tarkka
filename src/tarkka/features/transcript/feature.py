@@ -8,8 +8,10 @@ Words panel lists the words of the Transcript panel's track; clicking one
 searches for it there.
 
 Undo and Redo take back and make again the edits of recognised tracks
-(ADR 0041). They are window actions, so their keys work while the panel
-has no focus; in a text field the keys undo typing, as they always do.
+(ADR 0041), and Replace hits and Delete lines with hits edit the panel's
+track through the search. They are window actions, so their keys work
+while the panel has no focus; in a text field Undo and Redo undo typing,
+as they always do.
 """
 
 from __future__ import annotations
@@ -32,11 +34,12 @@ ANNOUNCED_ENTRIES = 5
 ANNOUNCE_TIMEOUT_MS = 5000
 #: The texts of Undo and Redo while there is nothing to undo or redo.
 UNDO_TEXT = "&Undo edit"
-REDO_TEXT = "&Redo edit"
+REDO_TEXT = "R&edo edit"
 #: Their keys: the usual ones on Linux and Windows, without the older
 #: Alt+Backspace that Qt also lists.
 UNDO_KEYS = ("Ctrl+Z",)
 REDO_KEYS = ("Ctrl+Shift+Z", "Ctrl+Y")
+REPLACE_KEYS = ("Ctrl+H",)
 
 
 class TranscriptFeature(Feature):
@@ -50,6 +53,8 @@ class TranscriptFeature(Feature):
         self.watch_action: QAction | None = None
         self.undo_action: QAction | None = None
         self.redo_action: QAction | None = None
+        self.replace_action: QAction | None = None
+        self.delete_hits_action: QAction | None = None
         self._context: FeatureContext | None = None
         #: A file was opened and its watched words have not been announced yet.
         self._announce = False
@@ -122,6 +127,28 @@ class TranscriptFeature(Feature):
         )
         store.history_changed.connect(self._update_history_actions)
         self._update_history_actions()
+        self.replace_action = context.add_action(
+            "Rep&lace hits…", panel.replace_hits, menu="Subtitles", shortcuts=REPLACE_KEYS
+        )
+        self.delete_hits_action = context.add_action(
+            "Delete l&ines with hits", panel.delete_lines_with_hits, menu="Subtitles"
+        )
+        for signal in (
+            panel.hits_changed,
+            panel.track_changed,
+            store.tracks_changed,
+            store.track_updated,
+            store.history_changed,
+        ):
+            signal.connect(self._update_hit_actions)
+        self._update_hit_actions()
+
+    def _update_hit_actions(self) -> None:
+        """Offer Replace hits and Delete lines with hits when the panel's track has hits to edit."""
+        available = self.panel is not None and self.panel.can_edit_hits()
+        for action in (self.replace_action, self.delete_hits_action):
+            if action is not None:
+                action.setEnabled(available)
 
     def _update_history_actions(self) -> None:
         """Name what Undo and Redo would do ("Undo edit line"), and enable them."""

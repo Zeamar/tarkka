@@ -252,10 +252,31 @@ editor such as Subtitle Edit or Aegisub for those, and for timing.
   line…**, to correct its text; `Ctrl+Enter` or OK keeps it. The first
   click still jumps to the line. Emptying the text deletes the line, as
   **Delete line** in the right-click menu does.
+- **Replacing.** Search for what to correct, then choose Subtitles →
+  **Replace hits…** (`Ctrl+H`, also in the right-click menu of a line or
+  of the hit list). It says how many hits in how many lines it replaces,
+  and puts the text you type in place of each hit: searching for
+  `"Sean"` and replacing with "Shaun" corrects every whole word "Sean"
+  and leaves "Seanna" alone. With **Match each hit's capitals**, on
+  whenever the dialog opens, a hit that starts with a capital gets one
+  and a hit in capitals gets the text in capitals: "shaun" replaces
+  "Sean" at the start of a sentence with "Shaun" and "SEAN" with
+  "SHAUN", and a name typed with its capital is used as typed. Turn it
+  off to change the capitals themselves, such as "Internet" to
+  "internet". A line left empty is deleted.
+- **Deleting lines.** **Delete lines with hits** deletes every line with
+  a hit, for example sound descriptions found with `[`, after asking: a
+  short search word easily finds more than meant. Replacing and deleting
+  act on the track shown in the panel only, also when **Search all
+  tracks** is on.
 - **Undo.** Subtitles → Undo (`Ctrl+Z`) takes back the last edit, and Redo
   (`Ctrl+Shift+Z` or `Ctrl+Y`) makes it again; the menu says what they
-  would do, such as "Undo delete line". They work until another file is
-  opened. In the search field the keys undo typing instead.
+  would do, such as "Undo delete line". A replacement or a deletion of
+  many lines is one step. They work until another file is opened. In the
+  search field the keys undo typing instead.
+- **Restore the recognised text**, in the panel's options menu, takes
+  back every edit of the track shown, also those made before, after
+  asking. Undo brings the edits back while the file is open.
 - An edited track says so in its name, "Speech (English, edited)", and its
   corrected text is what is searched, marked, counted in the Words panel,
   shown on the video and saved as SRT.
@@ -264,10 +285,10 @@ editor such as Subtitle Edit or Aegisub for those, and for timing.
   are lost.
 - Edits are kept in `~/.local/share/tarkka/edits/`
   (`%LOCALAPPDATA%\tarkka\edits` on Windows), not in the cache, and the
-  file opens with them next time,
-  also after it has been copied or moved. Editing the file itself (for
-  example writing new tags into it) loses them, as it loses the cached
-  text; save the corrected track as SRT to keep it with the video.
+  file opens with them next time, also after it has been copied or
+  moved. Editing the file itself (for example writing new tags into it)
+  loses them, as it loses the cached text; save the corrected track as
+  SRT to keep it with the video.
 
 ## Zoom and picture
 
@@ -430,6 +451,7 @@ while the list is open.
 | `F3` / `Shift+F3` | Next / previous search hit |
 | `Ctrl+F3` / `Ctrl+Shift+F3` | Next / previous watched word |
 | `Ctrl+Z` / `Ctrl+Shift+Z`, `Ctrl+Y` | Undo / redo an edit of recognised text |
+| `Ctrl+H` | Replace the search hits in the panel's recognised track |
 | `+` / `-` | Zoom in / out |
 | `0` | Fit the whole frame (reset zoom) |
 | `1` | Actual size, 1:1 (shows the resolution) |

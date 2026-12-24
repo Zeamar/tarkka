@@ -65,6 +65,18 @@ def parse_alternatives(query: str) -> tuple[Query, ...]:
     return tuple(alternatives)
 
 
+def query_text(query: str) -> str:
+    """The text of a query's first alternative as typed, without its quotes.
+
+    What a replacement of the hits starts from: ``"Sean" | "Shawn"`` gives
+    "Sean".
+    """
+    text = query.split(ALTERNATIVE)[0].strip()
+    if len(text) >= 3 and text[0] in _OPENING_QUOTES and text[-1] in _CLOSING_QUOTES:
+        return text[1:-1].strip()
+    return text
+
+
 def merge_spans(spans: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
     """Spans in order, those that overlap joined into one."""
     merged: list[tuple[int, int]] = []

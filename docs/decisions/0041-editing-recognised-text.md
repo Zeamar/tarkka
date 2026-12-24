@@ -194,3 +194,26 @@ recognition starts.
 - **Editing the file's own subtitles too.** Those already have their
   editors; changing them inside Tarkka would leave the file and Tarkka
   disagreeing about the file's subtitles.
+
+## Follow-up 2026-12-24: the hits' capitals
+
+Replacing each hit with the text as typed turned out to break sentences:
+the search ignores case, so replacing a common word that also starts
+sentences, typed in small letters, left those sentences starting with a
+small letter, and the hits with and without a capital cannot be searched
+apart. The Replace hits dialog therefore has **Match each hit's
+capitals**, on whenever it opens: a hit in capitals (two letters or
+more) gets the text in capitals, and a hit that starts with a capital
+gets the text's first letter as one; the text is otherwise as typed
+(`edits.matched_case()`). A name typed with its capital stays as typed in
+every hit, and a track recognised in capitals keeps them. Turning the
+option off changes the capitals themselves ("Internet" to "internet").
+
+Capitalising the first word of each line was not chosen: a sentence
+often goes on in the next line or cue, where a small letter is right,
+and tracks recognised in small letters or in capitals would get capitals
+in the wrong places. The hit's own capital already tells where a
+sentence starts, since recognition gets the capitals right more often
+than the word.
+
+Redo is Ctrl+Shift+Z or Ctrl+Y, the keys of Linux desktops and Windows.
