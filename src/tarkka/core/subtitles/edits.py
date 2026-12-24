@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Editing the text of the tracks Tarkka recognises (ADR 0041).
 
-An edit makes a new cue list from a track's cues: :func:`with_line_text`
-and :func:`without_lines` keep every cue they do not change, so comparing
-the lists by identity shows what changed. :class:`EditHistory` holds the
+An edit makes a new cue list from a track's cues: :func:`with_line_text`,
+:func:`with_spans_replaced` and :func:`without_lines` keep every cue they
+do not change, so comparing the lists by identity shows what changed. :class:`EditHistory` holds the
 edits of the current media for Undo and Redo.
 
 The feature that made a track keeps its edits in Tarkka's data folder
@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 import queue
 import threading
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -25,6 +25,7 @@ from PySide6.QtCore import QStandardPaths
 
 from tarkka.core.bookmarks import content_fingerprint
 from tarkka.core.subtitles.model import Cue, SubtitleTrack
+from tarkka.core.subtitles.search import merge_spans
 
 log = logging.getLogger(__name__)
 
@@ -67,6 +68,60 @@ def with_line_text(cues: Sequence[Cue], index: int, text: str) -> list[Cue]:
     changed = list(cues)
     changed[index] = Cue(old.start, old.end, text, text)
     return changed
+
+
+def with_spans_replaced(
+    cues: Sequence[Cue],
+    spans: Mapping[int, Iterable[tuple[int, int]]],
+    text: str,
+    *,
+    match_case: bool = False,
+) -> list[Cue]:
+    """The cues with these spans of their text replaced by ``text``.
+
+    ``spans`` maps a line's index to (start, end) indices into its plain
+    text, as search hits give them. The text goes in as typed, or with
+    ``match_case`` with the capitals of each span (:func:`matched_case`).
+    Spaces the replacement leaves doubled are joined, and a line left
+    without text is deleted.
+    """
+    changed = list(cues)
+    emptied: list[int] = []
+    for index, line_spans in spans.items():
+        old = cues[index]
+        pieces: list[str] = []
+        at = 0
+        for start, end in merge_spans(line_spans):
+            hit = old.plain[start:end]
+            pieces += [old.plain[at:start], matched_case(hit, text) if match_case else text]
+            at = end
+        pieces.append(old.plain[at:])
+        new = line_text("\n".join(" ".join(line.split()) for line in "".join(pieces).splitlines()))
+        if not new:
+            emptied.append(index)
+        elif new != old.plain:
+            changed[index] = Cue(old.start, old.end, new, new)
+    return without_lines(changed, emptied) if emptied else changed
+
+
+def matched_case(hit: str, text: str) -> str:
+    """``text`` with the capitals of the ``hit`` it replaces.
+
+    A hit in capitals (two letters or more) gets the text in capitals, and
+    a hit that starts with a capital gets its first letter as one; the
+    text is otherwise as typed. Replacing "sean" with "shaun" thus keeps a
+    sentence's capital ("Sean" becomes "Shaun") and a capitalised track's
+    capitals ("SEAN" becomes "SHAUN"), and a name typed with its capital
+    is used as typed.
+    """
+    letters = [char for char in hit if char.isalpha()]
+    if len(letters) >= 2 and all(char.isupper() for char in letters):
+        return text.upper()
+    if letters and letters[0].isupper():
+        first = next((at for at, char in enumerate(text) if char.isalpha()), None)
+        if first is not None:
+            return text[:first] + text[first].upper() + text[first + 1 :]
+    return text
 
 
 def without_lines(cues: Sequence[Cue], indices: Iterable[int]) -> list[Cue]:
