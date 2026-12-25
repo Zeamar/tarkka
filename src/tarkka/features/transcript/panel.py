@@ -1336,18 +1336,33 @@ class TranscriptPanel(QWidget):
             self._hit_label.setText("")
             self._hit_label.setToolTip("")
             return
-        total = len(self._hits)
-        if total == 0:
+        # A hit is each place the query occurs; F3 goes from line to line, so
+        # the hits' lines are counted too when a line has more than one.
+        lines = len(self._hits)
+        counted = hits_text(sum(len(hit.spans) for hit in self._hits), lines)
+        notes = []
+        if lines == 0:
             searchable = [track for track in self._search_tracks() if track.searchable]
             self._hit_label.setText("No hits" if searchable else "Not searchable")
         elif self._current_hit is not None:
-            self._hit_label.setText(f"{self._current_hit + 1} / {total}")
+            self._hit_label.setText(f"{self._current_hit + 1} / {lines}")
+            notes.append(f"Line {self._current_hit + 1} of the {counted}")
         else:
-            self._hit_label.setText(f"{total} hit{'s' if total != 1 else ''}")
-        listed = min(total, MAX_LISTED_HITS)
-        self._hit_label.setToolTip(
-            f"Showing the first {listed} of {total} hits" if total > listed else ""
-        )
+            self._hit_label.setText(counted)
+        if lines > MAX_LISTED_HITS:
+            notes.append(f"The first {MAX_LISTED_HITS} of {plural(lines, 'line')} are listed")
+        self._hit_label.setToolTip("\n".join(notes))
+
+
+def hits_text(hits: int, lines: int) -> str:
+    """ "3 hits", or "9 hits in 8 lines" when a line has more than one hit."""
+    text = plural(hits, "hit")
+    return text if hits == lines else f"{text} in {plural(lines, 'line')}"
+
+
+def plural(count: int, word: str) -> str:
+    """ "1 hit", "2 hits"."""
+    return f"{count} {word}{'s' if count != 1 else ''}"
 
 
 def _index_of(cues: Sequence[Cue], cue: Cue) -> int:

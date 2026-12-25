@@ -465,6 +465,32 @@ def test_search_lists_hits_and_navigates(qtbot, make_panel, player) -> None:
     assert markers[-1] == []
 
 
+def test_the_count_names_the_lines_when_a_line_has_more_than_one_hit(
+    qtbot, make_panel, player
+) -> None:
+    """A hit is each place the word occurs; F3 goes from line to line."""
+    words = {10: "Look. - I won't look", 40: "Look, he came", 90: "Outlook"}
+    panel = make_panel(make_track("en", "eng", words))
+    panel.set_query('"look"')
+    assert panel._hit_label.text() == "3 hits in 2 lines"
+    assert panel._hit_label.toolTip() == ""
+    player.report_position(0.0)
+    panel.next_hit()
+    assert panel._hit_label.text() == "1 / 2"
+    assert panel._hit_label.toolTip() == "Line 1 of the 3 hits in 2 lines"
+    panel.set_query("look")
+    assert panel._hit_label.text() == "4 hits in 3 lines"
+    panel.set_query("he came")
+    assert panel._hit_label.text() == "1 hit"
+
+
+def test_hits_text() -> None:
+    assert panel_module.hits_text(1, 1) == "1 hit"
+    assert panel_module.hits_text(3, 3) == "3 hits"
+    assert panel_module.hits_text(2, 1) == "2 hits in 1 line"
+    assert panel_module.hits_text(9, 8) == "9 hits in 8 lines"
+
+
 def test_hits_beyond_the_list_limit_are_announced(qtbot, make_panel, player, monkeypatch):
     monkeypatch.setattr(panel_module, "MAX_LISTED_HITS", 3)
     words = {n: "fog" for n in (10, 20, 30, 40, 50)}
@@ -474,7 +500,8 @@ def test_hits_beyond_the_list_limit_are_announced(qtbot, make_panel, player, mon
     model = panel._hit_model
     assert (model.listed_count, model.unlisted_count, model.rowCount()) == (3, 2, 4)
     note = model.index(3)
-    assert "2 more hits are not listed" in note.data()
+    assert "2 more lines with hits are not listed" in note.data()
+    assert panel._hit_label.toolTip() == "The first 3 of 5 lines are listed"
     assert not note.flags() & Qt.ItemFlag.ItemIsSelectable
 
     view = panel._hit_view

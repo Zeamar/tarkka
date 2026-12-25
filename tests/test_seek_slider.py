@@ -199,6 +199,29 @@ def test_the_handle_is_red_with_a_rim_and_an_edge_in_the_background_colour(qtbot
         assert close(image.pixelColor(int(x), y), base)
 
 
+@pytest.mark.parametrize("style_name", ["Fusion", "Windows"])
+def test_the_handle_is_whole_at_both_ends_of_the_bar(qtbot, style_name) -> None:
+    """A style puts its handle at the bar's very end; the rim and edge reach past it."""
+    style = QStyleFactory.create(style_name)
+    slider = make_slider(qtbot)
+    slider.setStyle(style)
+    for seconds in (0.0, 100.0):
+        slider.set_position(seconds)
+        centre, radius = slider._handle_circle()
+        outer = radius + HANDLE_EDGE / 2
+        assert centre.x() - outer >= 0 and centre.x() + outer <= slider.width()
+        image = slider.grab().toImage()
+        y = int(centre.y())
+        rim = radius - HANDLE_EDGE / 2 - HANDLE_RIM / 2
+        for x in (centre.x() + rim, centre.x() - rim - 1):  # both sides, as in the middle
+            assert close(image.pixelColor(int(x), y), HANDLE_RIM_COLOUR, tolerance=15)
+    # Clicks at the very ends still reach the start and the end.
+    qtbot.mouseClick(slider, Qt.MouseButton.LeftButton, pos=QPoint(0, 15))
+    assert slider.value() == slider.minimum()
+    qtbot.mouseClick(slider, Qt.MouseButton.LeftButton, pos=QPoint(slider.width() - 1, 15))
+    assert slider.value() == slider.maximum()
+
+
 class BigHandleStyle(QProxyStyle):
     """A handle almost as high as the bar."""
 

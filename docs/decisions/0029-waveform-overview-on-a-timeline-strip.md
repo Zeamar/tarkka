@@ -347,6 +347,13 @@ red disc:
   bead, out of keeping with the rest of the window. Where the bar is too
   low for the rim and the edge round a large handle, the disc is made
   smaller to fit rather than cut off.
+- **The rim and the edge reach 4 pixels past the style's handle**, and a
+  style puts its handle at the very end of the bar at the start and the
+  end, where the disc was cut off at the side (seen on Windows 11 before
+  0.12 was released). The slider is drawn and measured `HANDLE_INSET`
+  pixels narrower than the bar at each end, so the groove, the marks, the
+  handle and the clicks move together; a click beside the groove still
+  reaches the start or the end.
 - **With nothing open** (the bar disabled, no duration) the style still
   draws its own handle, greyed with the bar: there is no position to show.
 - Tarkka draws the disc itself, so the style's hover and press effects on
