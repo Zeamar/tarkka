@@ -36,7 +36,9 @@ every file; hide the panels you do not need.
   models are downloaded only if you want them.
 - **Text from image subtitles.** The picture subtitles of DVDs, Blu-ray
   discs and TV recordings are read into text (OCR), so they too can be
-  listed, searched and saved.
+  listed, searched and saved. Recognised text, from the speech or the
+  pictures, can be corrected: a line at a time, or a name misheard every
+  time in one go.
 - **Words to follow.** Watched words, such as the names you follow, are
   looked for in every file you open and marked on the seek bar. The Words
   panel counts the words of a film or a podcast, to show what it talks
@@ -108,7 +110,7 @@ mouse controls, and where Tarkka keeps its files.
 
 ## Status
 
-Version 0.11: usable, with the features of phases 1–4 of the
+Version 0.12: usable, with the features of phases 1–4 of the
 [roadmap](docs/requirements.md) and the main ones of phase 5 (the
 equalizer, the clean-up filters, the waveform, speech recognition and text
 recognition of image subtitles). Version 1.0 follows once the program has
