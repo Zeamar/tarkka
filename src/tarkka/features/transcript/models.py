@@ -250,9 +250,10 @@ class HitListModel(QAbstractListModel):
             if role == Qt.ItemDataRole.DisplayRole:
                 more = self._unlisted
                 return (
-                    f"{more} more hit{'s are' if more != 1 else ' is'} not listed. "
-                    "Refine the search to see them; F3 and Shift+F3 still visit every hit, "
-                    "and all are marked on the seek bar."
+                    f"{more} more line{'s' if more != 1 else ''} with hits "
+                    f"{'are' if more != 1 else 'is'} not listed. Refine the search to see "
+                    "them; F3 and Shift+F3 still visit every line, and all are marked on "
+                    "the seek bar."
                 )
             return None
         hit = self._hits[index.row()]

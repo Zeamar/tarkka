@@ -43,11 +43,13 @@ download instructions.
   line at a time, one line per wheel notch, and the line in the middle is
   always the one the video goes to.
 - **Subtitle search**: case-insensitive, matches inside words ("light" finds
-  "daylight"), hits listed with the lines around them and marked on the seek
-  bar; `F3`/`Shift+F3` jump between hits, starting 1.5 s early (adjustable)
-  so you hear the lead-in. Search one track or all of them. Put a word in
-  double quotes to find it only as a whole word: `"art"` finds "art" and
-  "art's" but not "party". Separate alternatives with `|`:
+  "daylight"). The lines with hits are listed with the lines around them and
+  marked on the seek bar, and the count beside the field says how many hits
+  there are, and in how many lines when a line has more than one ("9 hits in
+  8 lines"). `F3`/`Shift+F3` jump from line to line, starting 1.5 s early
+  (adjustable) so you hear the lead-in. Search one track or all of them.
+  Put a word in double quotes to find it only as a whole word: `"art"`
+  finds "art" and "art's" but not "party". Separate alternatives with `|`:
   `"colour" | "color"` finds the lines with either spelling.
 - **Watched words** (Subtitles → Watched words…): a list of words and
   phrases, one per line, that Tarkka looks for in every file you open, in
@@ -77,7 +79,7 @@ download instructions.
   - Click a word to search for it in the Transcript panel, which comes to
     the front; the Words tab keeps its place for the way back. The word is
     searched in quotes, as a whole word, and a group's forms (below) as
-    alternatives, so the hits are the lines counted.
+    alternatives, so the search finds the words counted.
   - Sort by count or alphabetically by clicking the column headers, and
     narrow the list with the filter field. The filter looks in every form
     of a group; a group listed for a form other than the one it shows names

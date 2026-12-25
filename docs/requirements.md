@@ -106,7 +106,7 @@ Requirement IDs are stable; status is updated as work progresses.
 | P5.2 | OCR for image-based subtitle tracks so they become searchable. | done ([ADR 0038](decisions/0038-text-recognition-of-image-subtitles.md)) |
 | P5.3 | Own enhancement filters as GPU shaders (levels, local contrast / CLAHE, denoise), with a split view comparing original and processed. | idea |
 | P5.4 | Separate magnifier window: whole frame in the main view, a magnified detail in another. | idea |
-| P5.5 | Subtitle style: size, colour, font. | idea |
+| P5.5 | Subtitle style: size, colour, font, and optionally a solid box behind the text for a busy picture such as a TV channel's banners (mpv 0.37 `sub-back-color`, 0.42 `sub-border-style`). | idea |
 | P5.6 | Fuzzy search for typos; possibly semantic search. | idea |
 | P5.7 | Chapters embedded in the media file (MKV, MP4, M4B, Ogg and MP3 chapters, which mpv lists as `chapter-list`; WAV cue labels if FFmpeg reads them) shown read-only in the Bookmarks panel as a separate group, never written to the `.tarkka.json` file. Optionally "copy to my bookmarks" turns a chapter into an ordinary bookmark. | idea |
 | P5.8 | Export bookmarks as chapters: an FFmpeg metadata file, Matroska chapter XML and WebVTT chapters. The first line of a note becomes the chapter title; the rest of the note is lost. Chapter times must allow for the start time of Tarkka's timeline, which is not always 0 ([bookmark format, Time](bookmark-format.md#time)). | idea |

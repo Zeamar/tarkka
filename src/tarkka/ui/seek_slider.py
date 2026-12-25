@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import bisect
+import math
 from dataclasses import dataclass
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt
@@ -46,6 +47,9 @@ HANDLE_EDGE = 2.0
 #: depth; it lies outside the red, which keeps its size.
 HANDLE_RIM = 2.0
 HANDLE_RIM_COLOUR = QColor(185, 39, 46)
+#: How far the rim and the edge reach past the style's handle: the slider is
+#: this much narrower than the bar at each end, so that they are not cut off.
+HANDLE_INSET = math.ceil(HANDLE_RIM + HANDLE_EDGE)
 #: A labelled marker this close to the cursor (pixels) shows its label.
 LABEL_DISTANCE = 4
 #: At most this many labels are listed under the hover time.
@@ -189,9 +193,15 @@ class SeekSlider(QSlider):
         as Windows 11's, draw a slider without tick marks at the top. Then the
         option is moved down so that the groove is in the middle; the whole
         height still takes clicks.
+
+        The handle's rim and edge reach past the style's handle, which a
+        style puts at the very end of the bar at the start and the end. The
+        slider is therefore drawn and measured that much narrower than the
+        bar, so that the disc is never cut off; clicks beside it still count.
         """
         option = QStyleOptionSlider()
         self.initStyleOption(option)
+        option.rect.adjust(HANDLE_INSET, 0, -HANDLE_INSET, 0)
         groove = self.style().subControlRect(
             QStyle.ComplexControl.CC_Slider, option, QStyle.SubControl.SC_SliderGroove, self
         )
